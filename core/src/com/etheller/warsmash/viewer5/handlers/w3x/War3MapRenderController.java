@@ -763,7 +763,9 @@ public class War3MapRenderController implements SimulationRenderController {
 	@Override
 	public void spawnUIUnitGetItemSound(final CUnit cUnit, final CItem item) {
 		final RenderUnit renderPeer = this.viewer.unitToRenderPeer.get(cUnit);
-		if (this.viewer.localPlayerIndex == renderPeer.getSimulationUnit().getPlayerIndex()) {
+		// A unit the script gives an item before it is drawn (or after it is removed) has no sound to play.
+		if ((renderPeer != null)
+				&& (this.viewer.localPlayerIndex == renderPeer.getSimulationUnit().getPlayerIndex())) {
 			this.viewer.uiSounds.getSound("ItemGet").play(
 					this.viewer.worldScene.audioContext, renderPeer.getX(),
 					renderPeer.getY(), renderPeer.getZ());
@@ -773,7 +775,8 @@ public class War3MapRenderController implements SimulationRenderController {
 	@Override
 	public void spawnUIUnitDropItemSound(final CUnit cUnit, final CItem item) {
 		final RenderUnit renderPeer = this.viewer.unitToRenderPeer.get(cUnit);
-		if (this.viewer.localPlayerIndex == renderPeer.getSimulationUnit().getPlayerIndex()) {
+		if ((renderPeer != null)
+				&& (this.viewer.localPlayerIndex == renderPeer.getSimulationUnit().getPlayerIndex())) {
 			this.viewer.uiSounds.getSound("ItemDrop").play(
 					this.viewer.worldScene.audioContext, renderPeer.getX(),
 					renderPeer.getY(), renderPeer.getZ());

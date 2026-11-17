@@ -79,6 +79,21 @@ public class LightInstance implements UpdatableObject, SceneLightInstance {
 		floatBuffer.put(offset + 13, ambientColorGreen);
 		floatBuffer.put(offset + 14, ambientColorBlue);
 		floatBuffer.put(offset + 15, ambientIntensity);
+		// The shaders add every light into each lit pixel: one light with a NaN or infinite value would turn every lit
+		// pixel of the scene black. Such a light (a model placed at a NaN height) lights nothing instead.
+		for (int i = 0; i < 16; i++) {
+			if (!Float.isFinite(floatBuffer.get(offset + i))) {
+				floatBuffer.put(offset, 0);
+				floatBuffer.put(offset + 1, 0);
+				floatBuffer.put(offset + 2, 0);
+				floatBuffer.put(offset + 3, 0);
+				floatBuffer.put(offset + 4, this.light.getType().ordinal());
+				for (int j = 5; j < 16; j++) {
+					floatBuffer.put(offset + j, 0);
+				}
+				break;
+			}
+		}
 	}
 
 	@Override
