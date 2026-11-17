@@ -1250,6 +1250,14 @@ public class CSimulation implements CPlayerAPI, CSightWorld {
 		final Iterator<CUnit> unitIterator = this.units.iterator();
 		while (unitIterator.hasNext()) {
 			final CUnit unit = unitIterator.next();
+			if (getPlayer(unit.getPlayerIndex()).isUrf() && !unit.isDead()) {
+				// -urf: every step the player's units are ready again and full of mana, so spells cost nothing
+				// and come back at once, whether the game or the map's script runs them.
+				unit.resetCooldownsIfAny();
+				if (unit.getMana() < unit.getMaximumMana()) {
+					unit.setMana(unit.getMaximumMana());
+				}
+			}
 			if (unit.update(this)) {
 				unitIterator.remove();
 				for (final CAbility ability : unit.getAbilities()) {

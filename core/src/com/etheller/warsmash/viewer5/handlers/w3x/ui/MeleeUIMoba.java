@@ -162,9 +162,9 @@ final class MeleeUIMoba {
 	private static final War3ID ATTRIBUTE_BONUS = War3ID.fromString("Aamk");
 
 	/**
-	 * The hero's skills in the order their buttons stand on the command card, row by row and left to right, so Q is
-	 * the leftmost spell of the row the hero's spells take. The data order is not that (DotA lists Attribute Bonus
-	 * first); skills without a place on the card follow, and Attribute Bonus comes last.
+	 * The hero's skills in the order of the skill menu, row by row and left to right (Q, W, E, R, T), the slots the map
+	 * gives them. The data order is not that (DotA lists Attribute Bonus first); skills without a place follow, and
+	 * Attribute Bonus comes last.
 	 */
 	private List<War3ID> orderedSkills(final CAbilityHero heroData) {
 		final List<War3ID> skills = new java.util.ArrayList<>(heroData.getSkillsAvailable());
@@ -178,9 +178,13 @@ final class MeleeUIMoba {
 			else {
 				final com.etheller.warsmash.viewer5.handlers.w3x.rendersim.ability.AbilityUI abilityUI = this.ui.war3MapViewer
 						.getAbilityDataUI().getUI(skill);
-				final com.etheller.warsmash.viewer5.handlers.w3x.rendersim.ability.IconUI icon = abilityUI == null
-						? null
-						: abilityUI.getOnIconUI(0);
+				// The skill menu's place (its learn button) is the slot the map gives the skill; the skill's own
+				// button may be anywhere or nowhere (passives, abilities a script adds in its stead).
+				com.etheller.warsmash.viewer5.handlers.w3x.rendersim.ability.IconUI icon = abilityUI == null ? null
+						: abilityUI.getLearnIconUI();
+				if ((icon == null) && (abilityUI != null)) {
+					icon = abilityUI.getOnIconUI(0);
+				}
 				if (icon != null) {
 					final int x = icon.getButtonPositionX();
 					final int y = icon.getButtonPositionY();

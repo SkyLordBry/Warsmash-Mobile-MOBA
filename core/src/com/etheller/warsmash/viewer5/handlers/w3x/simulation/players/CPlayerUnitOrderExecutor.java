@@ -169,6 +169,14 @@ public class CPlayerUnitOrderExecutor implements CPlayerUnitOrderListener {
 			return;
 		}
 		this.game.getPlayerCommandHost().chatMessage(this.playerIndex, recipient, recipientPlayerIndex, message);
+		if ("-urf".equalsIgnoreCase(message.trim())) {
+			// A chat command of the engine, in the game's command stream so every machine and a replay apply it.
+			final CPlayer player = this.game.getPlayer(this.playerIndex);
+			player.setUrf(!player.isUrf());
+			this.game.getCommandErrorListener().showCommandErrorWithoutSound(this.playerIndex,
+					player.isUrf() ? "NOTEXTERN: URF on: no cooldowns, no mana costs."
+							: "NOTEXTERN: URF off.");
+		}
 		this.game.getPlayer(this.playerIndex).fireChatEvents(message);
 	}
 

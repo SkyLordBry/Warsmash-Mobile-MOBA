@@ -344,6 +344,10 @@ final class InterfaceNatives extends CommonNatives {
 					final float duration = arguments.get(3).visit(RealJassValueVisitor.getInstance()).floatValue();
 					final String message = this.gameUI
 							.getTrigStr(arguments.get(4).visit(StringJassValueVisitor.getInstance()));
+					if (message == null) {
+						// A null string shows nothing, as in the original; it must not stop the calling trigger.
+						return null;
+					}
 					Log.warn("DisplayTimedTextToPlayer: " + message.replace("\\n", "\n"));
 					if ((whichPlayer != null) && war3MapViewer.isViewedPlayer(whichPlayer.getId())) {
 						meleeUI.displayTimedText(x, y, duration, message);

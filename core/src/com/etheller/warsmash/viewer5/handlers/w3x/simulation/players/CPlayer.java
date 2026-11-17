@@ -84,6 +84,8 @@ public class CPlayer extends CBasePlayer {
 	private int researchedLevels;
 	private int experienceGained;
 	private boolean noCreepSleep;
+	/** The -urf chat command: this player's units have no cooldowns and keep full mana. */
+	private boolean urf;
 	private int cheats;
 
 	private final Set<War3ID> disabledAbilities = new HashSet<>();
@@ -647,6 +649,14 @@ public class CPlayer extends CBasePlayer {
 
 	public int getCachedHeroLevel(final int index) {
 		return this.cachedHeroLevels.get(index);
+	}
+
+	public boolean isUrf() {
+		return this.urf;
+	}
+
+	public void setUrf(final boolean urf) {
+		this.urf = urf;
 	}
 
 	public List<CUnit> getHeroes() {

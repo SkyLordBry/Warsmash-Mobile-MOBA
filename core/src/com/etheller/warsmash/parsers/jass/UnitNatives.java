@@ -296,9 +296,16 @@ final class UnitNatives extends CommonNatives {
 				});
 		jassProgramVisitor.getJassNativeManager().createNative("UnitRemoveType",
 				(arguments, globalScope, triggerScope) -> {
+					// An unset unittype variable (no value at all) removes nothing, as in the original.
+					if ((arguments.get(0) == null) || (arguments.get(1) == null)) {
+						return BooleanJassValue.FALSE;
+					}
 					final CUnit whichUnit = arguments.get(0).visit(ObjectJassValueVisitor.getInstance());
 					final CUnitTypeJass whichClassification = arguments.get(1)
 							.visit(ObjectJassValueVisitor.getInstance());
+					if ((whichUnit == null) || (whichClassification == null)) {
+						return BooleanJassValue.FALSE;
+					}
 					return BooleanJassValue.of(whichUnit.removeUnitType(this.simulation, whichClassification));
 				});
 		jassProgramVisitor.getJassNativeManager().createNative("GetUnitUserData",
@@ -1051,6 +1058,9 @@ final class UnitNatives extends CommonNatives {
 						whichUnit.setX(positionX, this.simulation.getWorldCollision(),
 								this.simulation.getRegionManager());
 						whichUnit.setRegionEventsDeferred(false);
+						// The unit is drawn at its new place at once, as in the original; otherwise it would walk
+						// there at its move speed (Ball Lightning, knockbacks and other script movement).
+						this.simulation.unitRepositioned(whichUnit);
 					}
 					return null;
 				});
@@ -1063,6 +1073,7 @@ final class UnitNatives extends CommonNatives {
 						whichUnit.setY(positionX, this.simulation.getWorldCollision(),
 								this.simulation.getRegionManager());
 						whichUnit.setRegionEventsDeferred(false);
+						this.simulation.unitRepositioned(whichUnit);
 					}
 					return null;
 				});

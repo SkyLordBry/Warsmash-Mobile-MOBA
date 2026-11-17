@@ -115,9 +115,19 @@ public class CAbilityHero extends AbstractCAbility {
 	private void learnSkill(final CSimulation game, final CUnit caster, final War3ID skillId) {
 		final CAbilityType<?> abilityType = game.getAbilityData().getAbilityType(skillId);
 		if (abilityType != null) {
-			this.skillPoints--;
 			final CLevelingAbility existingAbility = caster
 					.getAbility(GetAbilityByRawcodeVisitor.getInstance().reset(skillId));
+			// An order can arrive without the menu's checks (a hotkey, a replay, another player's machine): a skill
+			// at its last level or a hero without points learns nothing, as in the original.
+			if ((this.skillPoints <= 0)
+					|| ((existingAbility != null) && (existingAbility.getLevel() >= abilityType.getLevelCount()))) {
+				return;
+			}
+			final int priorLevel = existingAbility == null ? 0 : existingAbility.getLevel();
+			if (this.heroLevel < game.getAbilityData().getHeroRequiredLevel(game, skillId, priorLevel)) {
+				return;
+			}
+			this.skillPoints--;
 			if (existingAbility == null) {
 				final CAbility newAbility = abilityType.createAbility(game.getHandleIdAllocator().createId());
 				newAbility.setHero(true);

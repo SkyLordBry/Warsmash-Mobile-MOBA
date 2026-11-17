@@ -1889,6 +1889,14 @@ public class CUnit extends CWidget {
 		setNoCollisionMovementType(pathingDisabled);
 	}
 
+	/** As {@link #resetCooldowns()}, without the change event when there is nothing to reset. */
+	public void resetCooldownsIfAny() {
+		if (!this.rawcodeToCooldownExpireTime.isEmpty() || !this.rawcodeToCooldownStartTime.isEmpty()
+				|| (this.cooldownEndTime != 0)) {
+			resetCooldowns();
+		}
+	}
+
 	public void resetCooldowns() {
 		this.rawcodeToCooldownExpireTime.clear();
 		this.rawcodeToCooldownStartTime.clear();
