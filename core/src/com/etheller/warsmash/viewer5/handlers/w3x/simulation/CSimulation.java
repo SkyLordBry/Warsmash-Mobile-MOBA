@@ -2116,7 +2116,7 @@ public class CSimulation implements CPlayerAPI, CSightWorld {
 			final CUnit spellAbilityUnit) {
 		final List<CGlobalEvent> eventList = getEventList(eventId);
 		if (eventList != null) {
-			for (final CGlobalEvent event : eventList) {
+			for (final CGlobalEvent event : new ArrayList<>(eventList)) {
 				event.fire(spellAbilityUnit, CommonTriggerExecutionScope.unitSpellNoTargetScope(eventId,
 						event.getTrigger(), spellAbility, spellAbilityUnit, spellAbility.getAlias()));
 			}
@@ -2127,7 +2127,7 @@ public class CSimulation implements CPlayerAPI, CSightWorld {
 			final CUnit spellAbilityUnit, final AbilityPointTarget abilityPointTarget) {
 		final List<CGlobalEvent> eventList = getEventList(eventId);
 		if (eventList != null) {
-			for (final CGlobalEvent event : eventList) {
+			for (final CGlobalEvent event : new ArrayList<>(eventList)) {
 				event.fire(spellAbilityUnit,
 						CommonTriggerExecutionScope.unitSpellPointScope(eventId, event.getTrigger(), spellAbility,
 								spellAbilityUnit, abilityPointTarget, spellAbility.getAlias()));
@@ -2139,7 +2139,7 @@ public class CSimulation implements CPlayerAPI, CSightWorld {
 			final CUnit spellAbilityUnit, final CUnit unitTarget) {
 		final List<CGlobalEvent> eventList = getEventList(eventId);
 		if (eventList != null) {
-			for (final CGlobalEvent event : eventList) {
+			for (final CGlobalEvent event : new ArrayList<>(eventList)) {
 				event.fire(spellAbilityUnit, CommonTriggerExecutionScope.unitSpellTargetUnitScope(eventId,
 						event.getTrigger(), spellAbility, spellAbilityUnit, unitTarget, spellAbility.getAlias()));
 			}
@@ -2150,7 +2150,7 @@ public class CSimulation implements CPlayerAPI, CSightWorld {
 			final CUnit spellAbilityUnit, final CItem itemTarget) {
 		final List<CGlobalEvent> eventList = getEventList(eventId);
 		if (eventList != null) {
-			for (final CGlobalEvent event : eventList) {
+			for (final CGlobalEvent event : new ArrayList<>(eventList)) {
 				event.fire(spellAbilityUnit, CommonTriggerExecutionScope.unitSpellTargetItemScope(eventId,
 						event.getTrigger(), spellAbility, spellAbilityUnit, itemTarget, spellAbility.getAlias()));
 			}
@@ -2161,7 +2161,7 @@ public class CSimulation implements CPlayerAPI, CSightWorld {
 			final CUnit spellAbilityUnit, final CDestructable destTarget) {
 		final List<CGlobalEvent> eventList = getEventList(eventId);
 		if (eventList != null) {
-			for (final CGlobalEvent event : eventList) {
+			for (final CGlobalEvent event : new ArrayList<>(eventList)) {
 				event.fire(spellAbilityUnit, CommonTriggerExecutionScope.unitSpellTargetDestructableScope(eventId,
 						event.getTrigger(), spellAbility, spellAbilityUnit, destTarget, spellAbility.getAlias()));
 			}
