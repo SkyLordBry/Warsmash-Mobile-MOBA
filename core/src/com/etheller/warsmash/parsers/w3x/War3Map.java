@@ -219,6 +219,11 @@ public class War3Map implements DataSource {
 		return this.baseDataSource;
 	}
 
+	/** The files inside the map archive (or map folder) alone, without the game data under them. */
+	public DataSource getMapContentsDataSource() {
+		return this.internalMpqContentsDataSource;
+	}
+
 	public void setDataSource(DataSource tilesetSource) {
 		this.dataSource = tilesetSource;
 	}

@@ -632,6 +632,11 @@ public final class GameCameraManager extends CameraManager {
 		this.projectionHeightScale = scale;
 	}
 
+	/** See {@link com.etheller.warsmash.viewer5.Camera#setProjectionOffsetY(float)}. */
+	public void setProjectionOffsetY(final float offset) {
+		this.camera.setProjectionOffsetY(offset);
+	}
+
 	public void applyVelocity(final float deltaTime, boolean up, boolean down, boolean left, boolean right) {
 		if (this.targetControllerUnit == null) {
 			final float velocityX;
@@ -683,14 +688,15 @@ public final class GameCameraManager extends CameraManager {
 
 	private void clampTargetToBounds() {
 		if (this.cameraBounds != null) {
-			if (this.target.x < this.cameraBounds.x) {
-				this.target.x = this.cameraBounds.x;
+			final float margin = widescreenMarginX();
+			if (this.target.x < (this.cameraBounds.x + margin)) {
+				this.target.x = this.cameraBounds.x + margin;
 			}
 			if (this.target.y < this.cameraBounds.y) {
 				this.target.y = this.cameraBounds.y;
 			}
-			if (this.target.x > (this.cameraBounds.x + this.cameraBounds.width)) {
-				this.target.x = this.cameraBounds.x + this.cameraBounds.width;
+			if (this.target.x > ((this.cameraBounds.x + this.cameraBounds.width) - margin)) {
+				this.target.x = (this.cameraBounds.x + this.cameraBounds.width) - margin;
 			}
 			if (this.target.y > (this.cameraBounds.y + this.cameraBounds.height)) {
 				this.target.y = this.cameraBounds.y + this.cameraBounds.height;
@@ -1108,10 +1114,40 @@ public final class GameCameraManager extends CameraManager {
 
 	private Vector2 clampToBounds(final Vector2 point) {
 		if (this.cameraBounds != null) {
-			point.x = Math.max(this.cameraBounds.x, Math.min(point.x, this.cameraBounds.x + this.cameraBounds.width));
+			final float margin = widescreenMarginX();
+			point.x = Math.max(this.cameraBounds.x + margin,
+					Math.min(point.x, (this.cameraBounds.x + this.cameraBounds.width) - margin));
 			point.y = Math.max(this.cameraBounds.y, Math.min(point.y, this.cameraBounds.y + this.cameraBounds.height));
 		}
 		return point;
+	}
+
+	/** Width over height of the whole screen; the world viewport leaves the console out, so it is not this. */
+	private float screenAspect = 4f / 3f;
+	/** Slack for the top of the view, which looks further away than the target and so sees wider ground. */
+	private static final float WIDESCREEN_MARGIN_HEADROOM = 1.5f;
+
+	public void setScreenAspect(final float screenAspect) {
+		this.screenAspect = screenAspect;
+	}
+
+	/**
+	 * Camera bounds are made for a 4:3 screen: the camera target stops where a 4:3 view reaches the map edge. A wider
+	 * screen sees further to the sides from the same target, past the map's edge into nothing; the target is kept that
+	 * much further in, so the view stops at the edge a 4:3 view stops at.
+	 */
+	private float widescreenMarginX() {
+		if ((this.cameraBounds == null) || (this.screenAspect <= ((4f / 3f) + 0.01f))) {
+			return 0;
+		}
+		// Half the view's width at the target: the viewport may be taller than the strip the view is framed for, and
+		// projectionHeightScale (viewport height over strip height) brings its aspect back to the strip's.
+		final float viewHalfWidth = this.distance * (float) StrictMath.tan(this.fov / 2) * this.camera.getAspect()
+				* this.projectionHeightScale;
+		final float extraFraction = 1 - ((4f / 3f) / this.screenAspect);
+		final float margin = viewHalfWidth * extraFraction * WIDESCREEN_MARGIN_HEADROOM;
+		// Never past the middle of the bounds.
+		return Math.max(0, Math.min(margin, this.cameraBounds.width / 2));
 	}
 
 	public void setQuickPosition(final float x, final float y) {

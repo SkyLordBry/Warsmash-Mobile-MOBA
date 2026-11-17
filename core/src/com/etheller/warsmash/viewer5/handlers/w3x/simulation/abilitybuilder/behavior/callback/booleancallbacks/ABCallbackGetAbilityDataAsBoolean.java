@@ -1,5 +1,6 @@
 package com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilitybuilder.behavior.callback.booleancallbacks;
 
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilitybuilder.behavior.callback.ABAbilityDataParse;
 import java.util.List;
 import java.util.Map;
 
@@ -26,7 +27,7 @@ public class ABCallbackGetAbilityDataAsBoolean extends ABCondition {
 		if (data.equals("-")) {
 			return false;
 		}
-		return Integer.parseInt(data) == 1;
+		return ABAbilityDataParse.parseInt(data) == 1;
 	}
 
 	@Override

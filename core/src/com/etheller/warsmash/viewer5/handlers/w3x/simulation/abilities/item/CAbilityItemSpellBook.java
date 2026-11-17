@@ -53,7 +53,8 @@ public class CAbilityItemSpellBook extends AbstractCAbilityItemInstantUse implem
 				this.minimumSpells + ((this.maximumSpells > this.minimumSpells)
 						? game.getSeededRandom().nextInt(this.maximumSpells - this.minimumSpells + 1)
 						: 0));
-		while (this.spells.size() < spellCount) {
+		// Ids the game does not know are dropped from the pool, so it can run out before the count is reached.
+		while ((this.spells.size() < spellCount) && !pool.isEmpty()) {
 			final War3ID spellId = pool.remove(game.getSeededRandom().nextInt(pool.size()));
 			final CAbilityType<?> abilityType = game.getAbilityData().getAbilityType(spellId);
 			if (abilityType == null) {

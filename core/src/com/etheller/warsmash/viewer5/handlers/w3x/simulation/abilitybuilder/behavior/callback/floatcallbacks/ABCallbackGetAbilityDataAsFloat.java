@@ -1,5 +1,6 @@
 package com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilitybuilder.behavior.callback.floatcallbacks;
 
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilitybuilder.behavior.callback.ABAbilityDataParse;
 import java.util.List;
 import java.util.Map;
 
@@ -27,7 +28,7 @@ public class ABCallbackGetAbilityDataAsFloat extends ABFloatCallback {
 			return 0f;
 		}
 
-		return Float.parseFloat(data);
+		return ABAbilityDataParse.parseFloat(data);
 	}
 
 	@Override

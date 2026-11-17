@@ -137,6 +137,7 @@ final class MapViewerUpdate {
 		final Camera skyCamera = viewer.skyScene.camera;
 		skyCamera.viewport(camera.rect);
 		skyCamera.perspective(camera.getFov(), camera.getAspect(), 16f, War3MapViewer.SKY_FAR_PLANE);
+		skyCamera.setProjectionOffsetY(camera.getProjectionOffsetY());
 		skyCamera.setLocation(camera.location);
 		skyCamera.setRotation(camera.rotation);
 		skyCamera.update();

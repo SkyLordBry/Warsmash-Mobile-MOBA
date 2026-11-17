@@ -233,7 +233,15 @@ final class RegionNatives extends CommonNatives {
 					final CRegion whichRegion = arguments.get(0)
 							.visit(ObjectJassValueVisitor.<CRegion>getInstance());
 					final CUnit whichUnit = arguments.get(1).visit(ObjectJassValueVisitor.<CUnit>getInstance());
-					return BooleanJassValue.of(whichUnit.isInRegion(whichRegion));
+					if ((whichRegion == null) || (whichUnit == null)) {
+						return BooleanJassValue.FALSE;
+					}
+					// The regions a unit entered are only worked out when it moves, so a region made (or given a rect)
+					// after the unit last moved is not among them yet; the original answers by where the unit stands.
+					// DotA makes a region of its tavern area when a bought hero appears and sends the hero to the
+					// fountain when it is inside.
+					return BooleanJassValue.of(whichUnit.isInRegion(whichRegion) || whichRegion
+							.contains(whichUnit.getX(), whichUnit.getY(), this.simulation.getRegionManager()));
 				});
 		jassProgramVisitor.getJassNativeManager().createNative("IsPointInRegion",
 				(arguments, globalScope, triggerScope) -> {

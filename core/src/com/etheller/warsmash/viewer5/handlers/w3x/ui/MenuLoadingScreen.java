@@ -827,6 +827,16 @@ final class MenuLoadingScreen {
 		fillLoadingScreen(screenModel, sequence, mapInfo, wts, null);
 	}
 
+	/** How much a 4:3 picture is scaled, evenly, to cover the whole screen. */
+	private float fillScreenScale() {
+		if (this.menu.uiViewport instanceof com.badlogic.gdx.utils.viewport.ExtendViewport) {
+			final com.badlogic.gdx.utils.viewport.ExtendViewport viewport = (com.badlogic.gdx.utils.viewport.ExtendViewport) this.menu.uiViewport;
+			return Math.max(1f, Math.max(viewport.getWorldWidth() / viewport.getMinWorldWidth(),
+					viewport.getWorldHeight() / viewport.getMinWorldHeight()));
+		}
+		return 1f;
+	}
+
 	/** @param modelSource the map, when the model is one of its own files; null for the game's data */
 	private void fillLoadingScreen(final String screenModel, final int sequence, final War3MapW3i mapInfo,
 			final WTS wts, final DataSource modelSource) {
@@ -843,7 +853,9 @@ final class MenuLoadingScreen {
 		this.loadingBackground.setVisible(true);
 		// A loading screen picture is shown whole at its 4:3 shape, with black sides on a wider screen, as the
 		// original shows it; the texts and the bar of the loading frame stay where its layout puts them over it.
-		this.menu.placeBackdrop(this.loadingBackground, 1);
+		// A map's own picture is scaled evenly to fill the screen instead (its top and bottom cut on a wide screen):
+		// nothing is laid out against it, unlike the melee backdrop, whose painted minimap border must stay in place.
+		this.menu.placeBackdrop(this.loadingBackground, modelSource != null ? fillScreenScale() : 1);
 		rootFrame.setSpriteFrameModel(this.loadingBar, rootFrame.getSkinField("LoadingProgressBar"));
 		this.loadingBar.setSequence(0);
 		this.loadingBar.setFrameByRatio(0.0f);

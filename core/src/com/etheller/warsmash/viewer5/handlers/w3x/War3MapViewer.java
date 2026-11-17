@@ -1988,6 +1988,11 @@ public class War3MapViewer extends AbstractMdxModelViewer implements MdxAssetLoa
 		return MapViewerEffects.loadModelMdx(this, path);
 	}
 
+	@Override
+	public MdxModel loadEmptyModel() {
+		return MapViewerEffects.loadEmptyModel(this);
+	}
+
 	public static MdxModel loadModelMdx(final DataSource dataSource, final ModelViewer modelViewer, final String path,
 			final PathSolver pathSolver, final Object solverParams) {
 		return MapViewerEffects.loadModelMdx(dataSource, modelViewer, path, pathSolver, solverParams);
@@ -2193,6 +2198,13 @@ public class War3MapViewer extends AbstractMdxModelViewer implements MdxAssetLoa
 						// Melee data
 						dataSources.add(new SubdirDataSource(compoundDataSource,
 								"Melee_V" + War3MapViewer.this.gameData.getGameVersion() + "\\"));
+					}
+					// The map's own files win over the tileset and the Custom_V/Melee_V data, as in the original: MPQ
+					// game data (1.29 and older) carries Custom_V1\Units\UnitWeapons.slk and the like, which would
+					// otherwise hide the tables an optimized map ships in its archive.
+					final DataSource mapContents = war3Map.getMapContentsDataSource();
+					if (mapContents != null) {
+						dataSources.add(mapContents);
 					}
 					this.tilesetSource = new CompoundDataSource(dataSources);
 				} catch (final MPQException e) {

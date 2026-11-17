@@ -1,5 +1,6 @@
 package com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilitybuilder.ability.template;
 
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilitybuilder.behavior.callback.ABAbilityDataParse;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
@@ -72,7 +73,7 @@ public class CAbilityAbilityBuilderStatAuraTemplate extends AbstractCAbilityAbil
 		final int index = statBuff.getDataField().getIndex();
 		float value;
 		try {
-			value = Float.parseFloat(levelData.get(getLevel() - 1).getData().get(index));
+			value = ABAbilityDataParse.parseFloat(levelData.get(getLevel() - 1).getData().get(index));
 		} catch (NumberFormatException exc) {
 			value = 0;
 		}

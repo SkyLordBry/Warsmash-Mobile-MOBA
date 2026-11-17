@@ -158,7 +158,11 @@ public class RenderUnitTypeData extends RenderWidgetTypeData<RenderUnitType> {
 		else {
 			specialArtModel = null;
 		}
-		final MdxModel model = this.mapViewer.loadModelMdx(path);
+		MdxModel model = this.mapViewer.loadModelMdx(path);
+		if (model == null) {
+			// No art ("_"): an invisible unit, as in the original, instead of one the renderer cannot place.
+			model = this.mapViewer.loadEmptyModel();
+		}
 		final MdxModel portraitModel = getPortraitModel(path, model);
 
 		final ArgbImage buildingPathingPixelMap = getBuildingPathingPixelMap(row);

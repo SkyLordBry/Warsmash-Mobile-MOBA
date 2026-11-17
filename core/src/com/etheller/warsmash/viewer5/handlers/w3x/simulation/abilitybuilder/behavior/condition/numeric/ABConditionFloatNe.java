@@ -14,8 +14,8 @@ public class ABConditionFloatNe extends ABCondition {
 	
 	@Override
 	public Boolean callback(CSimulation game, CUnit caster, Map<String, Object> localStore, final int castId) {
-		Float v1 = value1.callback(game, caster, localStore, castId);
-		Float v2 = value2.callback(game, caster, localStore, castId);
+		Float v1 = ABNumbers.orZero(value1.callback(game, caster, localStore, castId));
+		Float v2 = ABNumbers.orZero(value2.callback(game, caster, localStore, castId));
 		
 		return !v1.equals(v2);
 	}

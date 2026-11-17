@@ -1,5 +1,6 @@
 package com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilitybuilder.ability.template;
 
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilitybuilder.behavior.callback.ABAbilityDataParse;
 import java.util.List;
 import java.util.Map;
 import com.etheller.warsmash.util.War3ID;
@@ -60,35 +61,28 @@ public class CAbilityAbilityBuilderStatPassiveTemplate extends AbilityGenericSin
 		switch (type) {
 		case RNGDATK:
 		case RNGDATKPCT:
-			newBuff = new NonStackingStatBuff(type, this.auraStackingKey, Float
-					.parseFloat(levelData.get(getLevel() - 1).getData().get(parsedBuff.getDataField().getIndex())));
+			newBuff = new NonStackingStatBuff(type, this.auraStackingKey, ABAbilityDataParse.parseFloat(levelData.get(getLevel() - 1).getData().get(parsedBuff.getDataField().getIndex())));
 			parsedBuff.setBuff(newBuff);
 			break;
 		case MELEEATK:
 		case MELEEATKPCT:
-			newBuff = new NonStackingStatBuff(type, this.auraStackingKey, Float
-					.parseFloat(levelData.get(getLevel() - 1).getData().get(parsedBuff.getDataField().getIndex())));
+			newBuff = new NonStackingStatBuff(type, this.auraStackingKey, ABAbilityDataParse.parseFloat(levelData.get(getLevel() - 1).getData().get(parsedBuff.getDataField().getIndex())));
 			parsedBuff.setBuff(newBuff);
 			break;
 		case ALLATK:
-			newBuff = new NonStackingStatBuff(NonStackingStatBuffType.MELEEATK, this.auraStackingKey, Float
-					.parseFloat(levelData.get(getLevel() - 1).getData().get(parsedBuff.getDataField().getIndex())));
+			newBuff = new NonStackingStatBuff(NonStackingStatBuffType.MELEEATK, this.auraStackingKey, ABAbilityDataParse.parseFloat(levelData.get(getLevel() - 1).getData().get(parsedBuff.getDataField().getIndex())));
 			parsedBuff.setBuff(newBuff);
-			newBuff = new NonStackingStatBuff(NonStackingStatBuffType.RNGDATK, this.auraStackingKey, Float
-					.parseFloat(levelData.get(getLevel() - 1).getData().get(parsedBuff.getDataField().getIndex())));
+			newBuff = new NonStackingStatBuff(NonStackingStatBuffType.RNGDATK, this.auraStackingKey, ABAbilityDataParse.parseFloat(levelData.get(getLevel() - 1).getData().get(parsedBuff.getDataField().getIndex())));
 			parsedBuff.setSecondAtkBuff(newBuff);
 			break;
 		case ALLATKPCT:
-			newBuff = new NonStackingStatBuff(NonStackingStatBuffType.MELEEATKPCT, this.auraStackingKey, Float
-					.parseFloat(levelData.get(getLevel() - 1).getData().get(parsedBuff.getDataField().getIndex())));
+			newBuff = new NonStackingStatBuff(NonStackingStatBuffType.MELEEATKPCT, this.auraStackingKey, ABAbilityDataParse.parseFloat(levelData.get(getLevel() - 1).getData().get(parsedBuff.getDataField().getIndex())));
 			parsedBuff.setBuff(newBuff);
-			newBuff = new NonStackingStatBuff(NonStackingStatBuffType.RNGDATKPCT, this.auraStackingKey, Float
-					.parseFloat(levelData.get(getLevel() - 1).getData().get(parsedBuff.getDataField().getIndex())));
+			newBuff = new NonStackingStatBuff(NonStackingStatBuffType.RNGDATKPCT, this.auraStackingKey, ABAbilityDataParse.parseFloat(levelData.get(getLevel() - 1).getData().get(parsedBuff.getDataField().getIndex())));
 			parsedBuff.setSecondAtkBuff(newBuff);
 			break;
 		default:
-			newBuff = new NonStackingStatBuff(type, this.auraStackingKey, Float
-					.parseFloat(levelData.get(getLevel() - 1).getData().get(parsedBuff.getDataField().getIndex())));
+			newBuff = new NonStackingStatBuff(type, this.auraStackingKey, ABAbilityDataParse.parseFloat(levelData.get(getLevel() - 1).getData().get(parsedBuff.getDataField().getIndex())));
 			parsedBuff.setBuff(newBuff);
 		}
 	}
@@ -111,7 +105,7 @@ public class CAbilityAbilityBuilderStatPassiveTemplate extends AbilityGenericSin
 					removeExistingBuffs(game, statBuff);
 					createNewBuffs(statBuff);
 				} else {
-					statBuff.getBuff().setValue(Float.parseFloat(
+					statBuff.getBuff().setValue(ABAbilityDataParse.parseFloat(
 							levelData.get(getLevel() - 1).getData().get(statBuff.getDataField().getIndex())));
 				}
 				break;
@@ -123,7 +117,7 @@ public class CAbilityAbilityBuilderStatPassiveTemplate extends AbilityGenericSin
 					removeExistingBuffs(game, statBuff);
 					createNewBuffs(statBuff);
 				} else {
-					statBuff.getBuff().setValue(Float.parseFloat(
+					statBuff.getBuff().setValue(ABAbilityDataParse.parseFloat(
 							levelData.get(getLevel() - 1).getData().get(statBuff.getDataField().getIndex())));
 				}
 				break;
@@ -135,7 +129,7 @@ public class CAbilityAbilityBuilderStatPassiveTemplate extends AbilityGenericSin
 					removeExistingBuffs(game, statBuff);
 					createNewBuffs(statBuff);
 				} else {
-					statBuff.getBuff().setValue(Float.parseFloat(
+					statBuff.getBuff().setValue(ABAbilityDataParse.parseFloat(
 							levelData.get(getLevel() - 1).getData().get(statBuff.getDataField().getIndex())));
 				}
 			}

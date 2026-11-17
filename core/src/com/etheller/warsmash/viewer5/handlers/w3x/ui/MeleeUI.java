@@ -143,6 +143,7 @@ public class MeleeUI implements CUnitStateListener, CommandButtonListener, Comma
 	final MeleeUIInfoPanel infoPanel = new MeleeUIInfoPanel(this);
 	final MeleeUITooltips tooltips = new MeleeUITooltips(this);
 	final MeleeUIInput input = new MeleeUIInput(this);
+	final MeleeUIMoba moba = new MeleeUIMoba(this);
 	final MeleeUIControlGroups groups = new MeleeUIControlGroups(this);
 	final MeleeUIMenus menus = new MeleeUIMenus(this);
 	final MeleeUIMessages messages = new MeleeUIMessages(this);
@@ -419,6 +420,8 @@ public class MeleeUI implements CUnitStateListener, CommandButtonListener, Comma
 	private boolean worldFrameFullScreen;
 	private int worldFrameWidth;
 	private int worldFrameHeight;
+	/** The part of the screen the world is framed for; the Classic world is drawn further down, behind the console. */
+	private final Rectangle worldClipRect = new Rectangle();
 
 	boolean swallowNextTypedChar;
 
@@ -720,6 +723,7 @@ public class MeleeUI implements CUnitStateListener, CommandButtonListener, Comma
 
 	@Override
 	public void update(final float deltaTime) {
+		this.moba.update();
 		this.menus.updateAlliesButton();
 		if (this.replayPanel != null) {
 			this.replayPanel.update(deltaTime);
@@ -1044,7 +1048,7 @@ public class MeleeUI implements CUnitStateListener, CommandButtonListener, Comma
 		for (final TextTag textTag : this.war3MapViewer.textTags) {
 			if (textTag.isVisible() && textTag.isShownTo(this.war3MapViewer.getLocalPlayerIndex())) {
 				this.war3MapViewer.worldScene.camera.worldToScreen(screenCoordsVector, textTag.getPosition());
-				if (this.war3MapViewer.worldScene.camera.rect.contains(screenCoordsVector.x,
+				if (this.worldClipRect.contains(screenCoordsVector.x,
 						(Gdx.graphics.getHeight() - screenCoordsVector.y))) {
 					final Vector2 unprojected = this.uiViewport.unproject(screenCoordsVector);
 					unprojected.add(this.uiViewport.getMinWorldWidth() * textTag.getScreenCoordTravelOffset().x,
@@ -1187,6 +1191,9 @@ public class MeleeUI implements CUnitStateListener, CommandButtonListener, Comma
 
 	@Override
 	public void resize(final int width, final int height) {
+		if (height > 0) {
+			this.cameraManager.setScreenAspect((float) width / height);
+		}
 		this.cameraManager.resize(setupWorldFrameViewport(width, height));
 		this.infoPanel.positionPortrait();
 		this.groups.anchorHeroBar();
@@ -1268,6 +1275,8 @@ public class MeleeUI implements CUnitStateListener, CommandButtonListener, Comma
 			this.tempRect.y = 0;
 			this.tempRect.height = height;
 			this.cameraManager.setProjectionHeightScale(1);
+			this.cameraManager.setProjectionOffsetY(0);
+			this.worldClipRect.set(this.tempRect);
 			return this.tempRect;
 		}
 		// The classic world is projected into the strip between the top bar (0.015 of the 0.6 high UI) and the console
@@ -1278,10 +1287,25 @@ public class MeleeUI implements CUnitStateListener, CommandButtonListener, Comma
 		final float bottomHeight = (packageInterface ? 0.21333f : 0.21f) * height;
 		final float topHeight = packageInterface ? 0 : 0.025f * height;
 		final float stripHeight = height - topHeight - bottomHeight;
-		final float viewportHeight = packageInterface ? stripHeight : stripHeight + topHeight * 2;
+		if (!packageInterface) {
+			// The Classic console is 4:3, so on a wider screen the world shows beside it down to the screen bottom.
+			// The viewport covers the whole screen and the picture is moved down to the strip's middle, so the strip
+			// shows just what it would in a viewport of its own; below it the world goes on behind the console, whose
+			// black backdrop (up to 0.13) hides it in the 4:3 part as before.
+			this.tempRect.y = 0;
+			this.tempRect.height = height;
+			this.cameraManager.setProjectionHeightScale(height / stripHeight);
+			final float stripMiddle = bottomHeight + (stripHeight / 2);
+			this.cameraManager.setProjectionOffsetY(((2 * stripMiddle) / height) - 1);
+			this.worldClipRect.set(0, bottomHeight, width, height - bottomHeight);
+			return this.tempRect;
+		}
+		final float viewportHeight = stripHeight;
 		this.tempRect.y = height - (int) viewportHeight;
 		this.tempRect.height = (int) viewportHeight;
 		this.cameraManager.setProjectionHeightScale(viewportHeight / stripHeight);
+		this.cameraManager.setProjectionOffsetY(0);
+		this.worldClipRect.set(this.tempRect);
 		return this.tempRect;
 	}
 

@@ -1,5 +1,6 @@
 package com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilitybuilder.behavior.callback.integercallbacks;
 
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilitybuilder.behavior.callback.ABAbilityDataParse;
 import java.util.List;
 import java.util.Map;
 
@@ -25,7 +26,7 @@ public class ABCallbackGetAbilityDataAsInteger extends ABIntegerCallback {
 		if ("-".equals(data)) {
 			return 0;
 		}
-		return Integer.parseInt(data);
+		return ABAbilityDataParse.parseInt(data);
 	}
 
 	@Override

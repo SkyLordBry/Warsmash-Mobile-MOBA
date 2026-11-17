@@ -210,6 +210,14 @@ public class CommandCardIcon extends AbstractRenderableFrame implements Clickabl
 		return this.menuButton;
 	}
 
+	public int getAbilityHandleId() {
+		return this.abilityHandleId;
+	}
+
+	public int getOrderId() {
+		return this.orderId;
+	}
+
 	@Override
 	public void onClick(final int button) {
 		if ((button == Input.Buttons.LEFT) && placesItemOnLeftClick()) {

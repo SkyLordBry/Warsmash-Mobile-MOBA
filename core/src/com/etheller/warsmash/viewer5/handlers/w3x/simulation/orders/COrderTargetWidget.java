@@ -72,9 +72,11 @@ public class COrderTargetWidget implements COrder {
 			}
 			final ExternStringMsgTargetCheckReceiver<CWidget> targetReceiver = (ExternStringMsgTargetCheckReceiver<CWidget>) targetCheckReceiver;
 			ability.checkCanTarget(game, caster, this.playerIndex, this.orderId, this.autoOrder, target, targetReceiver.reset());
-			if (targetReceiver.getTarget() != null) {
+			final CWidget checkedTarget = targetReceiver.getTarget();
+			if (checkedTarget != null) {
+				// Kept before the order events: their triggers may issue other orders, which reuse the shared receiver.
 				caster.fireOrderEvents(game, this);
-				return ability.begin(game, caster, this.playerIndex, this.orderId, this.autoOrder, targetReceiver.getTarget());
+				return ability.begin(game, caster, this.playerIndex, this.orderId, this.autoOrder, checkedTarget);
 			}
 			else {
 				game.getCommandErrorListener().showInterfaceError(caster.getPlayerIndex(),

@@ -23,6 +23,8 @@ public class WarsmashConstants {
 	public static final String KEY_LOAD_UNITS_FROM_WORLD_EDIT_DATA = "LoadUnitsFromWorldEditData";
 	public static final String KEY_CRASH_ON_INCOMPATIBLE132_FEATURES = "CrashOnIncompatible132Features";
 	public static final String KEY_INPUT_HOTKEY_MODE = "InputHotkeyMode";
+	/** 1: MOBA controls (hero camera lock on Y and Space, Q W E R T quick cast, Ctrl to learn, 1-6 items). */
+	public static final String KEY_MOBA_CONTROLS = "MobaControls";
 	public static final String KEY_PARSE_REIGN_OF_CHAOS_BETA_MODELS_INSTEAD = "ParseReignOfChaosBetaModelsInstead";
 	public static final String KEY_USE_NINE_ITEM_INVENTORY = "UseNineItemInventory";
 
@@ -68,6 +70,7 @@ public class WarsmashConstants {
 	public static boolean CRASH_ON_INCOMPATIBLE_132_FEATURES = false;
 	public static final boolean FIRE_DEATH_EVENTS_ON_REMOVEUNIT = false;
 	public static int INPUT_HOTKEY_MODE = 1;
+	public static boolean MOBA_CONTROLS = false;
 	public static boolean PARSE_REIGN_OF_CHAOS_BETA_MODELS_INSTEAD = false;
 
 	public static boolean USE_NINE_ITEM_INVENTORY = true;
@@ -145,6 +148,7 @@ public class WarsmashConstants {
 		CRASH_ON_INCOMPATIBLE_132_FEATURES = emulatorConstants
 				.getFieldValue(KEY_CRASH_ON_INCOMPATIBLE132_FEATURES) == 1;
 		INPUT_HOTKEY_MODE = emulatorConstants.getFieldValue(KEY_INPUT_HOTKEY_MODE);
+		MOBA_CONTROLS = emulatorConstants.getFieldValue(KEY_MOBA_CONTROLS) == 1;
 		PARSE_REIGN_OF_CHAOS_BETA_MODELS_INSTEAD = emulatorConstants
 				.getFieldValue(KEY_PARSE_REIGN_OF_CHAOS_BETA_MODELS_INSTEAD) == 1;
 		USE_NINE_ITEM_INVENTORY = emulatorConstants.getFieldValue(KEY_USE_NINE_ITEM_INVENTORY) == 1;

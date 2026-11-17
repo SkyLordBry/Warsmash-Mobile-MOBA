@@ -1,5 +1,6 @@
 package com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilitybuilder.behavior.callback.booleancallbacks;
 
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilitybuilder.behavior.callback.ABAbilityDataParse;
 import java.util.List;
 import java.util.Map;
 
@@ -25,7 +26,7 @@ public class ABCallbackGetParentAbilityDataAsBoolean extends ABCondition {
 
 		final String data = levelData.get(parentLevel - 1).getData()
 				.get(this.dataField.callback(game, caster, localStore, castId));
-		final int parsedData = Integer.parseInt(data);
+		final int parsedData = ABAbilityDataParse.parseInt(data);
 		return parsedData == 1;
 	}
 

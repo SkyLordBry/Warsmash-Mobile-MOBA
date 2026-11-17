@@ -7,8 +7,8 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.io.InputStreamReader;
 import java.util.ArrayList;
-import java.util.Arrays;
 import java.util.HashSet;
+import java.util.Iterator;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -149,209 +149,134 @@ public class DataTable implements ObjectData {
 		reader.close();
 	}
 
+	/**
+	 * Reads a SYLK table: row 1 names the columns, column 1 of every other row is the row's key. Cells are placed by
+	 * the SYLK position rules: a record's X and Y set the current column and row, and a record without one keeps the
+	 * previous value. Map optimizers rely on this to drop most coordinates, for example writing every other row from
+	 * its last column back to column 1 so the next row needs neither X nor Y but its own Y.
+	 */
 	public void readSLK(final InputStream txt) throws IOException {
 		if (txt == null) {
 			return;
 		}
-		final BufferedReader reader = new BufferedReader(new InputStreamReader(txt, "utf-8"));
-
-		String input = "";
-		Element currentUnit = null;
-		input = reader.readLine();
-		if (!input.contains("ID")) {
-			Log.warn("Formatting of SLK is unusual.");
-		}
-		input = reader.readLine();
-		while (input.startsWith("P;") || input.startsWith("F;")) {
-			input = reader.readLine();
-		}
-		final int yIndex = input.indexOf("Y") + 1;
-		final int xIndex = input.indexOf("X") + 1;
-		int colCount = 0;
-		int rowCount = 0;
-		boolean flipMode = false;
-		if (xIndex > yIndex) {
-			colCount = Integer.parseInt(input.substring(xIndex, input.lastIndexOf(";")));
-			rowCount = Integer.parseInt(input.substring(yIndex, xIndex - 2));
-		}
-		else {
-			rowCount = Integer.parseInt(input.substring(yIndex, input.lastIndexOf(";")));
-			colCount = Integer.parseInt(input.substring(xIndex, yIndex - 2));
-			flipMode = true;
-		}
-		int rowStartCount = 0;
-		String[] dataNames = new String[colCount];
-		int col = 0;
-		int lastFieldId = 0;
-		int lastColumn = 0;
-		while ((input = reader.readLine()) != null) {
-			if (DEBUG) {
-				Log.info(input);
+		final Map<Integer, Map<Integer, String>> rows = new java.util.TreeMap<>();
+		try (BufferedReader reader = new BufferedReader(new InputStreamReader(txt, "utf-8"))) {
+			int x = 1;
+			int y = 1;
+			String line;
+			while ((line = reader.readLine()) != null) {
+				if (line.isEmpty()) {
+					continue;
+				}
+				if (line.charAt(0) == '﻿') {
+					line = line.substring(1);
+				}
+				final char recordType = line.charAt(0);
+				if (recordType == 'E') {
+					break;
+				}
+				if (((recordType != 'C') && (recordType != 'F')) || (line.length() < 2) || (line.charAt(1) != ';')) {
+					continue;
+				}
+				String value = null;
+				int pos = 2;
+				while (pos < line.length()) {
+					final char fieldType = line.charAt(pos);
+					int end;
+					if ((fieldType == 'K') && (recordType == 'C')) {
+						if ((pos + 1 < line.length()) && (line.charAt(pos + 1) == '"')) {
+							final int closingQuote = line.indexOf('"', pos + 2);
+							end = closingQuote == -1 ? line.length() : line.indexOf(';', closingQuote);
+						}
+						else {
+							end = line.indexOf(';', pos);
+						}
+						if (end == -1) {
+							end = line.length();
+						}
+						value = line.substring(pos + 1, end);
+					}
+					else {
+						end = line.indexOf(';', pos);
+						if (end == -1) {
+							end = line.length();
+						}
+						if ((fieldType == 'X') || (fieldType == 'Y')) {
+							try {
+								final int coordinate = Integer.parseInt(line.substring(pos + 1, end).trim());
+								if (fieldType == 'X') {
+									x = coordinate;
+								}
+								else {
+									y = coordinate;
+								}
+							}
+							catch (final NumberFormatException e) {
+								// not a coordinate; ignore the field
+							}
+						}
+					}
+					pos = end + 1;
+				}
+				if (value != null) {
+					rows.computeIfAbsent(y, k -> new java.util.TreeMap<>()).put(x, value);
+				}
 			}
-			if (input.startsWith("E")) {
-				break;
-			}
-			if (input.startsWith("O;")) {
+		}
+		if (rows.isEmpty()) {
+			return;
+		}
+		final Iterator<Map.Entry<Integer, Map<Integer, String>>> rowIterator = rows.entrySet().iterator();
+		final Map<Integer, String> header = rowIterator.next().getValue();
+		final Map<Integer, String> dataNames = new java.util.HashMap<>();
+		for (final Map.Entry<Integer, String> cell : header.entrySet()) {
+			dataNames.put(cell.getKey(), unquoteSlk(cell.getValue()));
+		}
+		while (rowIterator.hasNext()) {
+			final Map<Integer, String> row = rowIterator.next().getValue();
+			final String keyCell = row.get(1);
+			if (keyCell == null) {
 				continue;
 			}
-			if (input.contains("X1;") || input.endsWith(";X1")) {
-				rowStartCount++;
-				col = 0;
+			final String key = unquoteSlk(keyCell);
+			if (key.isEmpty()) {
+				continue;
 			}
-			else {
-				col++;
+			Element currentUnit = this.dataTable.get(new StringKey(key));
+			if (currentUnit == null) {
+				currentUnit = new Element(key, this);
+				this.dataTable.put(new StringKey(key), currentUnit);
 			}
-			String kInput;
-			if (input.startsWith("F;")) {
-				kInput = reader.readLine();
-				if (DEBUG) {
-					Log.info(kInput);
-				}
-			}
-			else {
-				kInput = input;
-			}
-			if (rowStartCount <= 1) {
-				final int subXIndex = input.indexOf("X");
-				final int subYIndex = input.indexOf("Y");
-				if ((subYIndex >= 0) && (subYIndex < subXIndex)) {
-					final int eIndex = kInput.indexOf("K");
-					final int fieldIdEndIndex = kInput != input ? input.length() : eIndex - 1;
-					if ((eIndex == -1) || (kInput.charAt(eIndex - 1) != ';')) {
-						continue;
-					}
-					final int fieldId;
-					if (subXIndex < 0) {
-						if (lastFieldId == 0) {
-							rowStartCount++;
-						}
-						fieldId = lastFieldId + 1;
-					}
-					else {
-						fieldId = Integer.parseInt(input.substring(subXIndex + 1, fieldIdEndIndex));
-					}
-
-					final int quotationIndex = kInput.indexOf("\"");
-					if ((fieldId - 1) >= dataNames.length) {
-						dataNames = Arrays.copyOf(dataNames, fieldId);
-					}
-					if (quotationIndex == -1) {
-						dataNames[fieldId - 1] = kInput.substring(eIndex + 1);
-					}
-					else {
-						dataNames[fieldId - 1] = kInput.substring(quotationIndex + 1, kInput.lastIndexOf("\""));
-					}
-					lastFieldId = fieldId;
+			for (final Map.Entry<Integer, String> cell : row.entrySet()) {
+				final int column = cell.getKey();
+				final String fieldName = dataNames.get(column);
+				if ((column == 1) || (fieldName == null)) {
 					continue;
+				}
+				String fieldValue = cell.getValue();
+				if ((fieldValue.length() > 1) && fieldValue.startsWith("\"") && fieldValue.endsWith("\"")) {
+					fieldValue = fieldValue.substring(1, fieldValue.length() - 1);
+				}
+				if (fieldValue.indexOf(',') != -1) {
+					final String[] splitLine = fieldValue.split(",");
+					for (int splitChunkId = 0; splitChunkId < splitLine.length; splitChunkId++) {
+						currentUnit.setField(fieldName, splitLine[splitChunkId], splitChunkId);
+					}
 				}
 				else {
-					int eIndex = kInput.indexOf("K");
-					if ((eIndex == -1) || (kInput.charAt(eIndex - 1) != ';')) {
-						continue;
-					}
-					final int fieldId;
-					if (subXIndex < 0) {
-						if (lastFieldId == 0) {
-							rowStartCount++;
-						}
-						fieldId = lastFieldId + 1;
-					}
-					else {
-						if (flipMode && input.contains("Y") && (input == kInput)) {
-							eIndex = Math.min(subYIndex, eIndex);
-						}
-						final String afterX = input.substring(subXIndex + 1);
-						int afterXSemicolon = afterX.indexOf(';');
-						if (afterXSemicolon == -1) {
-							afterXSemicolon = afterX.length();
-						}
-						fieldId = Integer.parseInt(afterX.substring(0, afterXSemicolon));
-//						final int fieldIdEndIndex = kInput != input ? input.length() : eIndex - 1;
-					}
-
-					final int quotationIndex = kInput.indexOf("\"");
-					if ((fieldId - 1) >= dataNames.length) {
-						dataNames = Arrays.copyOf(dataNames, fieldId);
-					}
-					if (quotationIndex == -1) {
-						dataNames[fieldId - 1] = kInput.substring(eIndex + 1, kInput.length());
-					}
-					else {
-						dataNames[fieldId - 1] = kInput.substring(quotationIndex + 1, kInput.lastIndexOf("\""));
-					}
-					lastFieldId = fieldId;
-					continue;
-				}
-			}
-			// A cell without X stays in the previous cell's column (3.0 DialogueHumanBase.slk starts rows so).
-			final boolean keyCell = input.contains("X1;") || ((input != kInput) && input.endsWith("X1"))
-					|| (input.startsWith("C;Y") && (slkColumn(input) == -1) && (lastColumn == 1));
-			if (input.startsWith("C;")) {
-				final int column = slkColumn(input);
-				if (column != -1) {
-					lastColumn = column;
-				}
-			}
-			if (keyCell) {
-				final int start = kInput.indexOf("\"") + 1;
-				final int end = kInput.lastIndexOf("\"");
-				if ((start - 1) != end) {
-					final String newKey = kInput.substring(start, end);
-					currentUnit = this.dataTable.get(new StringKey(newKey));
-					if (currentUnit == null) {
-						currentUnit = new Element(newKey, this);
-						this.dataTable.put(new StringKey(newKey), currentUnit);
-					}
-				}
-			}
-			else if (kInput.contains("K")) {
-				final int subXIndex = input.indexOf("X");
-				final int eIndex = kInput.indexOf("K");
-				int eIndexCutoff = eIndex;
-				if (flipMode && kInput.contains("Y")) {
-					eIndexCutoff = Math.min(kInput.indexOf("Y"), eIndexCutoff);
-				}
-				final int nIndex = kInput.indexOf("N");
-				eIndexCutoff = ((nIndex != -1) && (nIndex < eIndexCutoff)) ? nIndex : eIndexCutoff;
-				final int fieldIdEndIndex = kInput != input ? input.length() : eIndexCutoff - 1;
-				final int fieldId = (subXIndex == -1) || (subXIndex > fieldIdEndIndex) ? 1
-						: Integer.parseInt(input.substring(subXIndex + 1, fieldIdEndIndex));
-				String fieldValue = kInput.substring(eIndex + 1);
-				if (dataNames[fieldId - 1] != null) {
-					if ((fieldValue.length() > 1) && fieldValue.startsWith("\"") && fieldValue.endsWith("\"")) {
-						fieldValue = fieldValue.substring(1, fieldValue.length() - 1);
-					}
-					final int indexOfComma = fieldValue.indexOf(",");
-					if (indexOfComma != -1) {
-						final String[] splitLine = fieldValue.split(",");
-						for (int splitChunkId = 0; splitChunkId < splitLine.length; splitChunkId++) {
-							currentUnit.setField(dataNames[fieldId - 1], splitLine[splitChunkId], splitChunkId);
-						}
-					}
-					else {
-						currentUnit.setField(dataNames[fieldId - 1], fieldValue);
-					}
+					currentUnit.setField(fieldName, fieldValue);
 				}
 			}
 		}
-
-		reader.close();
 	}
 
-	private static int slkColumn(final String record) {
-		final int valueIndex = record.indexOf(";K");
-		final String[] fields = (valueIndex == -1 ? record : record.substring(0, valueIndex)).split(";");
-		for (final String field : fields) {
-			if (field.startsWith("X")) {
-				try {
-					return Integer.parseInt(field.substring(1));
-				}
-				catch (final NumberFormatException e) {
-					return -1;
-				}
-			}
+	private static String unquoteSlk(final String value) {
+		final int start = value.indexOf('"');
+		final int end = value.lastIndexOf('"');
+		if ((start != -1) && (end > start)) {
+			return value.substring(start + 1, end);
 		}
-		return -1;
+		return value;
 	}
 
 	@Override

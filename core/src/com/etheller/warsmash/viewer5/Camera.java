@@ -157,6 +157,24 @@ public class Camera {
 		return this.fov;
 	}
 
+	/**
+	 * Where the middle of the picture sits in the viewport, in normalized device coordinates (0 the middle, 1 the
+	 * top). A perspective view drawn into a viewport taller than the part of the screen it is framed for puts the
+	 * framed part's middle here, so the picture there is the same as in a viewport of just that part.
+	 */
+	private float projectionOffsetY;
+
+	public void setProjectionOffsetY(final float projectionOffsetY) {
+		if (this.projectionOffsetY != projectionOffsetY) {
+			this.projectionOffsetY = projectionOffsetY;
+			this.dirty = true;
+		}
+	}
+
+	public float getProjectionOffsetY() {
+		return this.projectionOffsetY;
+	}
+
 	public float getAspect() {
 		return this.aspect;
 	}
@@ -232,6 +250,13 @@ public class Camera {
 			if (this.isPerspective) {
 				RenderMathUtils.perspective(projectionMatrix, this.fov, this.aspect, this.nearClipPlane,
 						this.farClipPlane);
+				if (this.projectionOffsetY != 0) {
+					// Lens shift: y_clip += offset * w_clip, moving the picture up the viewport by offset in NDC.
+					final float[] m = projectionMatrix.val;
+					for (int column = 0; column < 4; column++) {
+						m[(column * 4) + 1] += this.projectionOffsetY * m[(column * 4) + 3];
+					}
+				}
 			}
 			else {
 				RenderMathUtils.ortho(projectionMatrix, this.leftClipPlane, this.rightClipPlane, this.bottomClipPlane,

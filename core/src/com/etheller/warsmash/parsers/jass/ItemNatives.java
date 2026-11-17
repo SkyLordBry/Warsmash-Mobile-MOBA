@@ -120,7 +120,8 @@ final class ItemNatives extends CommonNatives {
 				(arguments, globalScope, triggerScope) -> {
 					final CItem whichItem = arguments.get(0).visit(ObjectJassValueVisitor.getInstance());
 					if (whichItem == null) {
-						return IntegerJassValue.of(0);
+						// A player, not an integer: scripts store it in player variables (an empty inventory slot).
+						return playerType.getNullValue();
 					}
 					final CUnit containedUnit = whichItem.getContainedUnit();
 					if (containedUnit != null) {

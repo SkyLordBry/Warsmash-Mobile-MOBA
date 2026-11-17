@@ -201,6 +201,10 @@ public class EventObjectEmitterObject extends GenericObject implements EmitterOb
 	private float getFloat(final MappedDataRow row, final String name) {
 		// Reforged tables put "_" in a cell that takes the default.
 		final Object x = row.get(name);
+		if (x == null) {
+			// An absent cell is empty, which the game reads as 0; map optimizers drop every 0 cell.
+			return 0f;
+		}
 		if (!(x instanceof Number)) {
 			return Float.NaN;
 		}
@@ -215,6 +219,10 @@ public class EventObjectEmitterObject extends GenericObject implements EmitterOb
 
 	private int getInt(final MappedDataRow row, final String name, final int defaultValue) {
 		final Object x = row.get(name);
+		if (x == null) {
+			// An absent cell is empty, which the game reads as 0; map optimizers drop every 0 cell.
+			return 0;
+		}
 		if (!(x instanceof Number)) {
 			return defaultValue;
 		}

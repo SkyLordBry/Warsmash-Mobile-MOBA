@@ -185,7 +185,8 @@ final class CUnitDamage {
 
 			final CUnitAttackDamageTakenModificationListenerDamageModResult result = new CUnitAttackDamageTakenModificationListenerDamageModResult(
 					damage, bonusDamage);
-			for (final CUnitAttackDamageTakenModificationListener listener : self.damageTakenModificationListeners) {
+			for (final CUnitAttackDamageTakenModificationListener listener : new ArrayList<>(
+					self.damageTakenModificationListeners)) {
 				listener.onDamage(simulation, source, self, flags, attackType, damageType, result);
 			}
 
@@ -227,7 +228,9 @@ final class CUnitDamage {
 			CUnitAggro.acquireAttackerOnHit(self, simulation, source, damage + bonusDamage);
 			final List<CWidgetEvent> eventList = self.getEventList(JassGameEventsWar3.EVENT_UNIT_DAMAGED);
 			if (eventList != null) {
-				for (final CWidgetEvent event : eventList) {
+				// A copy: damage triggers register more damage events (map damage-detection systems), which take
+				// effect from the next hit.
+				for (final CWidgetEvent event : new ArrayList<>(eventList)) {
 					final CommonTriggerExecutionScope damageScope = CommonTriggerExecutionScope.unitDamageTakenScope(
 							JassGameEventsWar3.EVENT_UNIT_DAMAGED, event.getTrigger(), self, source, trueDamage);
 					event.fire(self, damageScope);

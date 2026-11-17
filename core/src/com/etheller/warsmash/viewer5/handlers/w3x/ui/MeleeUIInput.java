@@ -309,6 +309,9 @@ final class MeleeUIInput {
 		if (!this.ui.userControlEnabled) {
 			return false;
 		}
+		if (this.ui.moba.keyDown(keycode)) {
+			return true;
+		}
 		if (keycode == Input.Keys.TAB) {
 			if (this.ui.selectedUnits.size() > 1) {
 				if (isShiftDown()) {
@@ -451,6 +454,9 @@ final class MeleeUIInput {
 	public boolean keyUp(final int keycode) {
 		if (!this.ui.userControlEnabled) {
 			return false;
+		}
+		if (this.ui.moba.keyUp(keycode)) {
+			return true;
 		}
 		return this.ui.cameraManager.keyUp(keycode);
 	}

@@ -57,7 +57,9 @@ public class BooleanJassValueVisitor implements JassValueVisitor<Boolean> {
 
 	@Override
 	public Boolean accept(final DummyJassValue value) {
-		throw new IllegalStateException("Unable to convert " + value + " to boolean");
+		// No value: a condition or filter function that returns nothing (maps use Condition(function f) with a
+		// "returns nothing" f to run code), or one that waited. The original evaluates both as false.
+		return Boolean.FALSE;
 	}
 
 	@Override

@@ -110,7 +110,7 @@ class StaticStateTest {
 			"constants#MAX_PLAYERS", "constants#GAME_VERSION", "constants#MODEL_DETAIL_PARTICLE_FACTOR",
 			"constants#CATCH_CURSOR", "constants#FULL_SCREEN_MENU_BACKDROP", "constants#FIX_FLAT_FILES_TILESET_LOADING",
 			"constants#ENABLE_MUSIC", "constants#LOAD_UNITS_FROM_WORLDEDIT_DATA",
-			"constants#CRASH_ON_INCOMPATIBLE_132_FEATURES", "constants#INPUT_HOTKEY_MODE",
+			"constants#CRASH_ON_INCOMPATIBLE_132_FEATURES", "constants#INPUT_HOTKEY_MODE", "constants#MOBA_CONTROLS",
 			"constants#PARSE_REIGN_OF_CHAOS_BETA_MODELS_INSTEAD", "constants#USE_NINE_ITEM_INVENTORY",
 			"constants#RACE_MANAGER", "constants#JASS_FILE_LIST", "constants#ABILITY_COMPATIBILITY",
 			// Arrays of constants, never written.
@@ -257,6 +257,7 @@ class StaticStateTest {
 			"core.util.WarsmashConstants#FIX_FLAT_FILES_TILESET_LOADING", "core.util.WarsmashConstants#ENABLE_MUSIC",
 			"core.util.WarsmashConstants#LOAD_UNITS_FROM_WORLDEDIT_DATA",
 			"core.util.WarsmashConstants#CRASH_ON_INCOMPATIBLE_132_FEATURES", "core.util.WarsmashConstants#INPUT_HOTKEY_MODE",
+			"core.util.WarsmashConstants#MOBA_CONTROLS",
 			"core.util.WarsmashConstants#PARSE_REIGN_OF_CHAOS_BETA_MODELS_INSTEAD",
 			"core.util.WarsmashConstants#USE_NINE_ITEM_INVENTORY", "core.util.WarsmashConstants#RACE_MANAGER",
 			"core.util.WarsmashConstants#DEFAULT_JASS_FILE_LIST", "core.util.WarsmashConstants#JASS_FILE_LIST",

@@ -511,6 +511,42 @@ final class MapViewerEffects {
 		return loadModelMdx(viewer.dataSource, viewer, path, viewer.mapPathSolver, viewer.solverParams);
 	}
 
+	/** Cache key of the empty model; not a file name any data source has. */
+	private static final String EMPTY_MODEL_KEY = "<warsmash-empty-model>.mdx";
+
+	/**
+	 * A model with nothing to draw and one "Stand" sequence, for units whose art is "_" (no model). Maps use such
+	 * units as invisible tokens: DotA's shops sell them, and its script turns each into an item. The original shows
+	 * nothing for them; without a model the renderer would have no instance to place.
+	 */
+	static MdxModel loadEmptyModel(final ModelViewer modelViewer) {
+		final com.etheller.warsmash.viewer5.Resource cached = modelViewer.fetchCache.get(EMPTY_MODEL_KEY);
+		if (cached instanceof MdxModel) {
+			return (MdxModel) cached;
+		}
+		final Object[] handlerAndDataType = modelViewer.findHandler(".mdx");
+		if (handlerAndDataType == null) {
+			return null;
+		}
+		final com.etheller.warsmash.viewer5.handlers.ResourceHandler handler = (com.etheller.warsmash.viewer5.handlers.ResourceHandler) handlerAndDataType[0];
+		final com.etheller.warsmash.viewer5.Resource resource = handler
+				.construct(new com.etheller.warsmash.viewer5.handlers.ResourceHandlerConstructionParams(modelViewer,
+						handler, ".mdx", null, EMPTY_MODEL_KEY));
+		final com.hiveworkshop.rms.parsers.mdlx.MdlxModel emptyModel = new com.hiveworkshop.rms.parsers.mdlx.MdlxModel();
+		final com.hiveworkshop.rms.parsers.mdlx.MdlxSequence stand = new com.hiveworkshop.rms.parsers.mdlx.MdlxSequence();
+		stand.name = "Stand";
+		stand.interval[0] = 0;
+		stand.interval[1] = 1000;
+		emptyModel.sequences.add(stand);
+		final java.nio.ByteBuffer mdx = emptyModel.saveMdx();
+		final byte[] bytes = new byte[mdx.remaining()];
+		mdx.get(bytes);
+		modelViewer.resources.add(resource);
+		modelViewer.fetchCache.put(EMPTY_MODEL_KEY, resource);
+		resource.loadData(new ByteArrayInputStream(bytes), null);
+		return (MdxModel) resource;
+	}
+
 	static MdxModel loadModelMdx(final DataSource dataSource, final ModelViewer modelViewer, final String path,
 			final PathSolver pathSolver, final Object solverParams) {
 		// "_" is the data's "no model" entry (e.g. empty art fields in the 1.29 SLKs).
@@ -528,5 +564,5 @@ final class MapViewerEffects {
 			}
 		}
 		return (MdxModel) modelViewer.load(mdxPath, pathSolver, solverParams);
-	}
+	}
 }
