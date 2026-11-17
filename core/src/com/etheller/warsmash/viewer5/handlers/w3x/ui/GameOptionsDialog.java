@@ -9,10 +9,12 @@ import com.badlogic.gdx.Input;
 import com.badlogic.gdx.utils.viewport.Viewport;
 import com.etheller.warsmash.input.touch.TouchInputRouter;
 import com.etheller.warsmash.launcher.CustomFolderChooser;
+import com.etheller.warsmash.launcher.LauncherOptions;
 import com.etheller.warsmash.parsers.fdf.GameUI;
 import com.etheller.warsmash.parsers.fdf.datamodel.FrameClass;
 import com.etheller.warsmash.parsers.fdf.datamodel.FrameDefinition;
 import com.etheller.warsmash.parsers.fdf.datamodel.FramePoint;
+import com.etheller.warsmash.parsers.fdf.datamodel.MenuItem;
 import com.etheller.warsmash.parsers.fdf.datamodel.SetPointDefinition;
 import com.etheller.warsmash.parsers.fdf.datamodel.fields.FloatFrameDefinitionField;
 import com.etheller.warsmash.parsers.fdf.datamodel.fields.StringFrameDefinitionField;
@@ -77,6 +79,8 @@ final class GameOptionsDialog {
 	private CheckBoxFrame vSync;
 	private int particles;
 	private int unitShadows;
+	/** The choice in {@link LauncherOptions#FRAME_CAPS}. */
+	private int frameCap;
 
 	private CheckBoxFrame sound;
 	private ScrollBarFrame soundVolume;
@@ -321,10 +325,33 @@ final class GameOptionsDialog {
 				Gdx.graphics.isFullscreen() ? "WINDOW_MODE_FULLSCREEN" : "WINDOW_MODE_WINDOWED"));
 		disablePopup("EscOptionsResolutionMenu", Gdx.graphics.getWidth() + " x " + Gdx.graphics.getHeight());
 		disablePopup("EscOptionsLightsMenu", "");
-		disablePopup("EscOptionsOcclusionMenu", "");
+		setUpFrameCapPopup();
 		hide("ModelDetailLabel", "ModelDetailValue", "AnimQualityLabel", "AnimQualityValue", "TextureQualityLabel",
 				"TextureQualityValue", "ResolutionLabel", "ResolutionValue", "SpellFilterLabel", "SpellFilterValue",
 				"SpellDetailLabel", "SpellDetailValue", "GammaValue");
+	}
+
+	/**
+	 * The engine has no occlusion choice: its line of the panel chooses the frame rate limit instead, a popup with the
+	 * caps of {@link LauncherOptions#FRAME_CAPS}.
+	 */
+	private void setUpFrameCapPopup() {
+		final PopupMenuFrame popup = (PopupMenuFrame) frame("EscOptionsOcclusionMenu");
+		if ((popup == null) || !(popup.getPopupMenuFrame() instanceof MenuFrame)) {
+			return;
+		}
+		final List<MenuItem> items = new ArrayList<>();
+		for (final int cap : LauncherOptions.FRAME_CAPS) {
+			items.add(new MenuItem(cap == 0 ? this.rootFrame.getTemplates().getDecoratedString("OFF")
+					: Integer.toString(cap), -2));
+		}
+		((MenuFrame) popup.getPopupMenuFrame()).setItems(this.uiViewport, items);
+		popup.getPopupMenuFrame().positionBounds(this.rootFrame, this.uiViewport);
+		final UIFrame label = frame("OcclusionLabel");
+		if (label instanceof StringFrame) {
+			this.rootFrame.setText((StringFrame) label, "Frame Rate Limit");
+		}
+		setUpPopup("EscOptionsOcclusionMenu", index -> this.frameCap = index);
 	}
 
 	private void createSoundControls() {
@@ -503,6 +530,8 @@ final class GameOptionsDialog {
 		this.unitShadows = options.isUnitShadows() ? 1 : 0;
 		showPopupValue((PopupMenuFrame) frame("EscOptionsParticlesMenu"), this.particles);
 		showPopupValue((PopupMenuFrame) frame("EscOptionsShadowsMenu"), this.unitShadows);
+		this.frameCap = LauncherOptions.frameCapChoice(options.getFrameCap());
+		showPopupValue((PopupMenuFrame) frame("EscOptionsOcclusionMenu"), this.frameCap);
 	}
 
 	private void writeVideo() {
@@ -511,6 +540,7 @@ final class GameOptionsDialog {
 		options.setVSync(checked(this.vSync, options.isVSync()));
 		options.setParticles(this.particles);
 		options.setUnitShadows(this.unitShadows != 0);
+		options.setFrameCap(LauncherOptions.FRAME_CAPS[this.frameCap]);
 	}
 
 	private void readSound() {

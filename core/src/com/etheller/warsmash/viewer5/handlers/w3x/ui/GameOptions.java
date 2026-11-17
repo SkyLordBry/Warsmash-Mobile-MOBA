@@ -81,7 +81,9 @@ public final class GameOptions {
 		FrameLimiter.setMaxFps(getFrameCap());
 		if (isVSyncAdjustable()) {
 			try {
-				Gdx.graphics.setVSync(isVSync());
+				// A cap paces the frames itself: vertical sync as well would hold each one to the next refresh, and a cap
+				// under the refresh rate (120 on a 144 Hz screen) would then draw frames one and two refreshes long.
+				Gdx.graphics.setVSync(isVSync() && (getFrameCap() == 0));
 			}
 			catch (final RuntimeException e) {
 				// Some desktop drivers refuse the swap interval, and LWJGL reads the GL error flag here, so an error

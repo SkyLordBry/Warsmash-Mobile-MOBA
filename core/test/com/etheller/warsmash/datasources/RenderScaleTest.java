@@ -48,7 +48,9 @@ class RenderScaleTest {
 		assertEquals(1, GraphicsSettings.renderScaleChoice(80));
 		assertEquals(0, LauncherOptions.frameCapChoice(0));
 		assertEquals(1, LauncherOptions.frameCapChoice(30));
-		assertEquals(2, LauncherOptions.frameCapChoice(120));
+		assertEquals(2, LauncherOptions.frameCapChoice(90));
+		assertEquals(3, LauncherOptions.frameCapChoice(120));
+		assertEquals(3, LauncherOptions.frameCapChoice(144));
 		assertEquals(0, LauncherOptions.frameCapChoice(20));
 	}
 }

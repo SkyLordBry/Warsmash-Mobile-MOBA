@@ -190,6 +190,7 @@
     <string name="options_cap_none">None</string>
     <string name="options_cap_30">30</string>
     <string name="options_cap_60">60</string>
+    <string name="options_cap_120">120</string>
     <string name="options_check_updates">Check for updates</string>
     <string name="options_debugging">Debugging</string>
     <string name="options_crash_logs">Save crash logs</string>

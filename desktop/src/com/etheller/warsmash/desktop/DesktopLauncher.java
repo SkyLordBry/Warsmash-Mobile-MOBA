@@ -88,8 +88,9 @@ public class DesktopLauncher {
 		config.addIcon("resources/Icon32.png", Files.FileType.Internal);
 		config.addIcon("resources/Icon64.png", Files.FileType.Internal);
 		config.addIcon("resources/Icon128.png", Files.FileType.Internal);
-//		config.foregroundFPS = 0;
-//		config.backgroundFPS = 0;
+		// The frame rate limit of the options paces the frames (FrameLimiter, else vertical sync); the backend's own
+		// default of 60 would hold every screen to 60 whatever the limit chosen.
+		config.foregroundFPS = 0;
 		final DisplayMode desktopDisplayMode = LwjglApplicationConfiguration.getDesktopDisplayMode();
 		config.width = desktopDisplayMode.width;
 		config.height = desktopDisplayMode.height;

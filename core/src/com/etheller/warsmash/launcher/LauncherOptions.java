@@ -81,9 +81,10 @@ public final class LauncherOptions {
 	/** The render scale choices, in the order of {@link GraphicsSettings#RENDER_SCALES}. */
 	public static final String[] RENDER_SCALES = { "options_scale_100", "options_scale_85", "options_scale_70",
 		"options_scale_50" };
-	/** The frame rate caps, where vertical sync cannot be turned off; 0 is none. Stored in Options.dat as frameCap. */
-	public static final int[] FRAME_CAPS = { 0, 30, 60 };
-	public static final String[] FRAME_CAP_NAMES = { "options_cap_none", "options_cap_30", "options_cap_60" };
+	/** The frame rate caps; 0 is none. Stored in Options.dat as frameCap. */
+	public static final int[] FRAME_CAPS = { 0, 30, 60, 120 };
+	public static final String[] FRAME_CAP_NAMES = { "options_cap_none", "options_cap_30", "options_cap_60",
+		"options_cap_120" };
 	public static final String KEY_FRAME_CAP = "frameCap";
 	public static final String KEY_VSYNC = "vsync";
 
