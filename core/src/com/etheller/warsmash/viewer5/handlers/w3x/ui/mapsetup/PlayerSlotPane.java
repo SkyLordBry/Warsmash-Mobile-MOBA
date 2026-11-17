@@ -111,7 +111,10 @@ public class PlayerSlotPane {
 		});
 		this.handicapMenu = (PopupMenuFrame) rootFrame.getFrameByName("HandicapMenu", index);
 		// Ping is measured only in network games.
-		rootFrame.getFrameByName("PingValue", index).setVisible(false);
+		final UIFrame pingValue = rootFrame.getFrameByName("PingValue", index);
+		if (pingValue != null) {
+			pingValue.setVisible(false);
+		}
 	}
 
 	public void setTeamCount(final GameUI rootFrame, final Viewport uiViewport, final int teamCount) {
@@ -171,8 +174,10 @@ public class PlayerSlotPane {
 		nameMenuItems.add(new MenuItem(rootFrame.getTemplates().getDecoratedString("COMPUTER_NORMAL"), -2));
 		nameMenuItems.add(new MenuItem(rootFrame.getTemplates().getDecoratedString("COMPUTER_INSANE"), -2));
 		setNameMenuTextByPlayer(rootFrame, player, nameMenuItems, fixedPlayerSettings);
-		rootFrame.setText(this.downloadValue, "");
-		this.downloadValue.setVisible(false);
+		if (this.downloadValue != null) {
+			rootFrame.setText(this.downloadValue, "");
+			this.downloadValue.setVisible(false);
+		}
 		setTextFromRacePreference(rootFrame, player);
 		this.color = player.getColor();
 		this.colorButtonValueFrame.setBackground(rootFrame.loadTexture("ReplaceableTextures\\"
@@ -222,16 +227,18 @@ public class PlayerSlotPane {
 		rootFrame.setText(this.teamButtonTitle,
 				String.format(rootFrame.getTemplates().getDecoratedString("TEAM_FORMAT"), team + 1));
 
-		final MenuFrame handicapItems = (MenuFrame) this.handicapMenu.getPopupMenuFrame();
-		final int handicapItem = Math.round((1.0f - player.getHandicap()) * 10);
-		if ((handicapItem >= 0) && (handicapItem < handicapItems.getMenuItemCount())) {
-			rootFrame.setText(
-					((StringFrame) ((GlueTextButtonFrame) this.handicapMenu.getPopupTitleFrame()).getButtonText()),
-					handicapItems.getMenuItem(handicapItem).getText());
+		if (this.handicapMenu != null) {
+			final MenuFrame handicapItems = (MenuFrame) this.handicapMenu.getPopupMenuFrame();
+			final int handicapItem = Math.round((1.0f - player.getHandicap()) * 10);
+			if ((handicapItem >= 0) && (handicapItem < handicapItems.getMenuItemCount())) {
+				rootFrame.setText(
+						((StringFrame) ((GlueTextButtonFrame) this.handicapMenu.getPopupTitleFrame()).getButtonText()),
+						handicapItems.getMenuItem(handicapItem).getText());
+			}
+			this.handicapMenu.setMenuClickListener((button, menuItemIndex) -> PlayerSlotPane.this.playerSlotPaneListener
+					.setPlayerHandicap(PlayerSlotPane.this.index, 1.0f - (menuItemIndex / 10f)));
+			this.handicapMenu.setEnabled(player.getSlotState() == CPlayerSlotState.PLAYING);
 		}
-		this.handicapMenu.setMenuClickListener((button, menuItemIndex) -> PlayerSlotPane.this.playerSlotPaneListener
-				.setPlayerHandicap(PlayerSlotPane.this.index, 1.0f - (menuItemIndex / 10f)));
-		this.handicapMenu.setEnabled(player.getSlotState() == CPlayerSlotState.PLAYING);
 		this.teamButtonFrame.setEnabled(player.isRaceSelectable() && (this.teamCount > 1));
 		if (!this.teamButtonFrame.isEnabled()) {
 			this.teamMenu.setVisible(false);

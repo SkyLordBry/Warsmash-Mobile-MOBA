@@ -52,6 +52,9 @@ public final class CSaveStorage {
 	}
 
 	public static FileHandle profileFile(final String name) {
+		if (Gdx.files == null) {
+			return null;
+		}
 		return Gdx.files.local("Save/" + profile + "/" + name);
 	}
 
@@ -120,6 +123,9 @@ public final class CSaveStorage {
 
 	/** Written beside the target first: a crash or a full disk must not take the previous file with it. */
 	public static boolean writeAtomically(final FileHandle file, final Writer writer) {
+		if (file == null) {
+			return false;
+		}
 		final FileHandle temporary = file.sibling(file.name() + ".tmp");
 		try {
 			file.parent().mkdirs();
@@ -169,7 +175,7 @@ public final class CSaveStorage {
 	}
 
 	public static boolean read(final FileHandle file, final Reader reader) {
-		if (!file.exists()) {
+		if ((file == null) || !file.exists()) {
 			return false;
 		}
 		try (DataInputStream in = new DataInputStream(new BufferedInputStream(file.read()))) {

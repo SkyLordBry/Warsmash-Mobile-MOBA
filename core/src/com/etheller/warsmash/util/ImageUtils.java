@@ -54,8 +54,14 @@ public final class ImageUtils {
 				// them as linear and then uploads with an sRGB format.
 				return getTexture(blpImage.getWidth(), blpImage.getHeight(), blpImage.getRgba());
 			}
-			if (!IMAGE_IO_AVAILABLE && path.toLowerCase().endsWith(".blp") && dataSource.has(path)) {
-				Log.warn("No decoder for " + path + " on this platform");
+			final ArgbImage tgaImage = findTgaInsteadOfBlp(dataSource, path);
+			if (tgaImage != null) {
+				return getTextureNoColorCorrection(tgaImage);
+			}
+			if (!IMAGE_IO_AVAILABLE) {
+				if (path.toLowerCase().endsWith(".blp") && dataSource.has(path)) {
+					Log.warn("No decoder for " + path + " on this platform");
+				}
 				return null;
 			}
 			final AnyExtensionImage imageInfo = getAnyExtensionImageFixRGB(dataSource, path, "texture");
@@ -130,6 +136,27 @@ public final class ImageUtils {
 		}
 		final ByteBuffer ddsData = readFully(dataSource, ddsPath);
 		return ddsData == null ? null : DdsDecoder.decode(ddsData, maxSize, false);
+	}
+
+	private static ArgbImage findTgaInsteadOfBlp(final DataSource dataSource, final String path) throws IOException {
+		String tgaPath = null;
+		if (path.toLowerCase().endsWith(".tga")) {
+			tgaPath = path;
+		}
+		else if (path.toLowerCase().endsWith(".blp")) {
+			final String basePath = path.substring(0, path.length() - 4);
+			final String candidate = basePath + ".tga";
+			final String found = dataSource.findFirst(path, candidate);
+			if (candidate.equalsIgnoreCase(found) || (!dataSource.has(path) && dataSource.has(candidate))) {
+				tgaPath = candidate;
+			}
+		}
+		if (tgaPath == null) {
+			return null;
+		}
+		try (InputStream stream = dataSource.getResourceAsStream(tgaPath)) {
+			return stream == null ? null : TgaFile.readTGAPixels(tgaPath, stream);
+		}
 	}
 
 	/**
@@ -211,6 +238,26 @@ public final class ImageUtils {
 			// The raw colors in a plain RGBA texture match both ImageIO variants: the
 			// sRGB corrected one keeps them, the other is uploaded with an sRGB format.
 			return new RgbaImage(blpImage.getWidth(), blpImage.getHeight(), blpImage.getRgba(), false);
+		}
+		final ArgbImage tgaImage = findTgaInsteadOfBlp(dataSource, path);
+		if (tgaImage != null) {
+			final int width = tgaImage.getWidth();
+			final int height = tgaImage.getHeight();
+			final ByteBuffer rgba = ByteBuffer.allocateDirect(width * height * 4);
+			for (int y = 0; y < height; y++) {
+				for (int x = 0; x < width; x++) {
+					final int pixel = tgaImage.getRGB(x, y);
+					rgba.put((byte) ((pixel >> 16) & 0xFF));
+					rgba.put((byte) ((pixel >> 8) & 0xFF));
+					rgba.put((byte) (pixel & 0xFF));
+					rgba.put((byte) ((pixel >>> 24) & 0xFF));
+				}
+			}
+			rgba.position(0);
+			return new RgbaImage(width, height, rgba, false);
+		}
+		if (!IMAGE_IO_AVAILABLE) {
+			return null;
 		}
 		final AnyExtensionImage imageInfo = getAnyExtensionImageFixRGB(dataSource, path, errorType);
 		final BufferedImage image = sRGBCorrect ? imageInfo.getRGBCorrectImageData() : imageInfo.getImageData();

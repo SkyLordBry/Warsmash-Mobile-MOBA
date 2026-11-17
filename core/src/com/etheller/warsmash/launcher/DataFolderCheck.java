@@ -29,6 +29,7 @@ public final class DataFolderCheck {
 		FOLDER,
 		/** The "_retail_" folder of a local files install: game files with the text in a locale layer. */
 		LOCAL_FILES,
+		MPQ,
 		NONE
 	}
 
@@ -70,6 +71,9 @@ public final class DataFolderCheck {
 		}
 		if ((localeLayer(folder) != null) && isReadable(child(child(folder, "units"), "UnitData.slk"))) {
 			return Kind.LOCAL_FILES;
+		}
+		if (isReadable(child(folder, "war3.mpq")) && isReadable(child(folder, "War3x.mpq"))) {
+			return Kind.MPQ;
 		}
 		return Kind.NONE;
 	}
@@ -167,12 +171,15 @@ public final class DataFolderCheck {
 			return true;
 		}
 		final String type = dataSources.getField("Type00");
-		if (!"Folder".equalsIgnoreCase(type) && !"CASC".equalsIgnoreCase(type)) {
+		if (!"Folder".equalsIgnoreCase(type) && !"CASC".equalsIgnoreCase(type) && !"MPQ".equalsIgnoreCase(type)) {
 			return true;
 		}
 		String path = dataSources.getField("Path00");
 		if ((path.length() > 1) && path.startsWith("\"") && path.endsWith("\"")) {
 			path = path.substring(1, path.length() - 1);
+		}
+		if ("MPQ".equalsIgnoreCase(type)) {
+			return new File(path).isFile();
 		}
 		return detect(new File(path)) != Kind.NONE;
 	}
@@ -180,30 +187,46 @@ public final class DataFolderCheck {
 	public static String dataSourcesSection(final Kind kind, final File dataFolder, final File... extraFolders) {
 		final List<String> lines = new ArrayList<>();
 		int index = 0;
-		lines.add("Type00=" + (kind == Kind.CASC ? "CASC" : "Folder"));
-		lines.add("Path00=\"" + dataFolder.getAbsolutePath() + "\"");
-		if (kind == Kind.CASC) {
-			lines.add("Prefixes00=" + cascPrefixes(dataFolder));
-			// 1.31 stores its file table in the older TVFS layout.
-			if (cascVersion(dataFolder).startsWith("version 1.31")) {
-				lines.add("OldFormat00=1");
+		if (kind == Kind.MPQ) {
+			final String[] mpqs = { "war3.mpq", "War3x.mpq", "War3xlocal.mpq", "War3Patch.mpq" };
+			for (final String mpqName : mpqs) {
+				final File mpqFile = child(dataFolder, mpqName);
+				if (mpqFile != null && isReadable(mpqFile)) {
+					final String id = String.format(Locale.ROOT, "%02d", index++);
+					lines.add("Type" + id + "=MPQ");
+					lines.add("Path" + id + "=\"" + mpqFile.getAbsolutePath() + "\"");
+				}
 			}
+		}
+		else {
+			lines.add("Type00=" + (kind == Kind.CASC ? "CASC" : "Folder"));
+			lines.add("Path00=\"" + dataFolder.getAbsolutePath() + "\"");
+			if (kind == Kind.CASC) {
+				lines.add("Prefixes00=" + cascPrefixes(dataFolder));
+				// 1.31 stores its file table in the older TVFS layout.
+				if (cascVersion(dataFolder).startsWith("version 1.31")) {
+					lines.add("OldFormat00=1");
+				}
+			}
+			index++;
 		}
 		final List<File> folders = new ArrayList<>();
 		if (kind == Kind.LOCAL_FILES) {
 			folders.add(localeLayer(dataFolder));
 		}
+		if (kind == Kind.MPQ) {
+			folders.add(dataFolder);
+		}
 		folders.addAll(Arrays.asList(extraFolders));
 		for (final File extraFolder : folders) {
 			if ((extraFolder != null) && extraFolder.isDirectory()) {
-				index++;
-				final String id = String.format(Locale.ROOT, "%02d", index);
+				final String id = String.format(Locale.ROOT, "%02d", index++);
 				lines.add("Type" + id + "=Folder");
 				lines.add("Path" + id + "=\"" + extraFolder.getAbsolutePath() + "\"");
 			}
 		}
 		final StringBuilder section = new StringBuilder("[DataSources]\n");
-		section.append("Count=").append(index + 1).append('\n');
+		section.append("Count=").append(index).append('\n');
 		for (final String line : lines) {
 			section.append(line).append('\n');
 		}
@@ -215,8 +238,13 @@ public final class DataFolderCheck {
 		final String key = kind + ":" + folder.getAbsolutePath();
 		String description = DESCRIPTIONS.get(key);
 		if (description == null) {
-			description = kind == Kind.CASC ? cascVersion(folder)
-					: String.format(Locale.US, "%,d files", countFiles(folder));
+			if (kind == Kind.MPQ) {
+				description = "Warcraft III 1.27 (MPQ)";
+			}
+			else {
+				description = kind == Kind.CASC ? cascVersion(folder)
+						: String.format(Locale.US, "%,d files", countFiles(folder));
+			}
 			DESCRIPTIONS.put(key, description);
 		}
 		return description;
@@ -279,7 +307,13 @@ public final class DataFolderCheck {
 
 	/** The file whose reading made the folder count as game data. */
 	public static String checkedFile(final Kind kind) {
-		return kind == Kind.CASC ? ".build.info" : "units/UnitData.slk";
+		if (kind == Kind.CASC) {
+			return ".build.info";
+		}
+		if (kind == Kind.MPQ) {
+			return "War3x.mpq";
+		}
+		return "units/UnitData.slk";
 	}
 
 	/**
@@ -291,7 +325,10 @@ public final class DataFolderCheck {
 		String locale = DESCRIPTIONS.get(key);
 		if (locale == null) {
 			locale = "";
-			if (kind == Kind.CASC) {
+			if (kind == Kind.MPQ) {
+				locale = "enUS";
+			}
+			else if (kind == Kind.CASC) {
 				locale = cascLocales(folder).isEmpty() ? "" : cascLocale(folder);
 			}
 			else {
