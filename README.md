@@ -1,283 +1,163 @@
-![Warsmash Reforged](docs/images/banner.png)
+![Warsmash-Mobile-MOBA](docs/images/banner.png)
+
+<h1 align="center">Warsmash-Mobile-MOBA</h1>
 
 <p align="center">
-  <b>W3 on Windows and on Android phones and tablets: an engine and a launcher that play from your own copy of the game.</b>
+  <b>Play classic DotA and custom hero-arena (AoS) maps on Android with modern touch MOBA controls — open-source and powered by your own copy of W3.</b>
 </p>
 
 <p align="center">
-  <img alt="Platform: Windows and Android" src="https://img.shields.io/badge/platform-Windows%20%7C%20Android%208.0%2B-3DDC84?logo=android&logoColor=white">
-  <img alt="Version 0.3.8" src="https://img.shields.io/badge/version-0.3.8-blue">
+  <img alt="Platform: Android 8.0+ and Windows" src="https://img.shields.io/badge/platform-Android%208.0%2B%20%7C%20Windows-3DDC84?logo=android&logoColor=white">
+  <img alt="Base Version: 0.3.90" src="https://img.shields.io/badge/base-v0.3.90-blue">
   <img alt="Licence: AGPL-3.0" src="https://img.shields.io/badge/licence-AGPL--3.0-orange">
-  <img alt="Engine: Warsmash" src="https://img.shields.io/badge/engine-Warsmash-8a2be2">
-  <img alt="Languages: Java 17, JASS2, GLSL" src="https://img.shields.io/badge/code-Java%2017%20%7C%20JASS2%20%7C%20GLSL-lightgrey">
+  <img alt="Focus: Mobile DotA & AoS Controls" src="https://img.shields.io/badge/focus-Mobile%20MOBA%20Controls-8a2be2">
   <img alt="Game data: not included" src="https://img.shields.io/badge/game%20data-not%20included-critical">
 </p>
 
 > [!IMPORTANT]
-> **This project contains no game content.** The Android APK and the Windows build hold the engine and the launcher only.
-> Models, textures, sound, music, maps, campaigns, movies and texts are read at run time from **your own, legally
-> owned copy of W3**, whose folder you choose when the app starts for the first time.
-> No game data is distributed here and none may be requested here.
->
-> This project is not affiliated with or endorsed by Blizzard Entertainment.
+> **No copyrighted game files are included here.** The app only contains the open-source engine and launcher.
+> Maps, models, textures, sounds, and text are loaded on your device from **your own copy of W3** (1.27 MPQ, 1.31+ CASC, or extracted files).
+> Please do not share or request copyrighted game data in issues or discussions. This project is independent and not affiliated with Blizzard Entertainment.
+
+---
+
+## Why this fork?
+
+Traditional W3 ports play like a desktop RTS squeezed onto a touchscreen. **Warsmash-Mobile-MOBA** (a fork of [`nikoltu/W3AndroidEngine`](https://github.com/nikoltu/W3AndroidEngine), built on [`Retera/WarsmashModEngine`](https://github.com/Retera/WarsmashModEngine)) focuses on making **DotA and custom hero-arena maps feel natural on phones and tablets**:
+
+- **Touch-first MOBA HUD** — virtual movement stick, attack & target lock, drag-to-aim skills, courier wheel, and tap-to-level `+` badges.
+- **Smart Item Shop & Build Trees** — works with both **DotA** unit-sold shops and **custom AoS maps** (like *Bleach vs One Piece*) that use `(shop)` / `- <gold>` recipes, `or` alternatives, and paid upgrade steps.
+- **Custom Map & Mobile Performance Work** — supports Building-patron hero selection (`Circle of Power`), 1.27 MPQ detection, FPS cap options (`Off / 30 / 60 / 120`), batched HUD rendering, faster visibility/pathfinding/collision lookups, and bug fixes for custom map timers, abilities, and freezes.
+
+*(Upstream engine features like LAN multiplayer, save/load, and single-player campaigns still live underneath, while our development focus stays on mobile MOBA playability and custom map compatibility.)*
 
 ## Contents
 
-- [What it is](#what-it-is)
 - [Screenshots](#screenshots)
-- [Feature status](#feature-status)
-- [Requirements](#requirements)
-- [Installing and supplying the game files](#installing-and-supplying-the-game-files)
-- [How it fits together](#how-it-fits-together)
-- [Building](#building)
-- [Tests](#tests)
-- [Project layout](#project-layout)
-- [Status and roadmap](#status-and-roadmap)
-- [Credits](#credits)
-- [Licence and legal notice](#licence-and-legal-notice)
-
-## What it is
-
-Warsmash Reforged is a continuation of Retera's [Warsmash](https://github.com/Retera/WarsmashModEngine) engine for Windows
-and Android. It has two parts:
-
-- **The engine** — a Java 17 / [libGDX](https://libgdx.com/) engine that reads the game's own data (CASC install or
-  extracted files), runs the game simulation and the map scripts in its own JASS2 interpreter, and draws the game
-  with OpenGL ES shaders. This fork adds touch and S Pen controls, the campaign flow, save and load, cinematics,
-  graphics sets (Classic, HD, Reforged), determinism work for replays, and the memory and speed work needed on phones.
-- **The launcher** — the front end that replaces the engine's own menus: game data check, player profiles,
-  campaign and mission lists, Custom Game, Load Game, Options, Help and the result page after every campaign
-  mission. It is built from your game data in either the Classic or the Reforged look, and the same launcher
-  runs on Android (native views) and on Windows.
-
-The aim is to play W3 on phones and tablets with classic graphics at a steady 30 FPS on weaker devices and up to
-120 FPS on faster ones, with game rules as close to the original as measurements allow.
+- [Mobile MOBA controls](#mobile-moba-controls)
+- [Quick start on Android](#quick-start-on-android)
+- [Feature overview](#feature-overview)
+- [Building & running tests](#building--running-tests)
+- [Contributing](#contributing)
+- [Credits & licence](#credits--licence)
 
 ## Screenshots
 
 <table>
   <tr>
-    <td width="50%"><img src="docs/images/screenshots/launcher-reforged.jpg" alt="Launcher — Reforged look"><br><sub>Launcher — Reforged look</sub></td>
-    <td width="50%"><img src="docs/images/screenshots/launcher-classic.jpg" alt="Launcher — Classic look"><br><sub>Launcher — Classic look</sub></td>
+    <td width="50%"><img src="docs/images/screenshots/dota/Screenshot_2026-12-04-20-12-00-941_com.etheller.warsmash.android.jpg" alt="DotA — Base and skill level-up HUD"><br><sub>DotA — Hero spawn and skill level-up HUD</sub></td>
+    <td width="50%"><img src="docs/images/screenshots/dota/Screenshot_2026-12-04-20-13-47-156_com.etheller.warsmash.android.jpg" alt="DotA — Touch ability aiming and cancel"><br><sub>DotA — Drag-to-aim ability targeting &amp; cancel</sub></td>
   </tr>
   <tr>
-    <td width="50%"><img src="docs/images/screenshots/campaign-human01-briefing.jpg" alt="Human campaign, Chapter One: loading screen"><br><sub>Human campaign, Chapter One: loading screen</sub></td>
-    <td width="50%"><img src="docs/images/screenshots/campaign-human01-game.jpg" alt="Human campaign, Chapter One: in game"><br><sub>Human campaign, Chapter One: in game</sub></td>
+    <td width="50%"><img src="docs/images/screenshots/dota/Screenshot_2026-12-04-20-12-22-287_com.etheller.warsmash.android.jpg" alt="DotA — Item shop build tree"><br><sub>DotA — Shop build tree with away/secret-shop indicator</sub></td>
+    <td width="50%"><img src="docs/images/screenshots/BleachVsOnePiece/Screenshot_2026-12-04-20-18-57-427_com.etheller.warsmash.android.jpg" alt="Bleach vs One Piece — Multi-tier recipe build tree"><br><sub>Bleach vs One Piece — Multi-tier custom shop recipe tree</sub></td>
   </tr>
   <tr>
-    <td width="50%"><img src="docs/images/screenshots/custom-game-loading.jpg" alt="Custom game: loading screen"><br><sub>Custom game: loading screen</sub></td>
-    <td width="50%"><img src="docs/images/screenshots/custom-game.jpg" alt="Custom game: Human base at the start"><br><sub>Custom game: Human base at the start</sub></td>
+    <td width="50%"><img src="docs/images/screenshots/dota/Screenshot_2026-12-04-20-13-17-993_com.etheller.warsmash.android.jpg" alt="DotA — Lane creep wave and target lock"><br><sub>DotA — River skirmish &amp; unit target lock</sub></td>
+    <td width="50%"><img src="docs/images/screenshots/dota/Screenshot_2026-12-04-20-14-56-659_com.etheller.warsmash.android.jpg" alt="DotA — Courier command wheel"><br><sub>DotA — Courier quick-action wheel</sub></td>
+  </tr>
+  <tr>
+    <td width="50%"><img src="docs/images/screenshots/BleachVsOnePiece/Screenshot_2026-12-04-20-17-33-184_com.etheller.warsmash.android.jpg" alt="Bleach vs One Piece — Hero arena"><br><sub>Bleach vs One Piece — Hero arena &amp; team scoreboard</sub></td>
+    <td width="50%"><img src="docs/images/screenshots/BleachVsOnePiece/Screenshot_2026-12-04-20-18-37-236_com.etheller.warsmash.android.jpg" alt="Bleach vs One Piece — Spell effects and cooldowns"><br><sub>Bleach vs One Piece — Combat abilities &amp; cooldown sweep</sub></td>
   </tr>
 </table>
 
-<p align="center"><sub>The engine on Windows with the user's own game data; game art © Blizzard Entertainment.</sub></p>
+<p align="center"><sub>Captured on Android using the player's own W3 data and custom maps; base art © Blizzard Entertainment, custom map assets © their respective creators.</sub></p>
 
-## Feature status
+## Mobile MOBA controls
 
-Legend: **Working** — used in the regular test runs or played on real devices ·
-**In progress** — partly built, not finished or not fully verified · **Planned** — decided, not built · **Not planned** — will never be implemented.
+When **Mobile Controls** and **MOBA mode** are enabled in Options, the desktop RTS console steps aside for a mobile HUD built around one hero:
 
-| Area | Feature | Status | Notes |
-|---|---|---|---|
-| Game data | Game data folder screen and check on first start | Working | CASC install or extracted files; 1.31 and newer, including Reforged |
-| Game data | Import ZIP of prepared data | Working | Classic data plus the graphics set ZIPs |
-| Launcher | Home, player profiles, Options, Help | Working | Classic and Reforged look |
-| Launcher | Campaign and mission lists | Working | Reign of Chaos and The Frozen Throne, grouped by game; campaign version and difficulty |
-| Launcher | Custom Game, Load Game | Working | Save filter on Load Game |
-| Launcher | Result page after every campaign mission, Continue to the next | Working | Scores, hero, time and difficulty; both looks |
-| Launcher | Windows launcher | Working | Same pages and recorded scenes as on Android |
-| Launcher | View Replay | In progress | Page is there; recording and playback are being built |
-| Game | Campaigns: cinematics, missions, victory and defeat, carry-over to the next mission | Working | Every Reign of Chaos and The Frozen Throne mission can be completed; tweaking required |
-| Game | Forsaken Kingdom campaigns | Planned | Listed as coming soon; needs Reforged 3.0 data |
-| Game | Custom games against computer players | Working | Full melee AI (expanding, buying items, attack waves) is planned |
-| Game | Save and load, also from the main menu | Working | |
-| Game | Cinematics: campaign intro, opening and ending movies | Working | Windows x64 and Android |
-| Graphics | Classic, HD and Reforged graphics sets | Working | Custom games use the chosen set; campaigns follow the campaign version |
-| Controls | Full touch control; S Pen | Working | |
-| Rules | Unit behaviour, combat, spells, abilities and timings | In progress | Measured against the original and calibrated step by step |
-| Simulation | Determinism and replays | In progress | |
-| Performance | Frame rate on phones and tablets | In progress | |
-| Multiplayer | LAN | Working | Up to 12 players, observers and referees, map transfer, rejoin and host migration |
-| Multiplayer | Online multiplayer | Not planned | Will never be implemented |
-
-## Requirements
-
-**To play**
-
-- An Android phone or tablet with Android 8.0 (API 26) or later (`arm64-v8a`, `armeabi-v7a` or `x86_64`).
-  Development devices are a Samsung Galaxy Tab S8 Ultra, a Galaxy S20+ and a Galaxy S23 Ultra.
-- Or a Windows PC with Java 17 (movies need Windows x64).
-- Your own copy of W3, version 1.31 or newer (including Reforged): an installed game folder (CASC) or files
-  extracted from it, for example with the [Reforged Extractor toolkit](https://github.com/nikoltu/W3-Android-prep-tool).
-  Tested with 1.31.1, 1.32.10 (extracted files) and 3.0.1. Older releases that ship MPQ archives (1.29 and earlier)
-  are not supported.
-
-**To build**
-
-- JDK 17.
-- Android SDK with platform 36 for the Android build.
-- Gradle comes with the wrapper (`gradlew`).
-
-## Installing and supplying the game files
-
-### Android
-
-1. Build and install the app (see [Building](#building)), or install an APK from the [Releases](../../releases)
-   page when one is attached.
-2. Copy the game data to the device: an installed game folder (CASC) or extracted files. The
-   [Reforged Extractor toolkit](https://github.com/nikoltu/W3-Android-prep-tool) prepares the data from your own
-   copy for this engine. Files copied into the app's own folder
-   (`Android/data/com.etheller.warsmash.android/files/data`) are found by themselves.
-3. On first start, choose that folder in the **Game data folder** screen with **Choose folder** and tap
-   **Continue**. A folder outside the app's own folder needs the **All files access** permission, which the
-   screen asks for.
-4. Later starts go straight to the launcher. To pick another folder, hold the app icon and choose **Game data**.
-
-The app only reads the game folder. Profiles, saves and settings are kept in the app's own storage.
-
-### Windows
-
-Without a map argument the program opens on its launcher, where you choose the game data folder. To start the
-engine directly instead:
-
-1. Copy `core/assets/warsmash.ini` to `core/assets/warsmash.local.ini`.
-2. Point `[DataSources]` at your game install:
-
-   ```ini
-   [DataSources]
-   Count=3
-   Type00=CASC
-   Path00="C:\Path\To\Game"
-   Prefixes00=war3.w3mod,war3.w3mod\_deprecated.w3mod,war3.w3mod\_locales\enus.w3mod
-   Type01=Folder
-   Path01="..\..\resources"
-   Type02=Folder
-   Path02="."
-   ```
-
-3. Run:
-
-   ```bash
-   ./gradlew desktop:runGame -Pargs="-window -ini warsmash.local.ini"
-   ```
-
-## How it fits together
-
-```mermaid
-flowchart LR
-    GF[("Player's game data<br/>CASC install or extracted files")]
-    subgraph App["Android APK or Windows build — no game content"]
-        L["Launcher<br/>profiles · campaigns · custom game · load · options"]
-        E["Engine (core)<br/>simulation · JASS2 interpreter · renderer"]
-        DS["Data sources<br/>CASC · folders · ZIP"]
-    end
-
-    L -- "launch request" --> E
-    E -- "game result" --> L
-    GF --> DS --> E
-    DS -. "skins, fonts, icons, scenes" .-> L
-```
-
-- Every game start goes through one **launch request** (map or mission, players, difficulty, graphics set);
-  every game end leaves one **game result**, from which the launcher shows the result page and starts the next
-  mission. A campaign's game cache is carried from mission to mission.
-- The engine reads the game data directly through layered data sources. Nothing derived from the retail files is
-  packaged; the launcher builds its skins, fonts and buttons on the device from the player's files.
-- The simulation is kept separate from rendering and input, which is the basis for save games, replays and LAN games.
-
-## Building
-
-| Path | State |
+| Control | How it works |
 |---|---|
-| Windows host, JDK 17, debug APK and Windows build | Tested — this is how every development build is made |
-| Release APK (minified) | Tested — `android:assembleRelease`, then signed with your own key (`zipalign` + `apksigner`) |
-| Linux / macOS host | Not tested |
+| **Move stick** (bottom-left) | Drag to steer your hero smoothly in any direction. |
+| **Attack button** (bottom-right) | Tap to basic-attack nearby targets; tap a unit in the world to target-lock. |
+| **Skill buttons & aim** | Tap to quick-cast, or hold and drag to aim ground/directional spells and release to fire (drag over **X** to cancel). |
+| **Skill upgrades (`+`)** | When you level up, tap the **`+`** badge on a skill icon to learn or upgrade it without opening another menu. |
+| **6-slot item bar & ground pickup** | Tap items to use them, long-press to drag/drop/give, or tap the floating pickup button when standing near items on the ground. |
+| **Courier & TP controls** | Quick-switch to your courier or trigger courier actions (deliver, return, speed burst) and Town Portal right from the right-hand cluster. |
+| **Item Shop (`$` button)** | Browse nearby base shops and away/secret shops in one overlay, see interactive component trees with owned checkmarks, **Follow** items on a side tracker, and tap **Buy next** to purchase missing parts in order. |
+| **Camera look & minimap** | Swipe the upper-right area of the screen to peek around the map, or tap the top-left minimap. |
 
-**Android:**
+## Quick start on Android
+
+### What you need
+- **Android 8.0+** phone or tablet (`arm64-v8a`, `armeabi-v7a`, or `x86_64`).
+- **Your own W3 files:** a **1.27 MPQ** install folder, a **1.31+ CASC** install, or extracted data (for 1.31+ CASC you can prepare files with [W3-Android-prep-tool](https://github.com/nikoltu/W3-Android-prep-tool)).
+- **Custom maps** (such as DotA or anime AoS maps) placed in your Maps folder.
+
+### Setup steps
+1. Install the APK from [Releases](../../releases) or [build it yourself](#building--running-tests).
+2. Copy your W3 game folder onto your device (if placed in `Android/data/com.veigar890.warsmash.moba/files/data`, the app finds it automatically).
+3. Launch the app and pick your game data folder when prompted (granting **All files access** if stored outside the app folder).
+4. In **Options**, make sure **Mobile Controls** is turned on, pick your preferred **FPS Limit** (`Off`, `30`, `60`, or `120`), open **Custom Game**, and jump into a match!
+
+> **Tip:** To re-pick your game data folder later, long-press the app icon on your Android home screen and choose **Game data**.
+
+## Feature overview
+
+| Area | Status | Notes |
+|---|---|---|
+| Mobile MOBA HUD & touch controls | Working | Virtual stick, attack lock, drag-to-aim skills, `+` upgrades, courier wheel |
+| Item shop & build trees | Working | Supports DotA unit shops plus custom `(shop)` / `- <gold>` recipes and paid combines |
+| Game data loading | Working | 1.27 MPQ archives, 1.31+ CASC installs, and extracted folders/ZIPs |
+| Custom AoS & hero maps | Improving | Supports building-patron hero picks (`Circle of Power`) and custom map ability fixes |
+| Performance & FPS cap | Working | Selectable FPS limit (`Off`, `30`, `60`, `120`) and mobile CPU/GPU optimizations |
+| LAN multiplayer & Save/Load | Working | Inherited from upstream `W3AndroidEngine` (no online Battle.net/server planned) |
+| Desktop PC build (Windows) | Working | Helpful for testing maps and debugging locally |
+
+## Building & running tests
+
+**Requirements:** JDK 17 and Android SDK (Platform 36). Gradle wrapper (`gradlew`) is included.
+
+**Build & install on Android:**
 
 ```bash
 ./gradlew android:assembleDebug
 ./gradlew android:installDebug
 ```
 
-The libGDX native libraries for each ABI are unpacked into `android/libs` by the build.
-
-**Windows:**
-
-```bash
-./gradlew desktop:classes
-./gradlew desktop:runGame -Pargs="-window -ini warsmash.local.ini"
-```
-
-## Tests
-
-Engine unit tests ([JUnit](https://junit.org/)) run on the host:
+**Run core engine & UI unit tests:**
 
 ```bash
 ./gradlew core:test
 ```
 
-180 tests at the time of writing: determinism (simulation checksums, `StrictMath`, handle allocation, static state),
-replays, saved games, path finding, player commands and selection, timers, sound timing, data sources and the
-launcher's campaign and result logic.
+<details>
+<summary>Windows desktop launch &amp; repository layout (for developers)</summary>
 
-Game rules are also checked against measurements of the original game, and the Android builds are checked on real
-devices before every version; those tools are not part of this repository.
+1. Copy `core/assets/warsmash.ini` to `core/assets/warsmash.local.ini` and point `[DataSources]` at your local W3 folder.
+2. Run:
 
-## Project layout
-
-```
-core/                   engine: simulation, JASS2 interpreter, rendering, launcher logic shared by both platforms
-  src/com/etheller/warsmash/launcher/    launch request, game result, campaigns, skins, profiles
-  src/com/etheller/warsmash/viewer5/     model and terrain rendering, game simulation
-  assets/               engine settings, shaders, icons
-  test/                 unit tests
-android/                Android app: launcher pages, data folder screen, engine activity
-desktop/                Windows launcher and engine start (LWJGL)
-shared/                 networking protocol shared by client and server
-server/                 game server (inherited from Warsmash)
-jassparser/             JASS2 grammar (ANTLR)
-fdfparser/              FDF interface definition grammar (ANTLR)
-resources/              engine-side scripts and interface files
-jars/                   bundled libraries
-docs/images/            images used in this file
+```bash
+./gradlew desktop:runGame -Pargs="-window -ini warsmash.local.ini"
 ```
 
-## Status and roadmap
+```
+core/                   shared game simulation, JASS2 interpreter, renderer, launcher, mobile MOBA UI & shop
+android/                Android launcher activities, options/settings screens, AndroidManifest & resources
+desktop/                Windows desktop runner (LWJGL) for quick testing
+shared/ & server/       networking & LAN support
+jassparser/ fdfparser/  ANTLR grammars for JASS2 scripts and FDF interfaces
+resources/              engine-side scripts and UI assets
+docs/images/            README banner and screenshots
+```
 
-Current version: **v0.3.90**
+</details>
 
-- **Custom games:** work end-to-end.
-- **Campaigns:** Reign of Chaos and The Frozen Throne can be completed to the end. Tweaking required.
-- **Controls:** full touch screen control, with S Pen support.
-- **Launcher:** built from your own game data, with Campaign, Custom Game, Load Game, Options and Help; the same
-  launcher on Android and Windows.
-- **Cinematics:** campaign intro, opening and ending movies play from the game data (Windows x64 and Android).
-- **Save and load**, also from the main menu.
-- **LAN games:** hosting and joining over the local network between phones, tablets and PCs; players that drop out
-  rejoin the running game, and the game moves to another host if the host leaves.
+## Contributing
 
-Next: determinism and replays, then full melee AI for all four races, performance on phones and calibration of
-the remaining rules.
+This project is open source and community-driven — if you enjoy playing DotA or classic custom maps on Android, contributions are always welcome!
 
-Known issues: Forsaken Kingdom campaigns cannot be played yet; movies on Windows need the x64 build of Java.
+- **Found a bug or crash on a map?** Open an issue with the **map name & version**, your **device model**, and what happened right before the crash or freeze.
+- **Want to hack on mobile UI or map compatibility?** Most MOBA HUD and shop logic lives under `core/src/com/etheller/warsmash/viewer5/handlers/w3x/ui/` (`MeleeUIMobile`, `MeleeUIMoba`, `MeleeUIMobileShop`), with JUnit tests in `core/test/`.
 
-## Credits
+## Credits & licence
 
-- **[Retera](https://github.com/Retera)** for [Warsmash](https://github.com/Retera/WarsmashModEngine), the engine this
-  repository continues, and everyone who contributed to it.
-- **[libGDX](https://libgdx.com/)** with `gdx-freetype`, **LWJGL 2**, **ANTLR 4**, **Gson**, **Guava**,
-  **Apache Commons Compress and IO**, and **FFmpeg** (JavaCPP) for movies on Windows, each under its own licence.
+- **[nikoltu](https://github.com/nikoltu)** — [W3AndroidEngine](https://github.com/nikoltu/W3AndroidEngine) (Android port, mobile HUD & MOBA shop foundation, launcher, LAN support).
+- **[Retera](https://github.com/Retera)** and contributors — [WarsmashModEngine](https://github.com/Retera/WarsmashModEngine) (the original open-source W3 engine).
+- **Libraries:** [libGDX](https://libgdx.com/) (`gdx-freetype`), LWJGL 2, ANTLR 4, Gson, Guava, Apache Commons Compress/IO, and FFmpeg (JavaCPP).
 
-## Licence and legal notice
+Licensed under the **GNU Affero General Public License v3.0 (AGPL-3.0)**, matching upstream; see [`LICENSE`](LICENSE). Third-party libraries retain their respective licences.
 
-The engine and the launcher are free software under the **GNU Affero General Public License, version 3**, same as
-upstream; see [`LICENSE`](LICENSE). Third-party components keep their own licences.
-
-W3, its models, textures, sound, music, maps, campaigns, movies and texts are the property of Blizzard
-Entertainment, Inc. They are **not** part of this repository or of any package built from it, and are not covered
-by the licence above. To use this engine you must own the game and supply its files yourself. Do not ask for, post
-or link game data in this project's issues or discussions.
-
-This is an independent, non-commercial project. It is not affiliated with, endorsed by or sponsored by Blizzard
-Entertainment. Blizzard Entertainment is a trademark or registered trademark of Blizzard Entertainment, Inc.
+> W3 game assets, maps, audio, and text remain the property of Blizzard Entertainment, Inc. and respective custom map authors, and are **not** included in this repository or covered by AGPL-3.0.

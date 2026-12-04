@@ -483,17 +483,101 @@ public enum RenderMathUtils {
 	 */
 	public static boolean intersectRayTriangles(final Ray ray, final float[] vertices, final int[] indices,
 			final int vertexSize, final Vector3 intersection) {
-		return intersectRayTriangles(ray, vertices, indices, null, indices.length, vertexSize, intersection);
+		return intersectRayTriangles(ray, vertices, indices, null, 0, indices.length, vertexSize, intersection);
+	}
+
+	/**
+	 * The same for a terrain mesh laid out as a grid: cell (x, y) is cell number y * columns + x, with its two
+	 * triangles at six indices from cell * 6, and covers [originX + x * cellSize, originX + (x + 1) * cellSize) and
+	 * likewise in y. Only the cells the ray passes over are tested, nearest first, so the first cell hit holds the
+	 * nearest intersection: a few hundred triangles instead of every triangle of the map, which on a phone took most of
+	 * a frame for each touch.
+	 */
+	public static boolean intersectRayGrid(final Ray ray, final float[] vertices, final int[] indices,
+			final int columns, final int rows, final float originX, final float originY, final float cellSize,
+			final Vector3 intersection) {
+		final double ox = ray.origin.x;
+		final double oy = ray.origin.y;
+		final double dx = ray.direction.x;
+		final double dy = ray.direction.y;
+		final double minX = originX;
+		final double minY = originY;
+		final double maxX = originX + (columns * (double) cellSize);
+		final double maxY = originY + (rows * (double) cellSize);
+		double tEnter = 0;
+		double tExit = Double.POSITIVE_INFINITY;
+		if (Math.abs(dx) < 1e-12) {
+			if ((ox < minX) || (ox > maxX)) {
+				return false;
+			}
+		}
+		else {
+			final double t1 = (minX - ox) / dx;
+			final double t2 = (maxX - ox) / dx;
+			tEnter = Math.max(tEnter, Math.min(t1, t2));
+			tExit = Math.min(tExit, Math.max(t1, t2));
+		}
+		if (Math.abs(dy) < 1e-12) {
+			if ((oy < minY) || (oy > maxY)) {
+				return false;
+			}
+		}
+		else {
+			final double t1 = (minY - oy) / dy;
+			final double t2 = (maxY - oy) / dy;
+			tEnter = Math.max(tEnter, Math.min(t1, t2));
+			tExit = Math.min(tExit, Math.max(t1, t2));
+		}
+		if (tEnter > tExit) {
+			return false;
+		}
+		int cellX = (int) Math.floor(((ox + (dx * tEnter)) - minX) / cellSize);
+		int cellY = (int) Math.floor(((oy + (dy * tEnter)) - minY) / cellSize);
+		cellX = Math.max(0, Math.min(columns - 1, cellX));
+		cellY = Math.max(0, Math.min(rows - 1, cellY));
+		final int stepX = dx > 0 ? 1 : (dx < 0 ? -1 : 0);
+		final int stepY = dy > 0 ? 1 : (dy < 0 ? -1 : 0);
+		final double tDeltaX = stepX == 0 ? Double.POSITIVE_INFINITY : cellSize / Math.abs(dx);
+		final double tDeltaY = stepY == 0 ? Double.POSITIVE_INFINITY : cellSize / Math.abs(dy);
+		double tMaxX = stepX == 0 ? Double.POSITIVE_INFINITY
+				: ((minX + ((cellX + (stepX > 0 ? 1 : 0)) * (double) cellSize)) - ox) / dx;
+		double tMaxY = stepY == 0 ? Double.POSITIVE_INFINITY
+				: ((minY + ((cellY + (stepY > 0 ? 1 : 0)) * (double) cellSize)) - oy) / dy;
+		for (int steps = columns + rows + 2; steps > 0; steps--) {
+			final int cell = (cellY * columns) + cellX;
+			if (intersectRayTriangles(ray, vertices, indices, null, cell * 6, (cell * 6) + 6, 3, intersection)) {
+				return true;
+			}
+			if (tMaxX < tMaxY) {
+				if (tMaxX > tExit) {
+					break;
+				}
+				cellX += stepX;
+				tMaxX += tDeltaX;
+			}
+			else {
+				if (tMaxY > tExit) {
+					break;
+				}
+				cellY += stepY;
+				tMaxY += tDeltaY;
+			}
+			if ((cellX < 0) || (cellX >= columns) || (cellY < 0) || (cellY >= rows)) {
+				break;
+			}
+		}
+		return false;
 	}
 
 	/** The same with the unsigned 16 bit indices of a model, kept as chars to halve their size. */
 	public static boolean intersectRayTriangles(final Ray ray, final float[] vertices, final char[] indices,
 			final int vertexSize, final Vector3 intersection) {
-		return intersectRayTriangles(ray, vertices, null, indices, indices.length, vertexSize, intersection);
+		return intersectRayTriangles(ray, vertices, null, indices, 0, indices.length, vertexSize, intersection);
 	}
 
 	private static boolean intersectRayTriangles(final Ray ray, final float[] vertices, final int[] intIndices,
-			final char[] charIndices, final int indexCount, final int vertexSize, final Vector3 intersection) {
+			final char[] charIndices, final int fromIndex, final int indexCount, final int vertexSize,
+			final Vector3 intersection) {
 		float min_dist = Float.MAX_VALUE;
 		boolean hit = false;
 
@@ -501,7 +585,7 @@ public enum RenderMathUtils {
 			throw new RuntimeException("triangle list size is not a multiple of 3");
 		}
 
-		for (int i = 0; i < indexCount; i += 3) {
+		for (int i = fromIndex; i < indexCount; i += 3) {
 			final int i1 = (intIndices != null ? intIndices[i] : charIndices[i]) * vertexSize;
 			final int i2 = (intIndices != null ? intIndices[i + 1] : charIndices[i + 1]) * vertexSize;
 			final int i3 = (intIndices != null ? intIndices[i + 2] : charIndices[i + 2]) * vertexSize;

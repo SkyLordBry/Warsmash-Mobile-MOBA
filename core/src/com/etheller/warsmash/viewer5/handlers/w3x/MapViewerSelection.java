@@ -335,12 +335,16 @@ final class MapViewerSelection {
 		viewer.worldScene.camera.screenToWorldRay(ray, War3MapViewer.mousePosHeap);
 		War3MapViewer.gdxRayHeap.set(ray[0], ray[1], ray[2], ray[3] - ray[0], ray[4] - ray[1], ray[5] - ray[2]);
 		War3MapViewer.gdxRayHeap.direction.nor();// needed for libgdx
+		final int[] corners = viewer.terrain.getCornerCount();
+		final float[] origin = viewer.terrain.centerOffset;
 		if (intersectWithWater) {
-			RenderMathUtils.intersectRayTriangles(War3MapViewer.gdxRayHeap, viewer.terrain.softwareWaterAndGroundMesh.vertices,
-					viewer.terrain.softwareWaterAndGroundMesh.indices, 3, out);
+			RenderMathUtils.intersectRayGrid(War3MapViewer.gdxRayHeap, viewer.terrain.softwareWaterAndGroundMesh.vertices,
+					viewer.terrain.softwareWaterAndGroundMesh.indices, corners[0] - 1, corners[1] - 1, origin[0],
+					origin[1], 128f, out);
 		} else {
-			RenderMathUtils.intersectRayTriangles(War3MapViewer.gdxRayHeap, viewer.terrain.softwareGroundMesh.vertices,
-					viewer.terrain.softwareGroundMesh.indices, 3, out);
+			RenderMathUtils.intersectRayGrid(War3MapViewer.gdxRayHeap, viewer.terrain.softwareGroundMesh.vertices,
+					viewer.terrain.softwareGroundMesh.indices, corners[0] - 1, corners[1] - 1, origin[0], origin[1],
+					128f, out);
 		}
 		War3MapViewer.rectangleHeap.set(Math.min(out.x, War3MapViewer.gdxRayHeap.origin.x), Math.min(out.y, War3MapViewer.gdxRayHeap.origin.y),
 				Math.abs(out.x - War3MapViewer.gdxRayHeap.origin.x), Math.abs(out.y - War3MapViewer.gdxRayHeap.origin.y));
@@ -502,6 +506,18 @@ final class MapViewerSelection {
 	 */
 	static RenderWidget pickConstructionByFootprint(final War3MapViewer viewer, final float x, final float y,
 			final CWidgetFilterFunction filter) {
+		// Asked on every pointer move: without a building under construction there is no ground point to find.
+		boolean constructing = false;
+		for (final RenderWidget widget : viewer.widgets) {
+			if ((widget instanceof RenderUnit) && ((RenderUnit) widget).getSimulationUnit().isBuilding()
+					&& ((RenderUnit) widget).getSimulationUnit().isConstructing()) {
+				constructing = true;
+				break;
+			}
+		}
+		if (!constructing) {
+			return null;
+		}
 		getClickLocation(viewer, viewer.constructionPickHeap, (int) x, (int) y, false, false);
 		final float pickX = viewer.constructionPickHeap.x;
 		final float pickY = viewer.constructionPickHeap.y;

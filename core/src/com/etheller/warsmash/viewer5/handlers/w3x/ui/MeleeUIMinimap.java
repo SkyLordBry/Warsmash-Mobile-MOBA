@@ -75,6 +75,26 @@ public class MeleeUIMinimap {
 				minimapFilledHeight);
 	}
 
+	/** Where the minimap is drawn, in interface coordinates. */
+	public Rectangle getDisplayArea() {
+		return new Rectangle(this.minimap);
+	}
+
+	/** Moves the minimap (the mobile controls put it where their layout says). */
+	public void setDisplayArea(final Rectangle area) {
+		if (this.minimap.equals(area)) {
+			return;
+		}
+		this.minimap.set(area);
+		final float worldWidth = this.playableMapArea.getWidth();
+		final float worldHeight = this.playableMapArea.getHeight();
+		final float worldSize = Math.max(worldWidth, worldHeight);
+		final float filledWidth = (worldWidth / worldSize) * this.minimap.width;
+		final float filledHeight = (worldHeight / worldSize) * this.minimap.height;
+		this.minimapFilledArea.set(this.minimap.x + ((this.minimap.width - filledWidth) / 2),
+				this.minimap.y + ((this.minimap.height - filledHeight) / 2), filledWidth, filledHeight);
+	}
+
 	public void setObserverView(final boolean observerView) {
 		this.observerView = observerView;
 	}

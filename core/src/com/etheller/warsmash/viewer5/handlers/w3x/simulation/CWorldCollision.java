@@ -1,6 +1,7 @@
 package com.etheller.warsmash.viewer5.handlers.w3x.simulation;
 
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Collections;
 import java.util.HashSet;
 import java.util.IdentityHashMap;
@@ -34,6 +35,11 @@ public class CWorldCollision {
 	private final AnyUnitExceptTwoIntersector anyUnitExceptTwoIntersector;
 	private final EachUnitOnlyOnceIntersector eachUnitOnlyOnceIntersector;
 	private final ItemEnumIntersectorBoolean itemEnumIntersectorBoolean;
+	private final List<CUnit> groundTrackers = new ArrayList<>();
+	private final List<CUnit> seaTrackers = new ArrayList<>();
+	private final FootprintCache groundFootprintCache = new FootprintCache();
+	private final FootprintCache amphibiousFootprintCache = new FootprintCache();
+	private boolean inPathingPhase;
 
 	public CWorldCollision(final Rectangle entireMapBounds, final float maxCollisionRadius) {
 		this.deadUnitCollision = new Quadtree<>(entireMapBounds);
@@ -76,9 +82,12 @@ public class CWorldCollision {
 					case AMPHIBIOUS:
 						this.seaUnitCollision.add(unit, bounds);
 						this.groundUnitCollision.add(unit, bounds);
+						addTracker(this.seaTrackers, unit);
+						addTracker(this.groundTrackers, unit);
 						break;
 					case FLOAT:
 						this.seaUnitCollision.add(unit, bounds);
+						addTracker(this.seaTrackers, unit);
 						break;
 					case FLY:
 						this.airUnitCollision.add(unit, bounds);
@@ -91,6 +100,7 @@ public class CWorldCollision {
 					case HORSE:
 					case HOVER:
 						this.groundUnitCollision.add(unit, bounds);
+						addTracker(this.groundTrackers, unit);
 						break;
 					}
 				}
@@ -136,9 +146,12 @@ public class CWorldCollision {
 						case AMPHIBIOUS:
 							this.seaUnitCollision.remove(unit, bounds);
 							this.groundUnitCollision.remove(unit, bounds);
+							removeTracker(this.seaTrackers, unit);
+							removeTracker(this.groundTrackers, unit);
 							break;
 						case FLOAT:
 							this.seaUnitCollision.remove(unit, bounds);
+							removeTracker(this.seaTrackers, unit);
 							break;
 						case FLY:
 							this.airUnitCollision.remove(unit, bounds);
@@ -151,6 +164,7 @@ public class CWorldCollision {
 						case HORSE:
 						case HOVER:
 							this.groundUnitCollision.remove(unit, bounds);
+							removeTracker(this.groundTrackers, unit);
 							break;
 						}
 					}
@@ -387,12 +401,56 @@ public class CWorldCollision {
 				NOT_A_TICK);
 	}
 
+	/**
+	 * Marks a pathing phase where unit positions, visibility, and walking ticks do not change, so footprint lookups
+	 * can share a flat per-cell cache across every unit's path search in the step.
+	 */
+	public void beginPathingPhase() {
+		this.inPathingPhase = true;
+		this.groundFootprintCache.invalidate();
+		this.amphibiousFootprintCache.invalidate();
+	}
+
+	public void endPathingPhase() {
+		this.inPathingPhase = false;
+		this.groundFootprintCache.invalidate();
+		this.amphibiousFootprintCache.invalidate();
+	}
+
+	private static void addTracker(final List<CUnit> list, final CUnit unit) {
+		if (!list.contains(unit)) {
+			list.add(unit);
+		}
+	}
+
+	private static void removeTracker(final List<CUnit> list, final CUnit unit) {
+		for (int i = list.size() - 1; i >= 0; i--) {
+			if (list.get(i) == unit) {
+				final int last = list.size() - 1;
+				if (i != last) {
+					list.set(i, list.get(last));
+				}
+				list.remove(last);
+				return;
+			}
+		}
+	}
+
 	/** As above, but units walking at gameTurnTick do not count. */
 	public boolean intersectsFootprintOtherThan(final PathingGrid pathingGrid, final float x, final float y,
 			final int footprintCells, final CUnit sourceUnitToIgnore, final CUnit sourceSecondUnitToIgnore,
 			final MovementType movementType, final int gameTurnTick) {
 		final int firstX = pathingGrid.getFootprintCellX(x, footprintCells);
 		final int firstY = pathingGrid.getFootprintCellY(y, footprintCells);
+		if (this.inPathingPhase) {
+			final boolean amphibious = movementType == MovementType.AMPHIBIOUS;
+			final FootprintCache cache = amphibious ? this.amphibiousFootprintCache : this.groundFootprintCache;
+			final int hit = cache.intersects(pathingGrid, firstX, firstY, footprintCells, sourceUnitToIgnore,
+					sourceSecondUnitToIgnore, gameTurnTick, amphibious, this.groundTrackers, this.seaTrackers);
+			if (hit >= 0) {
+				return hit > 0;
+			}
+		}
 		final float reach = 32f * (footprintCells + PathingGrid.getFootprintCells(this.maxCollisionRadius) + 1);
 		final Rectangle area = tempFootprintArea;
 		area.set(x - reach, y - reach, reach * 2, reach * 2);
@@ -475,6 +533,151 @@ public class CWorldCollision {
 	}
 
 	private static final int NOT_A_TICK = Integer.MIN_VALUE;
+
+	/**
+	 * Flat stamped per-cell grid of standing unit footprints, rebuilt once per pathing phase so A* expands nodes in
+	 * O(footprint) instead of walking the quadtree on every step.
+	 */
+	private static final class FootprintCache {
+		private PathingGrid builtGrid;
+		private int builtTick = NOT_A_TICK;
+		private boolean built;
+		private boolean hasOutOfBoundsUnits;
+		private int width;
+		private int height;
+		private int[] cellStamp;
+		private int[] cellCount;
+		private CUnit[] cellUnit0;
+		private CUnit[] cellUnit1;
+		private int stamp;
+
+		void invalidate() {
+			this.built = false;
+		}
+
+		int intersects(final PathingGrid pathingGrid, final int firstX, final int firstY, final int footprintCells,
+				final CUnit ignore1, final CUnit ignore2, final int walkingTick, final boolean includeSea,
+				final List<CUnit> groundTrackers, final List<CUnit> seaTrackers) {
+			if (!this.built || (this.builtGrid != pathingGrid) || (this.builtTick != walkingTick)) {
+				rebuild(pathingGrid, walkingTick, includeSea, groundTrackers, seaTrackers);
+			}
+			final int lastX = (firstX + footprintCells) - 1;
+			final int lastY = (firstY + footprintCells) - 1;
+			if (this.hasOutOfBoundsUnits
+					&& ((firstX < 0) || (firstY < 0) || (lastX >= this.width) || (lastY >= this.height))) {
+				return -1;
+			}
+			final int minX = Math.max(0, firstX);
+			final int minY = Math.max(0, firstY);
+			final int maxX = Math.min(this.width - 1, lastX);
+			final int maxY = Math.min(this.height - 1, lastY);
+			for (int cy = minY; cy <= maxY; cy++) {
+				final int row = cy * this.width;
+				for (int cx = minX; cx <= maxX; cx++) {
+					final int idx = row + cx;
+					if (this.cellStamp[idx] != this.stamp) {
+						continue;
+					}
+					final int count = this.cellCount[idx];
+					if (count >= 3) {
+						return 1;
+					}
+					final CUnit u0 = this.cellUnit0[idx];
+					if ((u0 != ignore1) && (u0 != ignore2)) {
+						return 1;
+					}
+					if (count == 2) {
+						final CUnit u1 = this.cellUnit1[idx];
+						if ((u1 != ignore1) && (u1 != ignore2)) {
+							return 1;
+						}
+					}
+				}
+			}
+			return 0;
+		}
+
+		private void rebuild(final PathingGrid pathingGrid, final int walkingTick, final boolean includeSea,
+				final List<CUnit> groundTrackers, final List<CUnit> seaTrackers) {
+			final int w = pathingGrid.getWidth();
+			final int h = pathingGrid.getHeight();
+			final int size = w * h;
+			if ((this.cellStamp == null) || (this.cellStamp.length < size)) {
+				this.cellStamp = new int[size];
+				this.cellCount = new int[size];
+				this.cellUnit0 = new CUnit[size];
+				this.cellUnit1 = new CUnit[size];
+				this.stamp = 0;
+			}
+			else if (this.stamp == Integer.MAX_VALUE) {
+				Arrays.fill(this.cellStamp, 0);
+				this.stamp = 0;
+			}
+			this.width = w;
+			this.height = h;
+			this.builtGrid = pathingGrid;
+			this.builtTick = walkingTick;
+			this.built = true;
+			this.hasOutOfBoundsUnits = false;
+			this.stamp++;
+			stampList(pathingGrid, walkingTick, groundTrackers, false);
+			if (includeSea) {
+				stampList(pathingGrid, walkingTick, seaTrackers, true);
+			}
+		}
+
+		private void stampList(final PathingGrid pathingGrid, final int walkingTick, final List<CUnit> units,
+				final boolean skipAmphibious) {
+			for (int i = 0, n = units.size(); i < n; i++) {
+				final CUnit unit = units.get(i);
+				if (skipAmphibious && (unit.getMovementType() == MovementType.AMPHIBIOUS)) {
+					continue;
+				}
+				if (unit.isHidden() || unit.isUnenumerable()
+						|| (MovementType.FOOT_NO_COLLISION.equals(unit.getMovementType()) && !unit.isPathingDisabled())
+						|| unit.isNoUnitCollision()) {
+					continue;
+				}
+				if ((walkingTick != NOT_A_TICK) && unit.isWalking(walkingTick)) {
+					continue;
+				}
+				final float collisionSize = unit.getUnitType().getCollisionSize();
+				if (collisionSize <= 0f) {
+					continue;
+				}
+				final int cells = PathingGrid.getFootprintCells(collisionSize);
+				final int otherX = pathingGrid.getFootprintCellX(unit.getX(), cells);
+				final int otherY = pathingGrid.getFootprintCellY(unit.getY(), cells);
+				final int endX = (otherX + cells) - 1;
+				final int endY = (otherY + cells) - 1;
+				if ((otherX < 0) || (otherY < 0) || (endX >= this.width) || (endY >= this.height)) {
+					this.hasOutOfBoundsUnits = true;
+				}
+				final int minX = Math.max(0, otherX);
+				final int minY = Math.max(0, otherY);
+				final int maxX = Math.min(this.width - 1, endX);
+				final int maxY = Math.min(this.height - 1, endY);
+				for (int cy = minY; cy <= maxY; cy++) {
+					final int row = cy * this.width;
+					for (int cx = minX; cx <= maxX; cx++) {
+						final int idx = row + cx;
+						if (this.cellStamp[idx] != this.stamp) {
+							this.cellStamp[idx] = this.stamp;
+							this.cellCount[idx] = 1;
+							this.cellUnit0[idx] = unit;
+						}
+						else {
+							final int count = this.cellCount[idx];
+							if (count == 1) {
+								this.cellUnit1[idx] = unit;
+							}
+							this.cellCount[idx] = count + 1;
+						}
+					}
+				}
+			}
+		}
+	}
 
 	private static final class AnyUnitExceptTwoIntersector implements QuadtreeIntersector<CUnit> {
 		private CUnit firstUnit;

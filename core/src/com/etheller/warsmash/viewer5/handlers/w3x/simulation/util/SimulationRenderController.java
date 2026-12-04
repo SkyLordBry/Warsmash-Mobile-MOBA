@@ -109,6 +109,14 @@ public interface SimulationRenderController {
 
 	void heroRevived(CUnit trainedUnit);
 
+	/**
+	 * A script revived the hero where it stands (ReviveHero): the model comes back from its dissipated state, with the
+	 * revive effect only when the script asked for it.
+	 */
+	default void heroRevivedAtPoint(final CUnit hero, final boolean eyecandy) {
+		heroRevived(hero);
+	}
+
 	void heroDeathEvent(CUnit cUnit);
 
 	SimulationRenderComponentModel createSpellEffectOverDestructable(CUnit source, CDestructable target, War3ID alias,

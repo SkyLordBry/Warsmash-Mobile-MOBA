@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="app_name">Warsmash</string>
+    <string name="app_name">W3 Mobile</string>
     <string name="lan_channel_name">LAN game</string>
     <string name="lan_notification_title">LAN game in progress</string>
     <string name="lan_notification_text">Tap to return</string>
@@ -303,7 +303,7 @@ Android will not install the release over this copy, because it is signed with a
     <string name="custom_folder_unwritable">The folder cannot be written to. Choose another folder.</string>
     <string name="options_launcher">Launcher and engine</string>
     <string name="options_license">License</string>
-    <string name="options_license_value">GNU AGPL 3.0 · source on GitHub (nikoltu/WarsmashModEngine)</string>
+    <string name="options_license_value">GNU AGPL 3.0 · source on GitHub (Veigar890/Warsmash-Mobile-MOBA)</string>
     <string name="options_engine">Engine</string>
     <string name="options_engine_value">Warsmash by Retera and contributors · libGDX</string>
     <string name="options_art">Art, sounds and text</string>

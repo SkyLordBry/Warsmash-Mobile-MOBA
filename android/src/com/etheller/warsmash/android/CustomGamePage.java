@@ -354,7 +354,10 @@ final class CustomGamePage extends LauncherViews {
 					columns[0], menuY, columns[1], menuH);
 		}
 		else {
-			place(row, dropdown(glueList(SLOT_TYPES, 1), this.lobby.slotTypes[index], editable, menuH, textSize,
+			// Fixed player settings lock race, team and colour, not who plays: a player slot can still be given to a
+			// computer (DotA's allies and enemies), as in the original lobby.
+			final boolean typeEditable = editable || (slot.type == 1);
+			place(row, dropdown(glueList(SLOT_TYPES, 1), this.lobby.slotTypes[index], typeEditable, menuH, textSize,
 					choice -> this.lobby.slotTypes[index] = choice), columns[0], menuY, columns[1], menuH);
 		}
 		place(row, dropdown(glueList(RACES, 0), this.lobby.slotRaces[index], editable, menuH, textSize,

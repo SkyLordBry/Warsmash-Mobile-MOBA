@@ -74,6 +74,10 @@ final class GameOptionsDialog {
 	private CheckBoxFrame tooltips;
 	private CheckBoxFrame healthBars;
 	private CheckBoxFrame cinematicPortraits;
+	private CheckBoxFrame mobileControls;
+	private CheckBoxFrame mobileHaptics;
+	private GlueTextButtonFrame targetPriorityButton;
+	private int targetPriority;
 
 	private ScrollBarFrame gamma;
 	private CheckBoxFrame vSync;
@@ -232,7 +236,52 @@ final class GameOptionsDialog {
 		// Reforged has this choice in its own options screen; the panel gets it in the place of the hidden lines.
 		this.cinematicPortraits = addCheckBox("CinematicPortraitsCheckBox", "HealthBarsCheckBox",
 				"OPTIONS_SHOW_CINE_PORTRAITS", "Show Portraits in Cinematics");
+		this.mobileControls = addCheckBox("MobileControlsCheckBox", "CinematicPortraitsCheckBox",
+				"OPTIONS_MOBILE_CONTROLS", "Mobile Controls (joystick)");
+		this.mobileHaptics = addCheckBox("MobileHapticsCheckBox", "MobileControlsCheckBox", "OPTIONS_MOBILE_HAPTICS",
+				"Button Vibration");
+		addTargetPriorityRow();
 		addCustomFolderRow();
+	}
+
+	private final String[] targetPriorityNames = { "Targeting: Closest", "Targeting: Lowest Health %",
+			"Targeting: Lowest Health" };
+
+	/**
+	 * Which enemy the mobile controls pick within reach (the attack button, a tapped skill): a button that steps
+	 * through the choices, under the vibration option.
+	 */
+	private void addTargetPriorityRow() {
+		final UIFrame above = frame(this.mobileHaptics != null ? "MobileHapticsCheckBox"
+				: this.mobileControls != null ? "MobileControlsCheckBox" : "CinematicPortraitsCheckBox");
+		if ((above == null) || !(above.getParent() instanceof AbstractUIFrame)
+				|| (this.rootFrame.getTemplates().getFrame("EscMenuButtonTemplate") == null)) {
+			return;
+		}
+		final AbstractUIFrame panel = (AbstractUIFrame) above.getParent();
+		final UIFrame made = this.rootFrame.createFrame("EscMenuButtonTemplate", panel, 0, 0);
+		if (!(made instanceof GlueTextButtonFrame)) {
+			return;
+		}
+		final GlueTextButtonFrame button = (GlueTextButtonFrame) made;
+		button.setWidth(GameUI.convertX(this.uiViewport, 0.2f));
+		button.setHeight(GameUI.convertY(this.uiViewport, 0.028f));
+		button.addSetPoint(new SetPoint(FramePoint.TOPLEFT, above, FramePoint.BOTTOMLEFT, 0,
+				GameUI.convertY(this.uiViewport, -0.004f)));
+		panel.add(button);
+		this.targetPriorityButton = button;
+		button.setOnClick(() -> {
+			this.targetPriority = (this.targetPriority + 1) % this.targetPriorityNames.length;
+			showTargetPriority();
+		});
+		showTargetPriority();
+	}
+
+	private void showTargetPriority() {
+		if ((this.targetPriorityButton != null) && (this.targetPriorityButton.getButtonText() instanceof StringFrame)) {
+			this.rootFrame.setText((StringFrame) this.targetPriorityButton.getButtonText(),
+					this.targetPriorityNames[this.targetPriority]);
+		}
 	}
 
 	/**
@@ -241,7 +290,9 @@ final class GameOptionsDialog {
 	 */
 	private void addCustomFolderRow() {
 		final CustomFolderChooser chooser = CustomFolderChooser.Holder.get();
-		final UIFrame above = frame("CinematicPortraitsCheckBox");
+		final UIFrame above = this.targetPriorityButton != null ? this.targetPriorityButton
+				: frame(this.mobileHaptics != null ? "MobileHapticsCheckBox"
+						: this.mobileControls != null ? "MobileControlsCheckBox" : "CinematicPortraitsCheckBox");
 		final FrameDefinition buttonTemplate = this.rootFrame.getTemplates().getFrame("EscMenuButtonTemplate");
 		final FrameDefinition labelTemplate = this.rootFrame.getTemplates().getFrame("EscMenuLabelTextTemplate");
 		if ((chooser == null) || !this.host.offersCustomFolder() || (above == null) || !(above.getParent() instanceof AbstractUIFrame)
@@ -510,6 +561,10 @@ final class GameOptionsDialog {
 		check(this.tooltips, options.isEnhancedTooltips());
 		check(this.healthBars, options.isAlwaysShowStatusBars());
 		check(this.cinematicPortraits, options.isCinematicPortraits());
+		check(this.mobileControls, options.isMobileControls());
+		check(this.mobileHaptics, options.isMobileHaptics());
+		this.targetPriority = options.getTargetPriority();
+		showTargetPriority();
 	}
 
 	private void writeGameplay() {
@@ -520,6 +575,9 @@ final class GameOptionsDialog {
 		options.setEnhancedTooltips(checked(this.tooltips, options.isEnhancedTooltips()));
 		options.setAlwaysShowStatusBars(checked(this.healthBars, options.isAlwaysShowStatusBars()));
 		options.setCinematicPortraits(checked(this.cinematicPortraits, options.isCinematicPortraits()));
+		options.setMobileControls(checked(this.mobileControls, options.isMobileControls()));
+		options.setMobileHaptics(checked(this.mobileHaptics, options.isMobileHaptics()));
+		options.setTargetPriority(this.targetPriority);
 	}
 
 	private void readVideo() {

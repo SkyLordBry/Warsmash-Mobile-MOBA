@@ -123,6 +123,21 @@ public class Trigger implements CAllocatedHandle {
 		return runActions(globalScope, triggerScope);
 	}
 
+	/**
+	 * ConditionalTriggerExecute: evaluate the trigger's conditions first, and only run the actions when they all
+	 * pass (like an event firing, but synchronous). Ignores the enabled flag, like TriggerExecute.
+	 *
+	 * @return the thread if it is still running (it slept), otherwise null
+	 */
+	public JassThread conditionalExecute(final GlobalScope globalScope, final TriggerExecutionScope triggerScope) {
+		this.evalCount++;
+		if (evaluate(globalScope, triggerScope)) {
+			this.execCount++;
+			return runActions(globalScope, triggerScope);
+		}
+		return null;
+	}
+
 	private JassThread runActions(final GlobalScope globalScope, final TriggerExecutionScope triggerScope) {
 		if (this.actions.isEmpty()) {
 			return null;

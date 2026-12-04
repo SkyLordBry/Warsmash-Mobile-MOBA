@@ -82,7 +82,7 @@ public final class CAbilitySellItems extends AbstractCAbility {
 						return; // call made by missingRequirement above
 					}
 				}
-				if (!CAbilityNeutralBuilding.hasPatron(unit, playerIndex)) {
+				if (CAbilityNeutralBuilding.patronAt(game, unit, playerIndex, true) == null) {
 					receiver.activationCheckFailed(CommandStringErrorKeys.A_VALID_PATRON_MUST_BE_NEARBY);
 				}
 				else if (itemSellState.getStock() > 0) {
@@ -204,29 +204,24 @@ public final class CAbilitySellItems extends AbstractCAbility {
 	public CBehavior beginNoTarget(final CSimulation game, final CUnit caster, final int playerIndex, final int orderId,
 			final boolean autoOrder) {
 		final War3ID itemTypeId = new War3ID(orderId);
-		final CAbilityNeutralBuilding neutralBuildingData = caster.getNeutralBuildingData();
 		final SellStockState itemSellState = this.itemToSellState.get(itemTypeId);
 		final CItemType itemType = game.getItemData().getItemType(itemTypeId);
-		if ((itemSellState != null) && (itemSellState.getStock() > 0) && (itemType != null)) {
-			if ((neutralBuildingData != null) && (neutralBuildingData.getSelectedPlayerUnit(playerIndex) != null)) {
-				final CUnit purchasingHero = neutralBuildingData.getSelectedPlayerUnit(playerIndex);
-				final CAbilityInventory purchasingInventoryData = purchasingHero.getInventoryData();
-				if (purchasingInventoryData != null) {
-					if (game.getPlayer(playerIndex).charge(itemType.getGoldCost(), itemType.getLumberCost())) {
-						itemSellState.chargeStock(1);
-						final CItem newItem = game.createItem(itemTypeId, caster.getX(), caster.getY());
-						purchasingInventoryData.giveItem(game, purchasingHero, newItem, false);
-						CShopEvents.fireSellItemEvents(game, caster, newItem, purchasingHero);
-					}
-				}
-			}
-			else if ((neutralBuildingData == null) || (playerIndex == caster.getPlayerIndex())) {
-				if (game.getPlayer(playerIndex).charge(itemType.getGoldCost(), itemType.getLumberCost())) {
-					itemSellState.chargeStock(1);
-					final CItem newItem = game.createItem(itemTypeId, caster.getX(), caster.getY());
-					CShopEvents.fireSellItemEvents(game, caster, newItem, null);
-				}
-			}
+		if ((itemSellState == null) || (itemSellState.getStock() <= 0) || (itemType == null)) {
+			return null;
+		}
+		// The item goes into the inventory of a unit of the buyer's standing at the shop; the shop's own owner has to
+		// stand there too, as in the game, so that no one buys from across the map. The command card only repeats it.
+		final CUnit purchasingHero = CAbilityNeutralBuilding.patronAt(game, caster, playerIndex, true);
+		final CAbilityInventory purchasingInventoryData = (purchasingHero == null) ? null
+				: purchasingHero.getInventoryData();
+		if (purchasingInventoryData == null) {
+			return null;
+		}
+		if (game.getPlayer(playerIndex).charge(itemType.getGoldCost(), itemType.getLumberCost())) {
+			itemSellState.chargeStock(1);
+			final CItem newItem = game.createItem(itemTypeId, caster.getX(), caster.getY());
+			purchasingInventoryData.giveItem(game, purchasingHero, newItem, false);
+			CShopEvents.fireSellItemEvents(game, caster, newItem, purchasingHero);
 		}
 		return null;
 	}

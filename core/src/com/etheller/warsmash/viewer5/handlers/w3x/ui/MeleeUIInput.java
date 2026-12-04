@@ -797,6 +797,11 @@ final class MeleeUIInput {
 												this.ui.activeCommandUnit.getSimulationUnit().getPlayerIndex(),
 												CommandStringErrorKeys.MUST_TARGET_A_UNIT_WITH_THIS_ACTION);
 									}
+									if (this.ui.isMobileLayout()) {
+										// The touch controls have no Cancel button: a tap that finds no target drops
+										// the skill, so the skill buttons are free again at once.
+										this.ui.commands.cancelActiveCommand();
+									}
 								}
 							}
 						}

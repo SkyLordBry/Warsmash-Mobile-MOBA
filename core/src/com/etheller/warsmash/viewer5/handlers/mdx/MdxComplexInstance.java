@@ -916,10 +916,15 @@ public class MdxComplexInstance extends ModelInstance {
 	 * Get an attachment node.
 	 */
 	public MdxNode getAttachment(final int id) {
+		// A model that is still loading has no nodes yet, and an effect can be asked for on the tick its unit
+		// appears (a hero picked at the start of the game, with an aura): report no attachment instead of failing.
+		if (this.nodes == null) {
+			return null;
+		}
 		final MdxModel model = (MdxModel) this.model;
 		final Attachment attachment = model.attachments.get(id);
 
-		if (attachment != null) {
+		if ((attachment != null) && (attachment.index < this.nodes.length)) {
 			return this.nodes[attachment.index];
 		}
 

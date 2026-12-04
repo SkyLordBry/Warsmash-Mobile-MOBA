@@ -419,6 +419,21 @@ final class MeleeUICommands {
 		}
 	}
 
+	/** Drops a command waiting for its target, as Cancel or a right click does. */
+	void cancelActiveCommand() {
+		if (this.ui.activeCommand == null) {
+			return;
+		}
+		this.ui.subMenuOrderIdStack.clear();
+		this.ui.activeCommandUnit = null;
+		this.ui.activeCommand = null;
+		this.ui.activeCommandOrderId = -1;
+		if (this.ui.draggingItem != null) {
+			setDraggingItem(null);
+		}
+		clearAndRepopulateCommandCard();
+	}
+
 	public void openMenu(final int orderId) {
 		if ((this.ui.activeCommand != null) && (this.ui.draggingItem == null)) {
 			// The only button shown while a command waits for a target is Cancel; it carries the open submenu's
@@ -939,8 +954,8 @@ final class MeleeUICommands {
 					}
 				}
 			}
-			if (index != -1) {
-				final MdxNode attachment = renderUnit.instance.getAttachment(index);
+			final MdxNode attachment = (index != -1) ? renderUnit.instance.getAttachment(index) : null;
+			if (attachment != null) {
 				this.rallyPointInstance.setParent(attachment);
 				this.rallyPointInstance.setLocation(0, 0, 0);
 			}

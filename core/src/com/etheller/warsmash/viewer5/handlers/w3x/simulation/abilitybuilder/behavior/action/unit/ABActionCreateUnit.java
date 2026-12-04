@@ -48,6 +48,12 @@ public class ABActionCreateUnit implements ABSingleAction {
 		final CUnit createdUnit = game.createUnitSimple(theId, thePlayer.getId(),
 				location.getX(), location.getY(), theFacing);
 		
+		if (createdUnit == null) {
+			// The map asked for a unit type it does not have; the original CreateUnit gives no unit and the script
+			// carries on, so this must not take the whole game down.
+			localStore.put(ABLocalStoreKeys.LASTCREATEDUNIT, null);
+			return;
+		}
 		if (addSummonedTag == null || addSummonedTag.callback(game, caster, localStore, castId)) {
 			createdUnit.addClassification(CUnitClassification.SUMMONED);
 			game.unitSummoned(caster, createdUnit);

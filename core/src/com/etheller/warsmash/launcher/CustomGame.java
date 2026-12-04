@@ -140,15 +140,16 @@ public final class CustomGame {
 	/** The game this lobby starts on a map. */
 	public LaunchRequest request(final GameCatalog.MapDetails details) {
 		final StringBuilder slots = new StringBuilder();
-		if (!fixedSlots(details)) {
-			for (int i = 0; i < details.slots.size(); i++) {
-				if (this.slotTypes[i] == SLOT_HIDDEN) {
-					continue;
-				}
-				final String type = this.slotTypes[i] == SLOT_YOU ? "USER" : SLOT_TYPES[this.slotTypes[i]][0];
-				new LauncherSlot(details.slots.get(i).id, type, this.slotRaces[i], this.slotTeams[i], this.slotColors[i])
-						.appendTo(slots);
+		// With fixed player settings only who plays a slot is chosen (a computer for DotA's allies and enemies); race,
+		// team and colour stay the map's.
+		final boolean fixed = fixedSlots(details);
+		for (int i = 0; i < details.slots.size(); i++) {
+			if (this.slotTypes[i] == SLOT_HIDDEN) {
+				continue;
 			}
+			final String type = this.slotTypes[i] == SLOT_YOU ? "USER" : SLOT_TYPES[this.slotTypes[i]][0];
+			new LauncherSlot(details.slots.get(i).id, type, fixed ? -1 : this.slotRaces[i],
+					fixed ? -1 : this.slotTeams[i], fixed ? -1 : this.slotColors[i]).appendTo(slots);
 		}
 		final StringBuilder options = new StringBuilder();
 		for (int i = 0; i < OPTION_NAMES.length; i++) {

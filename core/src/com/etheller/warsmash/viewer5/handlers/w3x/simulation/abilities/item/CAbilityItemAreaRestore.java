@@ -51,12 +51,58 @@ public class CAbilityItemAreaRestore extends AbstractCAbilityItemInstantUse {
 		return this.orderId;
 	}
 
+	/**
+	 * Whether this is the hero's own skill rather than an item's: DotA builds Shadow Fiend's Requiem of Souls on it.
+	 * A hero skill is cast as any no-target spell (cast time, animation, mana, the spell events the map's script
+	 * waits for); an item's acts at once.
+	 */
+	private boolean isHeroSkill(final CUnit unit) {
+		final com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.hero.CAbilityHero hero = unit
+				.getHeroData();
+		return (hero != null) && hero.getSkillsAvailable().contains(getAlias());
+	}
+
+	private com.etheller.warsmash.viewer5.handlers.w3x.simulation.behaviors.skills.CBehaviorNoTargetSpellBase skillBehavior;
+
+	@Override
+	public void onAdd(final CSimulation game, final CUnit unit) {
+		if (isHeroSkill(unit)) {
+			this.skillBehavior = new com.etheller.warsmash.viewer5.handlers.w3x.simulation.behaviors.skills.CBehaviorNoTargetSpellBase(
+					unit, this);
+		}
+	}
+
+	@Override
+	public CBehavior beginNoTarget(final CSimulation game, final CUnit caster, final int playerIndex, final int orderId,
+			final boolean autoOrder) {
+		if ((this.skillBehavior != null) && isHeroSkill(caster)) {
+			return this.skillBehavior.reset();
+		}
+		return null;
+	}
+
+	@Override
+	public boolean doEffect(final CSimulation simulation, final CUnit unit, final AbilityTarget target) {
+		restore(simulation, unit);
+		return false;
+	}
+
 	@Override
 	public boolean checkBeforeQueue(final CSimulation game, final CUnit caster, final int playerIndex,
 			final int orderId, final boolean autoOrder, final AbilityTarget target) {
 		if (orderId != this.orderId) {
 			return true;
 		}
+		if ((this.skillBehavior != null) && isHeroSkill(caster)) {
+			// Cast through the order, as a spell.
+			return true;
+		}
+		restore(game, caster);
+		caster.beginCooldown(game, getCode(), getCooldown());
+		return false;
+	}
+
+	private void restore(final CSimulation game, final CUnit caster) {
 		game.getWorldCollision().enumUnitsInRange(caster.getX(), caster.getY(), this.areaOfEffect, (enumUnit) -> {
 			if (enumUnit.canBeTargetedBy(game, caster, false, getTargetsAllowed(),
 					BooleanAbilityTargetCheckReceiver.<CWidget>getInstance().reset())) {
@@ -71,8 +117,6 @@ public class CAbilityItemAreaRestore extends AbstractCAbilityItemInstantUse {
 			return false;
 		});
 		game.unitSoundEffectEvent(caster, getAlias());
-		caster.beginCooldown(game, getCode(), getCooldown());
-		return false;
 	}
 
 	@Override
@@ -82,6 +126,11 @@ public class CAbilityItemAreaRestore extends AbstractCAbilityItemInstantUse {
 		if (cooldownRemaining > 0) {
 			receiver.cooldownNotYetReady(cooldownRemaining,
 					unit.getCooldownLengthDisplayTicks(game, getCode()) * WarsmashConstants.SIMULATION_STEP_TIME);
+		}
+		else if (isHeroSkill(unit) && (unit.getMana() < com.etheller.warsmash.viewer5.handlers.w3x.simulation.CReleaseCheats
+				.manaCost(game, unit, getManaCost()))) {
+			receiver.activationCheckFailed(
+					com.etheller.warsmash.viewer5.handlers.w3x.simulation.util.CommandStringErrorKeys.NOT_ENOUGH_MANA);
 		}
 		else {
 			receiver.useOk();
@@ -95,6 +144,6 @@ public class CAbilityItemAreaRestore extends AbstractCAbilityItemInstantUse {
 
 	@Override
 	public CAbilityCategory getAbilityCategory() {
-		return CAbilityCategory.ITEM;
+		return this.skillBehavior != null ? CAbilityCategory.SPELL : CAbilityCategory.ITEM;
 	}
 }

@@ -21,7 +21,7 @@ android {
     }
 
     defaultConfig {
-        applicationId = "com.etheller.warsmash.android"
+        applicationId = "com.veigar890.warsmash.moba"
         minSdk = 26
         targetSdk = 36
         versionCode = 390

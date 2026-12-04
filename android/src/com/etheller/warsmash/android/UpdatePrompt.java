@@ -54,7 +54,7 @@ import com.etheller.warsmash.launcher.UpdateCheck;
  */
 final class UpdatePrompt {
 	private static final String TAG = "Warsmash";
-	private static final String ACTION_RESULT = "com.etheller.warsmash.android.UPDATE_RESULT";
+	private static final String ACTION_RESULT = "com.veigar890.warsmash.moba.UPDATE_RESULT";
 	private static final int CHECK_TIMEOUT_MILLIS = 2000;
 	/** How long the window waits for the release check before it goes on without it. */
 	private static final long CHECK_WAIT_MILLIS = 2200;

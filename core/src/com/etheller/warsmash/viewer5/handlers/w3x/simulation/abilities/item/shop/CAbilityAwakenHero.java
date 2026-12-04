@@ -58,7 +58,7 @@ public class CAbilityAwakenHero extends AbstractGenericAliasedAbility {
 			final AbilityActivationReceiver receiver) {
 		final CPlayer player = game.getPlayer(playerIndex);
 		final CUnitType heroType = hero.getUnitType();
-		if (!CAbilityNeutralBuilding.hasPatron(tavern, playerIndex)) {
+		if (CAbilityNeutralBuilding.patronAt(game, tavern, playerIndex) == null) {
 			receiver.activationCheckFailed(CommandStringErrorKeys.A_VALID_PATRON_MUST_BE_NEARBY);
 		}
 		else if (player.getGold() < getGoldCost(game, hero)) {

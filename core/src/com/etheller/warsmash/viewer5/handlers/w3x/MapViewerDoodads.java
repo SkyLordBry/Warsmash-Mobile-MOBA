@@ -126,6 +126,9 @@ final class MapViewerDoodads {
 				maxRoll, defScale, doodadVariation);
 		renderDoodad.instance.uniformScale(defScale);
 		viewer.doodads.add(renderDoodad);
+		if (renderDoodad.instance instanceof com.etheller.warsmash.viewer5.handlers.mdx.MdxComplexInstance) {
+			viewer.animatedDoodads.add(renderDoodad);
+		}
 		viewer.decals.add(renderDoodad);
 	}
 

@@ -564,6 +564,11 @@ public class AbilityDataUI {
 	}
 
 	public BuffUI getBuffUI(final War3ID rawcode) {
+		if (rawcode == null) {
+			// A buff the ability data names none for (DotA's Quas and Exort, on Roar and Battle Roar, leave their
+			// first levels' buff empty): no icon, as in the game.
+			return null;
+		}
 		final BuffUI buffUI = this.rawcodeToBuffUI.get(rawcode);
 		if (buffUI == null) {
 			// Effects are named with differing case in the ability data (XEsn) and the buff table (Xesn).

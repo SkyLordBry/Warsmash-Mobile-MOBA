@@ -29,12 +29,15 @@ public class JassProgram {
 			for (final JassDefinitionBlock definitionBlock : this.everythingElse) {
 				definitionBlock.define(defaultScope, this);
 			}
+			this.everythingElse.clear();
 			for (final JassDefinitionBlock definitionBlock : this.libraries) {
 				definitionBlock.define(defaultScope, this);
 			}
+			this.libraries.clear();
 			for (final JassDefinitionBlock definitionBlock : this.scopes) {
 				definitionBlock.define(defaultScope, this);
 			}
+			this.scopes.clear();
 			final Integer globalsInitializerFunctionPtr = this.globalScope
 					.getUserFunctionInstructionPtr(GlobalScope.INIT_GLOBALS_AUTOGEN_FXN_NAME);
 			try {

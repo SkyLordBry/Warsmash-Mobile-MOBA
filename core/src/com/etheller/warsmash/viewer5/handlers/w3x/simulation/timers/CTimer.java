@@ -27,6 +27,15 @@ public abstract class CTimer {
 	private float pausedRemaining;
 	private int resumedFiresLeft;
 	private int generation;
+	private boolean inActiveQueue;
+
+	public boolean isInActiveQueue() {
+		return this.inActiveQueue;
+	}
+
+	public void setInActiveQueue(final boolean inActiveQueue) {
+		this.inActiveQueue = inActiveQueue;
+	}
 
 	public void setTimeoutTime(final float timeoutTime) {
 		this.timeoutTime = timeoutTime;

@@ -477,7 +477,10 @@ public class CSimulation implements CPlayerAPI, CSightWorld {
 	public void unregisterTimer(final CTimer timer) {
 		// Removed at once: a timer paused by another timer's callback must not fire later in the same tick (1.29).
 		this.addedTimers.remove(timer);
-		this.activeTimers.remove(timer);
+		if (timer.isInActiveQueue()) {
+			this.activeTimers.remove(timer);
+			timer.setInActiveQueue(false);
+		}
 	}
 
 	/** Drops the wake-ups of threads that sleep in a script program no longer run. */
@@ -485,23 +488,42 @@ public class CSimulation implements CPlayerAPI, CSightWorld {
 		final Predicate<CTimer> ofScope = timer -> (timer instanceof CTimerSleepAction)
 				&& (((CTimerSleepAction) timer).getSleepingThread().globalScope == scope);
 		this.addedTimers.removeIf(ofScope);
-		this.activeTimers.removeIf(ofScope);
+		this.activeTimers.removeIf(timer -> {
+			if (ofScope.test(timer)) {
+				timer.setInActiveQueue(false);
+				return true;
+			}
+			return false;
+		});
 	}
 
 	private void internalRegisterTimer(final CTimer timer) {
-		this.activeTimers.remove(timer);
-		final ListIterator<CTimer> listIterator = this.activeTimers.listIterator();
-		while (listIterator.hasNext()) {
-			final CTimer nextTimer = listIterator.next();
-			if ((nextTimer.getEngineFireTick() > timer.getEngineFireTick())
-					|| ((nextTimer.getEngineFireTick() == timer.getEngineFireTick())
-							&& (nextTimer.getQueueTime() > timer.getQueueTime()))) {
-				listIterator.previous();
+		if (timer.isInActiveQueue()) {
+			this.activeTimers.remove(timer);
+			timer.setInActiveQueue(false);
+		}
+		if (this.activeTimers.isEmpty()
+				|| (timer.getEngineFireTick() > this.activeTimers.peekLast().getEngineFireTick())
+				|| ((timer.getEngineFireTick() == this.activeTimers.peekLast().getEngineFireTick())
+						&& (timer.getQueueTime() >= this.activeTimers.peekLast().getQueueTime()))) {
+			this.activeTimers.addLast(timer);
+			timer.setInActiveQueue(true);
+			return;
+		}
+		final ListIterator<CTimer> listIterator = this.activeTimers.listIterator(this.activeTimers.size());
+		while (listIterator.hasPrevious()) {
+			final CTimer prevTimer = listIterator.previous();
+			if ((prevTimer.getEngineFireTick() < timer.getEngineFireTick())
+					|| ((prevTimer.getEngineFireTick() == timer.getEngineFireTick())
+							&& (prevTimer.getQueueTime() <= timer.getQueueTime()))) {
+				listIterator.next();
 				listIterator.add(timer);
+				timer.setInActiveQueue(true);
 				return;
 			}
 		}
-		this.activeTimers.addLast(timer);
+		this.activeTimers.addFirst(timer);
+		timer.setInActiveQueue(true);
 	}
 
 	/**
@@ -517,7 +539,25 @@ public class CSimulation implements CPlayerAPI, CSightWorld {
 		try {
 			while (!this.activeTimers.isEmpty()
 					&& (this.activeTimers.peek().getEngineFireTick() <= this.gameTurnTick)) {
-				this.activeTimers.pop().fire(this);
+				final CTimer timer = this.activeTimers.pop();
+				timer.setInActiveQueue(false);
+				if (PerfStats.ENABLED) {
+					final long t0 = System.nanoTime();
+					timer.fire(this);
+					final long dtNs = System.nanoTime() - t0;
+					if (dtNs >= 30_000_000L) {
+						String detail = null;
+						if (timer instanceof com.etheller.warsmash.viewer5.handlers.w3x.simulation.timers.CTimerJass) {
+							final Object fn = ((com.etheller.warsmash.viewer5.handlers.w3x.simulation.timers.CTimerJass) timer)
+									.getHandlerFunc();
+							detail = (fn == null) ? "event" : String.valueOf(fn);
+						}
+						PerfStats.slowTimer(this.gameTurnTick, timer, detail, dtNs);
+					}
+				}
+				else {
+					timer.fire(this);
+				}
 			}
 		}
 		finally {
@@ -526,7 +566,10 @@ public class CSimulation implements CPlayerAPI, CSightWorld {
 	}
 
 	public void internalUnregisterTimer(final CTimer timer) {
-		this.activeTimers.remove(timer);
+		if (timer.isInActiveQueue()) {
+			this.activeTimers.remove(timer);
+			timer.setInActiveQueue(false);
+		}
 	}
 
 	public CUnit internalCreateUnit(final War3ID typeId, final int playerIndex, final float x, final float y,
@@ -1297,10 +1340,16 @@ public class CSimulation implements CPlayerAPI, CSightWorld {
 		this.projectiles.addAll(this.newProjectiles);
 		this.newProjectiles.clear();
 		PerfStats.stepEnd(PerfStats.Step.PROJECTILES);
-		for (final CPathfindingProcessor pathfindingProcessor : this.pathfindingProcessors) {
-			if (pathfindingProcessor != null) {
-				pathfindingProcessor.update(this);
+		this.worldCollision.beginPathingPhase();
+		try {
+			for (final CPathfindingProcessor pathfindingProcessor : this.pathfindingProcessors) {
+				if (pathfindingProcessor != null) {
+					pathfindingProcessor.update(this);
+				}
 			}
+		}
+		finally {
+			this.worldCollision.endPathingPhase();
 		}
 		PerfStats.stepEnd(PerfStats.Step.PATHING);
 		this.gameTurnTick++;
@@ -1785,6 +1834,10 @@ public class CSimulation implements CPlayerAPI, CSightWorld {
 	public void researchFinishEvent(final CUnit cUnit, final War3ID queuedRawcode, final int level) {
 		getCommandErrorListener().showUpgradeCompleteAlert(cUnit.getPlayerIndex(), queuedRawcode, level);
 		noteAlertPosition(cUnit);
+	}
+
+	public void heroRevivedAtPoint(final CUnit hero, final boolean eyecandy) {
+		this.simulationRenderController.heroRevivedAtPoint(hero, eyecandy);
 	}
 
 	public void heroReviveEvent(final CUnit trainingUnit, final CUnit trainedUnit) {

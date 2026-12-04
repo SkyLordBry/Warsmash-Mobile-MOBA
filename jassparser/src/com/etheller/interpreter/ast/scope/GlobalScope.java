@@ -65,7 +65,7 @@ public final class GlobalScope {
 	public static final String KEYWORD_SCOPE_PRIVATE = "SCOPE_PRIVATE";
 	public static final String KEYNAME_THIS = "{this}";
 	private final List<GlobalScopeAssignable> indexedGlobals = new ArrayList<GlobalScopeAssignable>();
-	private final List<JassInstruction> instructions = new ArrayList<JassInstruction>();
+	private final List<JassInstruction> instructions = new ArrayList<JassInstruction>(131072);
 	private final Map<String, Integer> globals = new HashMap<>();
 	private final Map<String, GlobalScopeAssignable> fastGlobals = new HashMap<>();
 	private final Map<Integer, TriggerBooleanExpression> functionBoolExprs = new HashMap<>();
@@ -319,6 +319,8 @@ public final class GlobalScope {
 		this.instructions.add(new PushLiteralInstruction(JassType.NOTHING.getNullValue()));
 		this.instructions.add(new ReturnInstruction());
 
+		function.clearStatements();
+
 		return instructionPtr;
 	}
 
@@ -342,6 +344,8 @@ public final class GlobalScope {
 		begin.setOpCost(visitor.getLocalsOpCost());
 		this.instructions.add(new PushLiteralInstruction(JassType.NOTHING.getNullValue()));
 		this.instructions.add(new ReturnInstruction());
+
+		function.clearStatements();
 	}
 
 	public void defineGlobals(final int lineNo, final String sourceFile, final List<JassStatement> globalStatements,

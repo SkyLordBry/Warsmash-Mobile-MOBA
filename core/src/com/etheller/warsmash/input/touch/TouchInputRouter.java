@@ -19,6 +19,8 @@ public final class TouchInputRouter {
 	private static final int SHIFT_SLOT = 10;
 	private static volatile TouchInputRouter installed;
 	private int shiftPointerId = -1;
+	/** The touches gesture recognition has had a DOWN for and not yet an UP or CANCEL. */
+	private final java.util.Set<Integer> recognizerPointers = new java.util.HashSet<>();
 
 	private final Queue<PointerEvent> events = new ConcurrentLinkedQueue<>();
 	private final GestureRecognizer recognizer;
@@ -127,6 +129,7 @@ public final class TouchInputRouter {
 		if (this.resetRequested) {
 			this.resetRequested = false;
 			this.events.clear();
+			this.recognizerPointers.clear();
 			this.recognizer.onEvent(new PointerEvent(0, PointerEvent.Tool.UNKNOWN, PointerEvent.Action.CANCEL, 0, 0, 0,
 					0, 0, 0, this.clock.getAsLong()));
 			VirtualModifiers.setPenButtonHeld(false, this.penButton);
@@ -168,6 +171,34 @@ public final class TouchInputRouter {
 			return true;
 		}
 		return false;
+	}
+
+	/**
+	 * A finger that lands on the mobile controls (a joystick, a skill button) is theirs until it lifts and never reaches
+	 * gesture recognition, so other fingers keep giving taps and drags meanwhile.
+	 */
+	private static boolean handleMobileControlPointer(final PointerEvent event, final InputProcessor processor) {
+		if (!(processor instanceof TouchTarget)) {
+			return false;
+		}
+		final int action;
+		switch (event.action) {
+		case DOWN:
+			action = TouchTarget.POINTER_DOWN;
+			break;
+		case MOVE:
+			action = TouchTarget.POINTER_MOVE;
+			break;
+		case UP:
+			action = TouchTarget.POINTER_UP;
+			break;
+		case CANCEL:
+			action = TouchTarget.POINTER_CANCEL;
+			break;
+		default:
+			return false;
+		}
+		return ((TouchTarget) processor).mobileControlPointer(event.pointerId, action, event.x, event.y);
 	}
 
 	private static boolean isPen(final PointerEvent event) {
@@ -264,11 +295,26 @@ public final class TouchInputRouter {
 			}
 			break;
 		default:
+			if (!isPen(event) && handleMobileControlPointer(event, processor)) {
+				if (this.recognizerPointers.remove(event.pointerId)) {
+					// The mobile controls took over a touch the gestures had begun (a swipe that pans the camera):
+					// the gesture is dropped.
+					this.recognizer.onEvent(new PointerEvent(event.pointerId, event.tool, PointerEvent.Action.CANCEL,
+							event.x, event.y, 0, 0, 0, 0, this.clock.getAsLong()));
+				}
+				break;
+			}
 			if (handleShiftPointer(event, processor)) {
 				break;
 			}
 			if (this.debugLog && (event.action != PointerEvent.Action.MOVE)) {
 				Gdx.app.log(LOG_TAG, event.toString());
+			}
+			if (event.action == PointerEvent.Action.DOWN) {
+				this.recognizerPointers.add(event.pointerId);
+			}
+			else if ((event.action == PointerEvent.Action.UP) || (event.action == PointerEvent.Action.CANCEL)) {
+				this.recognizerPointers.remove(event.pointerId);
 			}
 			this.recognizer.onEvent(event);
 			break;

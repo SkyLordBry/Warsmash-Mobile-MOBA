@@ -1,7 +1,10 @@
 package com.etheller.warsmash.parsers.jass;
 
 import java.io.IOException;
+import java.io.InputStream;
 import java.io.InputStreamReader;
+import java.io.PushbackReader;
+import java.io.Reader;
 import java.nio.charset.StandardCharsets;
 import java.util.Collection;
 import java.util.Collections;
@@ -107,19 +110,37 @@ public class Jass2 {
 		return environment;
 	}
 
+	/**
+	 * A reader over a script that leaves out a byte order mark: some map editors write one at the start of war3map.j,
+	 * the original game ignores it, and the lexer would take it for a character it cannot read.
+	 */
+	private static Reader scriptReader(final InputStream input) {
+		final PushbackReader reader = new PushbackReader(new InputStreamReader(input, StandardCharsets.UTF_8), 1);
+		try {
+			final int first = reader.read();
+			if ((first != -1) && (first != '\uFEFF')) {
+				reader.unread(first);
+			}
+		}
+		catch (final IOException e) {
+			throw new RuntimeException(e);
+		}
+		return reader;
+	}
+
 	/** @return the reason the file does not compile, or null */
 	private static Exception readJassFile(final DataSource dataSource, final JassProgram jassProgramVisitor,
 			final String jassFilePath) {
 		final String jassFile = jassFilePath;
 		try {
-			try (InputStreamReader reader = new InputStreamReader(dataSource.getResourceAsStream(jassFile),
-					StandardCharsets.UTF_8)) {
+			try (Reader reader = scriptReader(dataSource.getResourceAsStream(jassFile))) {
 				final SmashJassParser smashJassParser = new SmashJassParser(reader);
 				smashJassParser.scanAndParse(jassFile, jassProgramVisitor);
 			}
 			return null;
 		}
 		catch (final Exception e) {
+			Log.error("Could not read JASS script " + jassFile);
 			Log.error(e);
 			JassLog.report(e);
 			return e;
@@ -185,8 +206,7 @@ public class Jass2 {
 				war3MapViewer, rootFrameListener);
 		for (final String jassFile : files) {
 			try {
-				try (InputStreamReader reader = new InputStreamReader(dataSource.getResourceAsStream(jassFile),
-						StandardCharsets.UTF_8)) {
+				try (Reader reader = scriptReader(dataSource.getResourceAsStream(jassFile))) {
 					final SmashJassParser smashJassParser = new SmashJassParser(reader);
 					smashJassParser.scanAndParse(jassFile, jassProgramVisitor);
 				}
@@ -863,8 +883,7 @@ public class Jass2 {
 			final String[] originalFiles, final JassProgram jassProgramVisitor, final String mainFunction, final boolean runMain) {
 		final Integer prevPtr = jassProgramVisitor.getGlobals().getUserFunctionInstructionPtr(mainFunction);
 		try {
-			try (InputStreamReader reader = new InputStreamReader(dataSource.getResourceAsStream(filename),
-					StandardCharsets.UTF_8)) {
+			try (Reader reader = scriptReader(dataSource.getResourceAsStream(filename))) {
 				final SmashJassParser smashJassParser = new SmashJassParser(reader);
 				smashJassParser.scanAndParse(filename, jassProgramVisitor);
 			}
@@ -908,8 +927,7 @@ public class Jass2 {
 		}
 		try {
 			for (final String aiFile : new String[] { "Scripts\\common.ai", scriptPath }) {
-				try (InputStreamReader reader = new InputStreamReader(dataSource.getResourceAsStream(aiFile),
-						StandardCharsets.UTF_8)) {
+				try (Reader reader = scriptReader(dataSource.getResourceAsStream(aiFile))) {
 					final SmashJassParser smashJassParser = new SmashJassParser(reader);
 					smashJassParser.scanAndParse(aiFile, jassProgram);
 				}

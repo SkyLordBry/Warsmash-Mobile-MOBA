@@ -21,12 +21,17 @@ public class CPlayerFogOfWar {
 	}
 
 	public static boolean isInSight(final int dx, final int dy, final int sightCells) {
-		final int far = Math.max(Math.abs(dx), Math.abs(dy));
-		final int near = Math.min(Math.abs(dx), Math.abs(dy));
+		final int adx = Math.abs(dx);
+		final int ady = Math.abs(dy);
+		final int far = Math.max(adx, ady);
 		if (far > sightCells) {
 			return false;
 		}
-		return Math.floor(Math.sqrt((sightCells * sightCells) - (near * near)) + 0.5) >= far;
+		if (far == 0) {
+			return true;
+		}
+		final int near = Math.min(adx, ady);
+		return ((sightCells * sightCells) - (near * near)) >= (((far * far) - far) + 1);
 	}
 	private final int width;
 	private final int height;

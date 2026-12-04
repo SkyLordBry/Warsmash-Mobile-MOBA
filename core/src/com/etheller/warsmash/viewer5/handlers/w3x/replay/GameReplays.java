@@ -74,8 +74,14 @@ public final class GameReplays {
 			"Units\\NeutralUpgradeFunc.txt", "Units\\NightElfUpgradeFunc.txt", "Units\\OrcUpgradeFunc.txt",
 			"Units\\UndeadUpgradeFunc.txt", "Units\\UpgradeSkin.txt", "Units\\MiscData.txt", "Units\\MiscGame.txt",
 			"TerrainArt\\Terrain.slk", "TerrainArt\\CliffTypes.slk", "TerrainArt\\Water.slk" };
-	/** Once a game second. */
+	/** Once a game second: how often the players of a shared game compare their games. */
 	public static final int CHECKSUM_INTERVAL = 20;
+	/**
+	 * Once a game minute (and at the end): how often a replay records the game's checksum. A checksum hashes the whole
+	 * game, scripts included, on the thread that draws: for a map with as much script state as DotA, a phone or tablet
+	 * took a tenth of a second or more for it, which made the game stutter every second.
+	 */
+	public static final int REPLAY_CHECKSUM_INTERVAL = 1200;
 
 	private GameReplays() {
 	}
@@ -127,7 +133,7 @@ public final class GameReplays {
 		return CReplayHeader.of(engineVersion(), BuildInfo.current().getCommit(),
 				BuildInfo.current().isOfficial(), mapFile, (int) map[0], map[1], dataChecksum(dataSource),
 				recordedAt, viewer.getGameSeed(), localPlayerIndex, viewer.getTimeScale(), config,
-				CHECKSUM_INTERVAL, CGameCache.snapshot());
+				REPLAY_CHECKSUM_INTERVAL, CGameCache.snapshot());
 	}
 
 	/** The same, with the players that play with a keyboard and mouse marked (bit i: player slot i). */

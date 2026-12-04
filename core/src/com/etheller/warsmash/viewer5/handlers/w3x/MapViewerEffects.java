@@ -399,10 +399,15 @@ final class MapViewerEffects {
 								bestFitAttachmentNameLength = attachmentNameLength;
 							}
 						}
-						if (index != -1) {
+						final MdxNode attachment = (index != -1) ? renderUnit.instance.getAttachment(index) : null;
+						if (attachment != null) {
 							modelInstance.detach();
-							final MdxNode attachment = renderUnit.instance.getAttachment(index);
 							modelInstance.setParent(attachment);
+							modelInstance.setLocation(0, 0, 0);
+						} else if (index != -1) {
+							// Its model is still loading, so it has no attachment node yet: follow the unit itself.
+							modelInstance.detach();
+							modelInstance.setParent(renderUnit.instance);
 							modelInstance.setLocation(0, 0, 0);
 						} else {
 							// TODO This is not consistent with War3, is it? Should look nice though.
@@ -465,9 +470,11 @@ final class MapViewerEffects {
 								bestFitAttachmentNameLength = attachmentNameLength;
 							}
 						}
-						if (index != -1) {
+						final MdxNode attachment = (index != -1)
+								? renderDest.getInstance().getAttachment(index)
+								: null;
+						if (attachment != null) {
 							modelInstance.detach();
-							final MdxNode attachment = renderDest.getInstance().getAttachment(index);
 							modelInstance.setParent(attachment);
 							modelInstance.setLocation(0, 0, 0);
 						} else {

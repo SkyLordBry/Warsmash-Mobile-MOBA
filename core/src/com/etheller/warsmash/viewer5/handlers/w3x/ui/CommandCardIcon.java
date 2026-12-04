@@ -42,6 +42,13 @@ public class CommandCardIcon extends AbstractRenderableFrame implements Clickabl
 	private int tipManaCost;
 	private char hotkey;
 	private boolean leftClickPlacesItem;
+	// What the mobile skill and item buttons draw of this button: they stand in for the console when it is hidden.
+	private Texture iconTexture;
+	private float cooldownRemaining;
+	private float cooldownMax;
+	private long cooldownSetAt;
+	private boolean manaShort;
+	private int numberOverlay = -1;
 
 	public CommandCardIcon(final String name, final UIFrame parent,
 			final CommandCardCommandListener commandCardCommandListener) {
@@ -75,6 +82,9 @@ public class CommandCardIcon extends AbstractRenderableFrame implements Clickabl
 		}
 		setVisible(false);
 		this.hotkey = '\0';
+		this.iconTexture = null;
+		this.cooldownRemaining = 0;
+		this.numberOverlay = -1;
 		this.abilityHandleId = 0;
 		this.orderId = 0;
 		this.autoCastOrderId = 0;
@@ -124,6 +134,12 @@ public class CommandCardIcon extends AbstractRenderableFrame implements Clickabl
 			this.cooldownActive = false;
 		}
 		this.iconFrame.setTexture(texture);
+		this.iconTexture = texture;
+		this.cooldownRemaining = cooldownRemaining;
+		this.cooldownMax = cooldownMax;
+		this.cooldownSetAt = System.nanoTime();
+		this.manaShort = notEnoughMana;
+		this.numberOverlay = numberOverlay;
 		this.abilityHandleId = abilityHandleId;
 		this.orderId = orderId;
 		this.autoCastOrderId = autoCastOrderId;
@@ -206,6 +222,28 @@ public class CommandCardIcon extends AbstractRenderableFrame implements Clickabl
 		return super.touchUp(screenX, screenY, button);
 	}
 
+	public Texture getIconTexture() {
+		return this.iconTexture;
+	}
+
+	/** The part of the cooldown still to run, 1 just after the cast, 0 when ready. */
+	public float getCooldownFraction() {
+		if ((this.cooldownMax <= 0) || (this.cooldownRemaining <= 0)) {
+			return 0;
+		}
+		final float remaining = this.cooldownRemaining - ((System.nanoTime() - this.cooldownSetAt) / 1e9f);
+		return Math.max(0, Math.min(1, remaining / this.cooldownMax));
+	}
+
+	public boolean isManaShort() {
+		return this.manaShort;
+	}
+
+	/** The number shown on the button (charges, stacks), or -1. */
+	public int getNumberOverlay() {
+		return this.numberOverlay;
+	}
+
 	public boolean isMenuButton() {
 		return this.menuButton;
 	}
@@ -250,6 +288,11 @@ public class CommandCardIcon extends AbstractRenderableFrame implements Clickabl
 
 	public boolean isAutoCastCapable() {
 		return this.autoCastOrderId != 0;
+	}
+
+	/** Whether the button's autocast is on now (a skill that also casts on a click, as Frost Arrows does). */
+	public boolean isAutoCastActive() {
+		return (this.autoCastOrderId != 0) && this.autoCastActive;
 	}
 
 	@Override

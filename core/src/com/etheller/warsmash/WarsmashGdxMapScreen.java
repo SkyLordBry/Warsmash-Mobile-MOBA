@@ -451,6 +451,11 @@ public class WarsmashGdxMapScreen implements InputProcessor, Screen, TouchTarget
 		final float deltaTime = Math.min(Gdx.graphics.getDeltaTime(), MAX_INTERFACE_FRAME_TIME);
 		Gdx.gl30.glBindVertexArray(WarsmashGdxGame.VAO);
 		this.meleeUI.update(deltaTime);
+		// The first frame makes the models of every unit the map starts with, and used to decode all of their
+		// textures in that one frame: 9.3 seconds of a 12 second first frame on a Helio G88 (measured with
+		// warsmash.perf). The same decoding on the two decoder threads, with the uploads spread over the frames
+		// after it, keeps that frame near the cost of reading the models; the textures show up as they arrive.
+		this.viewer.setDecodeTexturesInBackground(true);
 		this.viewer.updateAndRender();
 
 		WarsmashGdxGame.leaveViewerState(this.viewer.webGL);
@@ -775,6 +780,11 @@ public class WarsmashGdxMapScreen implements InputProcessor, Screen, TouchTarget
 	@Override
 	public int touchOverlaySlotAt(final int screenX, final int screenY) {
 		return this.meleeUI.touchOverlaySlotAt(screenX, screenY);
+	}
+
+	@Override
+	public boolean mobileControlPointer(final int pointerId, final int action, final float x, final float y) {
+		return this.meleeUI.mobileControlPointer(pointerId, action, x, y);
 	}
 
 	@Override

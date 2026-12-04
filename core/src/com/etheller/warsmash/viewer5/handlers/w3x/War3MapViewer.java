@@ -224,6 +224,7 @@ public class War3MapViewer extends AbstractMdxModelViewer implements MdxAssetLoa
 	public MappedData doodadMetaData = new MappedData();
 	public MappedData destructableMetaData = new MappedData();
 	public List<RenderDoodad> doodads = new ArrayList<>();
+	public List<RenderDoodad> animatedDoodads = new ArrayList<>();
 	static final float SKY_FAR_PLANE = 100000f;
 	static final float UNIT_INDICATOR_SECONDS = 3f;
 	static final float UNIT_INDICATOR_PULSE_SECONDS = 1f;
@@ -1128,6 +1129,7 @@ public class War3MapViewer extends AbstractMdxModelViewer implements MdxAssetLoa
 	@Override
 	public void update() {
 		PerfStats.frameStart();
+		uploadDecodedTextures();
 		if (this.anyReady) {
 			this.successfulFrames++;
 			// while paused everything is still placed and drawn, but no game or animation time passes
@@ -1174,7 +1176,7 @@ public class War3MapViewer extends AbstractMdxModelViewer implements MdxAssetLoa
 					projectileIterator.remove();
 				}
 			}
-			for (final RenderDoodad item : this.doodads) {
+			for (final RenderDoodad item : this.animatedDoodads) {
 				final ModelInstance instance = item.instance;
 				if (instance instanceof MdxComplexInstance) {
 					final MdxComplexInstance mdxComplexInstance = (MdxComplexInstance) instance;

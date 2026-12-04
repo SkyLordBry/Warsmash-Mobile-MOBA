@@ -35,6 +35,12 @@ public final class UserJassFunction {
 		return this.statements;
 	}
 
+	public void clearStatements() {
+		if (this.statements != null) {
+			this.statements.clear();
+		}
+	}
+
 	public List<JassParameter> getParameters() {
 		return this.parameters;
 	}

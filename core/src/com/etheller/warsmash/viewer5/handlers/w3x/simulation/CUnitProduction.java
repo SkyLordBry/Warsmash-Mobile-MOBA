@@ -485,6 +485,10 @@ final class CUnitProduction {
 		// Measured on 1.29: a hero revived by script uses its food again at once.
 		game.getPlayer(self.playerIndex).setUnitFoodUsed(self, self.unitType.getFoodUsed());
 		game.unitRepositioned(self);
+		// The model was left dissipated (faded out, drawn additively) when the hero died; nothing else brings it back
+		// for a revive by script, which is how DotA revives every hero.
+		game.heroRevivedAtPoint(self, doEyecandy);
+		self.getUnitAnimationListener().playAnimation(true, PrimaryTag.STAND, SequenceUtils.EMPTY, 1.0f, true);
 	}
 
 	static void queueResearch(final CUnit self, final CSimulation game, final War3ID rawcode) {

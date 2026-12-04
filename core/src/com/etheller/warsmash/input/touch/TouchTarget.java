@@ -54,6 +54,21 @@ public interface TouchTarget {
 		return PointKind.INTERFACE;
 	}
 
+	int POINTER_DOWN = 0;
+	int POINTER_MOVE = 1;
+	int POINTER_UP = 2;
+	int POINTER_CANCEL = 3;
+
+	/**
+	 * A finger for the on-screen game controls (the mobile joystick and buttons), at screen pixels with y down.
+	 *
+	 * @param action {@link #POINTER_DOWN}, {@link #POINTER_MOVE}, {@link #POINTER_UP} or {@link #POINTER_CANCEL}
+	 * @return whether the controls took it; a finger they took down is theirs until it lifts
+	 */
+	default boolean mobileControlPointer(final int pointerId, final int action, final float x, final float y) {
+		return false;
+	}
+
 	/** Whether the selection holds a unit of the player's that can take an order. */
 	default boolean hasOrderableSelection() {
 		return false;

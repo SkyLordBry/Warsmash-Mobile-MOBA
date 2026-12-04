@@ -1381,7 +1381,9 @@ final class MeleeUIInfoPanel {
 	}
 
 	public void positionPortrait() {
-		if (this.ui.cinematicPanel.isVisible() && !(this.ui.cinematics.isInterfaceFading() && this.ui.userUIEnabled)) {
+		// The mobile controls hide the console, and its portrait with it.
+		if ((this.ui.cinematicPanel.isVisible() && !(this.ui.cinematics.isInterfaceFading() && this.ui.userUIEnabled))
+				|| this.ui.mobileConsoleHidden) {
 			this.ui.portrait.portraitScene.show = false;
 			// A hidden scene still clears its viewport, which no letterbox covers in Reforged cinematics.
 			this.ui.portrait.portraitScene.camera.viewport(this.ui.tempRect.set(0, 0, 0, 0));

@@ -9,6 +9,11 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.Callable;
+import java.util.concurrent.ConcurrentLinkedQueue;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.atomic.AtomicInteger;
 
 import com.badlogic.gdx.Gdx;
 import com.badlogic.gdx.graphics.GL20;
@@ -47,6 +52,11 @@ public abstract class ModelViewer {
 	private int textureSizeLimit;
 	private boolean textureCompression;
 	private long textureBytes;
+	private static final int TEXTURE_DECODER_THREADS = 2;
+	private static final long UPLOAD_NANOS_PER_FRAME = 4_000_000L;
+	private volatile boolean decodeTexturesInBackground;
+	private ExecutorService textureDecoders;
+	private final ConcurrentLinkedQueue<Runnable> decodedUploads = new ConcurrentLinkedQueue<>();
 
 	public ModelViewer(final DataSource dataSource, final CanvasProvider canvas) {
 		this.dataSource = dataSource;
@@ -114,6 +124,69 @@ public abstract class ModelViewer {
 		return this.textureBytes;
 	}
 
+	/**
+	 * Decodes model textures on other threads from now on. Once a game runs, a texture seen for the first time (a creep
+	 * wave's, a spell effect's, a projectile's) used to be decoded in the frame that needed it, which stopped a phone's
+	 * game for a tenth of a second or more each time; it now shows a few frames later instead. Off while a map loads,
+	 * so the game starts with every texture it has loaded.
+	 */
+	public void setDecodeTexturesInBackground(final boolean background) {
+		this.decodeTexturesInBackground = background;
+	}
+
+	public boolean isDecodeTexturesInBackground() {
+		return this.decodeTexturesInBackground;
+	}
+
+	/** A decoded texture's upload, run on the drawing thread. */
+	public interface DecodedUpload<T> {
+		void upload(T decoded);
+	}
+
+	/** Runs the decoding on a decoding thread and its upload on the drawing thread once it is done. */
+	public <T> void decodeInBackground(final Callable<T> decode, final DecodedUpload<T> upload) {
+		synchronized (this) {
+			if (this.textureDecoders == null) {
+				final AtomicInteger count = new AtomicInteger();
+				this.textureDecoders = Executors.newFixedThreadPool(TEXTURE_DECODER_THREADS, runnable -> {
+					final Thread thread = new Thread(runnable, "texture-decoder-" + count.incrementAndGet());
+					thread.setDaemon(true);
+					thread.setPriority(Thread.NORM_PRIORITY - 1);
+					return thread;
+				});
+			}
+		}
+		this.textureDecoders.execute(() -> {
+			try {
+				final T decoded = decode.call();
+				this.decodedUploads.add(() -> upload.upload(decoded));
+			}
+			catch (final Exception e) {
+				Log.error(e);
+			}
+		});
+	}
+
+	/**
+	 * Uploads the textures decoded since, on the drawing thread, until the time is up; the rest wait for the next
+	 * frame, so a wave of new textures does not stop one frame instead.
+	 */
+	public void uploadDecodedTextures() {
+		final long start = System.nanoTime();
+		Runnable upload;
+		while ((upload = this.decodedUploads.poll()) != null) {
+			try {
+				upload.run();
+			}
+			catch (final RuntimeException e) {
+				Log.error(e);
+			}
+			if ((System.nanoTime() - start) > UPLOAD_NANOS_PER_FRAME) {
+				break;
+			}
+		}
+	}
+
 	public void setDataSource(final DataSource dataSource) {
 		this.dataSource = dataSource;
 	}
@@ -171,6 +244,13 @@ public abstract class ModelViewer {
 	}
 
 	public void dispose() {
+		synchronized (this) {
+			if (this.textureDecoders != null) {
+				this.textureDecoders.shutdownNow();
+				this.textureDecoders = null;
+			}
+		}
+		this.decodedUploads.clear();
 		for (final Resource resource : this.resources) {
 			resource.dispose();
 		}

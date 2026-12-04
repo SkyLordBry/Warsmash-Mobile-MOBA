@@ -216,7 +216,7 @@ public class CPathfindingProcessor {
 
 	// A melee game asks for four (walking units of four collision sizes); with fewer, entries pushed each other out
 	// and every search rebuilt one over the whole map.
-	private static final int REACHABILITY_CACHE = 5;
+	private static final int REACHABILITY_CACHE = 12;
 
 	/**
 	 * Which grid points of a search graph a unit can walk between, ignoring other units: the parts of the map apart
@@ -361,18 +361,21 @@ public class CPathfindingProcessor {
 				final int index = queue[head++];
 				final int cx = index % this.width;
 				final int cy = index / this.width;
-				for (final Direction direction : Direction.VALUES) {
-					final int nx = cx + direction.xOffset;
-					final int ny = cy + direction.yOffset;
-					if (!open(grid, nx, ny)) {
-						continue;
-					}
-					final int next = (ny * this.width) + nx;
-					if ((this.part[next] != 0) || !open(grid, cx, ny) || !open(grid, nx, cy)) {
-						continue;
-					}
-					this.part[next] = id;
-					queue[tail++] = next;
+				if ((cx > 0) && (this.part[index - 1] == 0) && open(grid, cx - 1, cy)) {
+					this.part[index - 1] = id;
+					queue[tail++] = index - 1;
+				}
+				if (((cx + 1) < this.width) && (this.part[index + 1] == 0) && open(grid, cx + 1, cy)) {
+					this.part[index + 1] = id;
+					queue[tail++] = index + 1;
+				}
+				if ((cy > 0) && (this.part[index - this.width] == 0) && open(grid, cx, cy - 1)) {
+					this.part[index - this.width] = id;
+					queue[tail++] = index - this.width;
+				}
+				if (((cy + 1) < this.height) && (this.part[index + this.width] == 0) && open(grid, cx, cy + 1)) {
+					this.part[index + this.width] = id;
+					queue[tail++] = index + this.width;
 				}
 			}
 			return id;
@@ -1095,7 +1098,7 @@ public class CPathfindingProcessor {
 						break;
 					}
 				}
-				if (workIterations >= 1500) {
+				if (workIterations >= 750) {
 					// breaking jobs loop will implicitly exit without calling pathFound() below
 					break JobsLoop;
 				}
@@ -1230,9 +1233,12 @@ public class CPathfindingProcessor {
 					if ((x < 0) || (y < 0) || (x >= reach.width) || (y >= reach.height)) {
 						continue;
 					}
+					if (!contains(startParts, startPartCount, reach.part[(y * reach.width) + x])) {
+						continue;
+					}
 					final double distance = StrictMath.hypot(reach.worldX(this.pathingGrid, x) - job.goalX,
 							reach.worldY(this.pathingGrid, y) - job.goalY);
-					if ((distance < bestDistance) && contains(startParts, startPartCount, reach.label(x, y))) {
+					if (distance < bestDistance) {
 						bestDistance = distance;
 						bestX = x;
 						bestY = y;
@@ -1549,15 +1555,17 @@ public class CPathfindingProcessor {
 					if (distance > bestDistance) {
 						continue;
 					}
+					if (!this.pathingGrid.contains(x, y)
+							|| !this.pathingGrid.isPathable(x, y, job.movementType, job.collisionSize)) {
+						continue;
+					}
 					final double startDistance = StrictMath.hypot(x - job.startX, y - job.startY);
 					if ((distance == bestDistance) && (startDistance >= bestStartDistance)) {
 						continue;
 					}
-					if (this.pathingGrid.contains(x, y)
-							&& this.pathingGrid.isPathable(x, y, job.movementType, job.collisionSize)
-							&& (!freeOfUnits || !this.worldCollision.intersectsStandingUnitOtherThan(
-									this.tempRect.setCenter(x, y), job.ignoreIntersectionsWithThisUnit,
-									job.ignoreIntersectionsWithThisSecondUnit, job.movementType, this.gameTurnTick))) {
+					if (!freeOfUnits || !this.worldCollision.intersectsStandingUnitOtherThan(
+							this.tempRect.setCenter(x, y), job.ignoreIntersectionsWithThisUnit,
+							job.ignoreIntersectionsWithThisSecondUnit, job.movementType, this.gameTurnTick)) {
 						bestDistance = distance;
 						bestStartDistance = startDistance;
 						bestX = x;

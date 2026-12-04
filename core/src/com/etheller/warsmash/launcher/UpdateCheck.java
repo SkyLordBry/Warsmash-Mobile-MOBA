@@ -17,11 +17,11 @@ import com.badlogic.gdx.utils.JsonValue;
  * the version comparison, the release lookup and the download are the same everywhere.
  */
 public final class UpdateCheck {
-	public static final String RELEASES_URL = "https://api.github.com/repos/nikoltu/W3AndroidEngine/releases/latest";
+	public static final String RELEASES_URL = "https://api.github.com/repos/Veigar890/Warsmash-Mobile-MOBA/releases/latest";
 	/** A system property that makes the check answer with a release of this tag, without the network (for testing). */
 	public static final String FAKE_PROPERTY = "warsmash.fakeUpdate";
-	private static final String RELEASES_PAGE = "https://github.com/nikoltu/W3AndroidEngine/releases";
-	private static final String USER_AGENT = "W3AndroidEngine-launcher";
+	private static final String RELEASES_PAGE = "https://github.com/Veigar890/Warsmash-Mobile-MOBA/releases";
+	private static final String USER_AGENT = "Warsmash-Mobile-MOBA-launcher";
 	private static final int BUFFER = 64 * 1024;
 
 	/** A published release: its tag, the page that shows it, and its APK if it has one. */

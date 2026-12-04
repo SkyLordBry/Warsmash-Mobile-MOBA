@@ -1,7 +1,10 @@
 package com.etheller.warsmash.viewer5.handlers.w3x.ui;
 
 import java.util.Arrays;
+import java.util.IdentityHashMap;
 import java.util.List;
+import java.util.Map;
+import java.util.Set;
 
 import com.badlogic.gdx.Gdx;
 import com.badlogic.gdx.Input;
@@ -53,6 +56,11 @@ final class MeleeUIMoba {
 	private boolean spaceHeld;
 	/** The unit this class made the camera follow; a script's own camera target is left alone. */
 	private RenderUnit followed;
+	/** A unit the mobile controls follow instead of the hero while it is set (a courier being driven). */
+	private RenderUnit followUnit;
+	/** How far the camera leans off the hero, in the world, while the mobile controls aim a skill. */
+	private float aimPanX;
+	private float aimPanY;
 
 	MeleeUIMoba(final MeleeUI ui) {
 		this.ui = ui;
@@ -62,8 +70,22 @@ final class MeleeUIMoba {
 		return WarsmashConstants.MOBA_CONTROLS;
 	}
 
+	/**
+	 * Follows a unit rather than the hero (a courier the player has selected), or the hero again when null; the camera
+	 * lock and the pan of an aimed skill stay on whatever is followed.
+	 */
+	void follow(final RenderUnit unit) {
+		this.followUnit = unit;
+	}
+
+	/** Leans the hero-locked camera off the hero toward an aimed skill (0, 0 to center it again). */
+	void setAimPan(final float x, final float y) {
+		this.aimPanX = x;
+		this.aimPanY = y;
+	}
+
 	/** The player's hero: the first living one, or the first at all while they are all dead. */
-	private CUnit localHero() {
+	CUnit localHero() {
 		if (this.ui.localPlayer == null) {
 			return null;
 		}
@@ -86,11 +108,15 @@ final class MeleeUIMoba {
 		final GameCameraManager cameraManager = this.ui.getCameraManager();
 		final CUnit hero = localHero();
 		final RenderUnit heroRender = hero == null ? null : this.ui.war3MapViewer.getRenderPeer(hero);
-		if ((heroRender != null) && (this.locked || this.spaceHeld)) {
-			if (cameraManager.getTargetControllerUnit() != heroRender) {
-				cameraManager.setTargetController(heroRender, 0, 0, false);
+		final RenderUnit followed = (this.followUnit != null) ? this.followUnit : heroRender;
+		if ((followed != null) && (this.locked || this.spaceHeld)) {
+			if (cameraManager.getTargetControllerUnit() != followed) {
+				cameraManager.setTargetController(followed, this.aimPanX, this.aimPanY, false);
 			}
-			this.followed = heroRender;
+			else {
+				cameraManager.setTargetControllerOffset(this.aimPanX, this.aimPanY);
+			}
+			this.followed = followed;
 		}
 		else if (this.followed != null) {
 			if (cameraManager.getTargetControllerUnit() == this.followed) {
@@ -120,7 +146,7 @@ final class MeleeUIMoba {
 		}
 		final int skill = skillIndex(keycode);
 		if (skill != -1) {
-			return MeleeUIInput.isControlDown() ? learnSkill(skill) : castSkill(skill);
+			return MeleeUIInput.isControlDown() ? learnSkill(skill) : castSkill(skill, true);
 		}
 		return false;
 	}
@@ -141,7 +167,7 @@ final class MeleeUIMoba {
 	 * The unit the keys act on: the selected unit when it is one of the player's heroes (a second hero the map gives),
 	 * otherwise the player's hero, which is selected for it.
 	 */
-	private RenderUnit actingHero() {
+	RenderUnit actingHero() {
 		final RenderUnit selected = this.ui.selectedUnit;
 		if ((selected != null) && selected.getSimulationUnit().isHero()
 				&& (selected.getSimulationUnit().getPlayerIndex() == this.ui.localPlayer.getId())) {
@@ -160,6 +186,8 @@ final class MeleeUIMoba {
 	}
 
 	private static final War3ID ATTRIBUTE_BONUS = War3ID.fromString("Aamk");
+	private final Map<CAbilityHero, List<War3ID>> orderedSkillCache = new IdentityHashMap<>();
+	private final Map<CAbilityHero, Integer> orderedSkillSourceSize = new IdentityHashMap<>();
 
 	/**
 	 * The hero's skills in the order of the skill menu, row by row and left to right (Q, W, E, R, T), the slots the map
@@ -167,8 +195,14 @@ final class MeleeUIMoba {
 	 * Attribute Bonus comes last.
 	 */
 	private List<War3ID> orderedSkills(final CAbilityHero heroData) {
-		final List<War3ID> skills = new java.util.ArrayList<>(heroData.getSkillsAvailable());
-		final java.util.Map<War3ID, Integer> keys = new java.util.HashMap<>();
+		final Set<War3ID> raw = heroData.getSkillsAvailable();
+		final List<War3ID> cached = this.orderedSkillCache.get(heroData);
+		final Integer cachedSize = this.orderedSkillSourceSize.get(heroData);
+		if ((cached != null) && (cachedSize != null) && (cachedSize.intValue() == raw.size())) {
+			return cached;
+		}
+		final List<War3ID> skills = new java.util.ArrayList<>(raw);
+		final Map<War3ID, Integer> keys = new java.util.HashMap<>();
 		for (int i = 0; i < skills.size(); i++) {
 			final War3ID skill = skills.get(i);
 			int key = 1000 + i;
@@ -196,16 +230,19 @@ final class MeleeUIMoba {
 			keys.put(skill, key);
 		}
 		skills.sort(java.util.Comparator.comparingInt(keys::get));
+		this.orderedSkillCache.put(heroData, skills);
+		this.orderedSkillSourceSize.put(heroData, raw.size());
 		return skills;
 	}
 
-	private void select(final RenderUnit unit) {
+	void select(final RenderUnit unit) {
 		final List<RenderWidget> selection = Arrays.asList(unit);
 		this.ui.input.selectWidgets(selection);
 		this.ui.war3MapViewer.doSelectUnit(selection);
 	}
 
-	private boolean castSkill(final int index) {
+	/** @param quick cast a skill that needs a target at once, at the cursor, as the keys do */
+	boolean castSkill(final int index, final boolean quick) {
 		final RenderUnit hero = actingHero();
 		if (hero == null) {
 			return false;
@@ -240,11 +277,13 @@ final class MeleeUIMoba {
 			return true;
 		}
 		button.onClick(Input.Buttons.LEFT);
-		quickCastAtCursor();
+		if (quick) {
+			quickCastAtCursor();
+		}
 		return true;
 	}
 
-	private boolean learnSkill(final int index) {
+	boolean learnSkill(final int index) {
 		final RenderUnit hero = actingHero();
 		if (hero == null) {
 			return false;
@@ -264,6 +303,10 @@ final class MeleeUIMoba {
 	}
 
 	private boolean useItem(final int slot) {
+		return useItem(slot, true);
+	}
+
+	boolean useItem(final int slot, final boolean quick) {
 		RenderUnit unit = this.ui.selectedUnit;
 		if ((unit == null) || (unit.getSimulationUnit().getPlayerIndex() != this.ui.localPlayer.getId())
 				|| (unit.getSimulationUnit().getInventoryData() == null)) {
@@ -281,7 +324,9 @@ final class MeleeUIMoba {
 			return true;
 		}
 		icon.onClick(Input.Buttons.LEFT);
-		quickCastAtCursor();
+		if (quick) {
+			quickCastAtCursor();
+		}
 		return true;
 	}
 
@@ -296,6 +341,120 @@ final class MeleeUIMoba {
 			}
 		}
 		return null;
+	}
+
+	/** The hero's skill in that place (Q to T), learned or not; null when there is none. */
+	War3ID skillAt(final CUnit hero, final int index) {
+		final CAbilityHero heroData = hero == null ? null : hero.getHeroData();
+		if (heroData == null) {
+			return null;
+		}
+		final List<War3ID> skills = orderedSkills(heroData);
+		return index < skills.size() ? skills.get(index) : null;
+	}
+
+	/** The icon of the hero's skill in that place, learned or not; null when there is none. */
+	com.badlogic.gdx.graphics.Texture skillIcon(final CUnit hero, final int index) {
+		final War3ID skillId = skillAt(hero, index);
+		if (skillId == null) {
+			return null;
+		}
+		final com.etheller.warsmash.viewer5.handlers.w3x.rendersim.ability.AbilityUI abilityUI = this.ui.war3MapViewer
+				.getAbilityDataUI().getUI(skillId);
+		if (abilityUI == null) {
+			return null;
+		}
+		com.etheller.warsmash.viewer5.handlers.w3x.rendersim.ability.IconUI icon = abilityUI.getOnIconUI(0);
+		if (icon == null) {
+			icon = abilityUI.getLearnIconUI();
+		}
+		return icon == null ? null : icon.getIcon();
+	}
+
+	/** The command button of the hero's skill in that place, as the command card shows it now; null when not learned. */
+	CommandCardIcon skillButton(final CUnit hero, final int index) {
+		final War3ID skillId = skillAt(hero, index);
+		if (skillId == null) {
+			return null;
+		}
+		for (final CAbility ability : hero.getAbilities()) {
+			if (!(ability instanceof CAbilityHero) && skillId.equals(ability.getAlias())) {
+				return findCommandButton(ability.getHandleId());
+			}
+		}
+		return null;
+	}
+
+	/** The level the hero has of the skill in that place, 0 when not learned. */
+	int skillLevel(final CUnit hero, final int index) {
+		final War3ID skillId = skillAt(hero, index);
+		if (skillId == null) {
+			return 0;
+		}
+		for (final CAbility ability : hero.getAbilities()) {
+			if (!(ability instanceof CAbilityHero) && skillId.equals(ability.getAlias())) {
+				return ability instanceof com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.generic.CLevelingAbility
+						? Math.max(1,
+								((com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.generic.CLevelingAbility) ability)
+										.getLevel())
+						: 1;
+			}
+		}
+		return 0;
+	}
+
+	/** How many levels the skill in that place has, 0 when unknown. */
+	int skillMaxLevel(final CUnit hero, final int index) {
+		final War3ID skillId = skillAt(hero, index);
+		if (skillId == null) {
+			return 0;
+		}
+		final com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.types.CAbilityType<?> type = this.ui.war3MapViewer.simulation
+				.getAbilityData().getAbilityType(skillId);
+		return type == null ? 0 : type.getLevelCount();
+	}
+
+	/** Whether the hero can learn a level of the skill in that place now. */
+	boolean canLearn(final CUnit hero, final int index) {
+		final CAbilityHero heroData = hero == null ? null : hero.getHeroData();
+		final War3ID skillId = skillAt(hero, index);
+		if ((heroData == null) || (skillId == null) || (heroData.getSkillPoints() <= 0)) {
+			return false;
+		}
+		final com.etheller.warsmash.viewer5.handlers.w3x.simulation.CSimulation game = this.ui.war3MapViewer.simulation;
+		int level = 0;
+		for (final CAbility ability : hero.getAbilities()) {
+			if (!(ability instanceof CAbilityHero) && skillId.equals(ability.getAlias())
+					&& (ability instanceof com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.generic.CLevelingAbility)) {
+				level = ((com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.generic.CLevelingAbility) ability)
+						.getLevel();
+			}
+		}
+		final com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.types.CAbilityType<?> type = game
+				.getAbilityData().getAbilityType(skillId);
+		return (type != null) && (level < type.getLevelCount())
+				&& (heroData.getHeroLevel() >= game.getAbilityData().getHeroRequiredLevel(game, skillId, level));
+	}
+
+	/** The inventory button of the slot (0 to 5), as the console shows it now; null when the slot is empty. */
+	CommandCardIcon itemButton(final int slot) {
+		final int width = this.ui.inventoryWidth;
+		if ((width <= 0) || (slot >= (MeleeUI.INVENTORY_HEIGHT * width))) {
+			return null;
+		}
+		final CommandCardIcon icon = this.ui.inventoryIcons[slot / width][slot % width];
+		return (icon == null) || (icon.getOrderId() == 0) ? null : icon;
+	}
+
+	/** A skill or item waiting for a target gets the unit or ground under the screen point, as a click there. */
+	void castAt(final int screenX, final int screenY) {
+		if (this.ui.activeCommand == null) {
+			return;
+		}
+		final float worldScreenY = Gdx.graphics.getHeight() - screenY;
+		// Straight to the world click, past the mobile buttons, which would take a point over them.
+		this.ui.input.touchDown(screenX, screenY, worldScreenY, Input.Buttons.LEFT);
+		this.ui.input.touchUp(screenX, screenY, worldScreenY, Input.Buttons.LEFT);
 	}
 
 	/**

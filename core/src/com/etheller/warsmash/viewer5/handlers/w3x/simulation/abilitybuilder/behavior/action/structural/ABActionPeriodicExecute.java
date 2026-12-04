@@ -23,6 +23,16 @@ public class ABActionPeriodicExecute implements ABAction {
 
 	private ABCallback unique;
 
+	public ABActionPeriodicExecute() {
+	}
+
+	ABActionPeriodicExecute(final List<ABAction> periodicActions, final ABFloatCallback delaySeconds,
+			final ABBooleanCallback initialTick) {
+		this.periodicActions = periodicActions;
+		this.delaySeconds = delaySeconds;
+		this.initialTick = initialTick;
+	}
+
 	@Override
 	public void runAction(final CSimulation game, final CUnit caster, final Map<String, Object> localStore,
 			final int castId) {
@@ -44,31 +54,31 @@ public class ABActionPeriodicExecute implements ABAction {
 		final int currentTick = game.getGameTurnTick();
 		int iter = 0;
 		boolean run = true;
-		while (run && currentTick >= (int)nextActiveTick && iter < HARD_LOOP_CAP) {
+		while (run && (currentTick >= (int) nextActiveTick) && (iter < HARD_LOOP_CAP)) {
+			final boolean wasChanneling = Boolean.TRUE.equals(localStore.get(ABLocalStoreKeys.CHANNELING));
+			final double step = periodSteps(this.delaySeconds.callback(game, caster, localStore, castId));
 			if (nextActiveTick <= 0) {
-				if ((this.initialTick != null) && this.initialTick.callback(game, caster, localStore, castId)) {
-					for (final ABAction periodicAction : this.periodicActions) {
-						periodicAction.runAction(game, caster, localStore, castId);
-						final Boolean brk = (Boolean) localStore.remove(ABLocalStoreKeys.BREAK);
-						if ((brk != null) && brk) {
-							run = false;
-							break;
-						}
-					}
+				final boolean runInitial = (this.initialTick != null)
+						&& this.initialTick.callback(game, caster, localStore, castId);
+				if (runInitial || (step <= 0)) {
+					run = runPeriodicActions(game, caster, localStore, castId);
 				}
-				nextActiveTick = currentTick
-						+ periodSteps(this.delaySeconds.callback(game, caster, localStore, castId));
+				if (step <= 0) {
+					nextActiveTick = currentTick + 1;
+					break;
+				}
+				nextActiveTick = currentTick + step;
 			}
 			else {
-				for (final ABAction periodicAction : this.periodicActions) {
-					periodicAction.runAction(game, caster, localStore, castId);
-					final Boolean brk = (Boolean) localStore.remove(ABLocalStoreKeys.BREAK);
-					if ((brk != null) && brk) {
-						run = false;
-						break;
-					}
+				run = runPeriodicActions(game, caster, localStore, castId);
+				if (step <= 0) {
+					nextActiveTick = currentTick + 1;
+					break;
 				}
-				nextActiveTick += periodSteps(this.delaySeconds.callback(game, caster, localStore, castId));
+				nextActiveTick += step;
+			}
+			if (wasChanneling && !Boolean.TRUE.equals(localStore.get(ABLocalStoreKeys.CHANNELING))) {
+				break;
 			}
 			iter++;
 		}
@@ -79,6 +89,21 @@ public class ABActionPeriodicExecute implements ABAction {
 		else {
 			localStore.put(ABLocalStoreKeys.PERIODICNEXTTICK + castId, nextActiveTick);
 		}
+	}
+
+	private boolean runPeriodicActions(final CSimulation game, final CUnit caster,
+			final Map<String, Object> localStore, final int castId) {
+		if (this.periodicActions == null) {
+			return true;
+		}
+		for (final ABAction periodicAction : this.periodicActions) {
+			periodicAction.runAction(game, caster, localStore, castId);
+			final Boolean brk = (Boolean) localStore.remove(ABLocalStoreKeys.BREAK);
+			if ((brk != null) && brk) {
+				return false;
+			}
+		}
+		return true;
 	}
 
 	/**

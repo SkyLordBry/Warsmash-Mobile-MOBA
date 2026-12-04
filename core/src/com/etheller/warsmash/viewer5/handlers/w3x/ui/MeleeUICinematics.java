@@ -492,6 +492,11 @@ final class MeleeUICinematics {
 	 * EnableUserUI(false) hides the game interface during a fade without entering cinematic mode, so the letterbox
 	 * follows ShowInterface alone.
 	 */
+	/** Shows or hides the interface again, after the mobile controls took the console's place or gave it back. */
+	void refreshInterfaceVisibility() {
+		applyInterfaceVisibility();
+	}
+
 	private void applyInterfaceVisibility() {
 		if (isInterfaceFading()) {
 			updateInterfaceVisibility(this.ui.userUIEnabled);
@@ -508,13 +513,16 @@ final class MeleeUICinematics {
 	}
 
 	void updateInterfaceVisibility(final boolean show) {
-		this.ui.consoleUI.setVisible(show);
-		this.ui.resourceBar.setVisible(show);
-		this.ui.timeIndicator.setVisible(show);
-		this.ui.meleeUIMinimap.setVisible(show);
-		this.ui.minimapButtonBar.setVisible(show);
-		this.ui.smashSimpleInfoPanel.setVisible(show);
-		this.ui.smashCommandButtons.setVisible(show && (this.ui.replayPanel == null));
+		// The mobile controls stand in for the console while the hero is selected.
+		final boolean console = show && !this.ui.mobileConsoleHidden;
+		this.ui.consoleUI.setVisible(console);
+		// The mobile controls draw their own gold and clock; the minimap moves to where their layout puts it.
+		this.ui.resourceBar.setVisible(console);
+		this.ui.timeIndicator.setVisible(console);
+		this.ui.meleeUIMinimap.setVisible(console || (show && this.ui.mobileConsoleHidden && this.ui.mobile.showsMinimap()));
+		this.ui.minimapButtonBar.setVisible(console);
+		this.ui.smashSimpleInfoPanel.setVisible(console);
+		this.ui.smashCommandButtons.setVisible(console && (this.ui.replayPanel == null));
 		if (this.ui.replayPanel != null) {
 			this.ui.replayPanel.setVisible(show);
 		}

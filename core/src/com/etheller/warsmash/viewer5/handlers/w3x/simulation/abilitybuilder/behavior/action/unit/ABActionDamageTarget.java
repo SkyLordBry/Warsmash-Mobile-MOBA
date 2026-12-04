@@ -37,7 +37,11 @@ public class ABActionDamageTarget implements ABSingleAction {
 		CAttackType theAttackType = CAttackType.SPELLS;
 		CDamageType theDamageType = CDamageType.MAGIC;
 
-		float theDamage = damage.callback(game, caster, localStore, castId);
+		final Float damageVal = this.damage == null ? null : this.damage.callback(game, caster, localStore, castId);
+		if (damageVal == null) {
+			return;
+		}
+		final float theDamage = damageVal.floatValue();
 		final CDamageFlags flags = ABDamageFlagsBuilder.build(game, caster, localStore, castId, isAttack, isRanged,
 				damageInvulnerable, explodeOnDeath, onlyDamageSummons, nonlethal);
 
@@ -48,9 +52,11 @@ public class ABActionDamageTarget implements ABSingleAction {
 			theDamageType = this.damageType.callback(game, caster, localStore, castId);
 		}
 		if (theDamage > 0 || ignoreLTEZero == null || !ignoreLTEZero.callback(game, caster, localStore, castId)) {
-			target.callback(game, caster, localStore, castId).damage(game,
-					source.callback(game, caster, localStore, castId), flags, theAttackType, theDamageType,
-					CWeaponSoundTypeJass.WHOKNOWS.name(), damage.callback(game, caster, localStore, castId));
+			final CUnit theTarget = target == null ? null : target.callback(game, caster, localStore, castId);
+			if (theTarget != null) {
+				theTarget.damage(game, source == null ? caster : source.callback(game, caster, localStore, castId),
+						flags, theAttackType, theDamageType, CWeaponSoundTypeJass.WHOKNOWS.name(), theDamage);
+			}
 		}
 	}
 

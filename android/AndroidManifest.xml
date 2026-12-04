@@ -14,6 +14,8 @@
     <uses-permission android:name="android.permission.CHANGE_WIFI_MULTICAST_STATE" />
     <!-- The Wi-Fi lock and the CPU lock that keep a hosted game's turns going with the screen off -->
     <uses-permission android:name="android.permission.WAKE_LOCK" />
+    <!-- A light tap felt on the mobile controls' buttons -->
+    <uses-permission android:name="android.permission.VIBRATE" />
     <!-- The session service keeps the process and its network thread alive while the app is in the background -->
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />

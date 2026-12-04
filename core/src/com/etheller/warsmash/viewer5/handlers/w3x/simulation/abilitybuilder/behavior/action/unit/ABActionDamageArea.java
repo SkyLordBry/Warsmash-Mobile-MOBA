@@ -45,12 +45,33 @@ public class ABActionDamageArea implements ABAction {
 
 	private List<ABAction> extraActions;
 
+	public ABActionDamageArea() {
+	}
+
+	ABActionDamageArea(final ABFloatCallback damage, final ABLocationCallback target) {
+		this.damage = damage;
+		this.target = target;
+	}
+
+	private static float floatOrZero(final ABFloatCallback cb, final CSimulation game, final CUnit caster,
+			final Map<String, Object> localStore, final int castId) {
+		if (cb == null) {
+			return 0f;
+		}
+		final Float val = cb.callback(game, caster, localStore, castId);
+		return val == null ? 0f : val.floatValue();
+	}
+
 	@Override
 	public void runAction(CSimulation game, CUnit caster, Map<String, Object> localStore, final int castId) {
 		CAttackType theAttackType = CAttackType.SPELLS;
 		CDamageType theDamageType = CDamageType.MAGIC;
 
-		float theDamage = damage.callback(game, caster, localStore, castId);
+		final Float damageVal = this.damage == null ? null : this.damage.callback(game, caster, localStore, castId);
+		if (damageVal == null) {
+			return;
+		}
+		final float theDamage = damageVal.floatValue();
 		final CDamageFlags flags = ABDamageFlagsBuilder.build(game, caster, localStore, castId, isAttack, isRanged,
 				damageInvulnerable, explodeOnDeath, onlyDamageSummons, nonlethal);
 
@@ -61,16 +82,13 @@ public class ABActionDamageArea implements ABAction {
 			theDamageType = this.damageType.callback(game, caster, localStore, castId);
 		}
 		if (theDamage > 0 || ignoreLTEZero == null || !ignoreLTEZero.callback(game, caster, localStore, castId)) {
-			AbilityPointTarget loc = target.callback(game, caster, localStore, castId);
-			float pfullRad = 0;
-			float theMaxDamage = 0;
+			final AbilityPointTarget loc = target == null ? null : target.callback(game, caster, localStore, castId);
+			if (loc == null) {
+				return;
+			}
+			final float pfullRad = floatOrZero(this.radius, game, caster, localStore, castId);
+			final float theMaxDamage = floatOrZero(this.maxDamage, game, caster, localStore, castId);
 			CUnit theSource = caster;
-			if (this.radius != null) {
-				pfullRad = this.radius.callback(game, caster, localStore, castId);
-			}
-			if (this.maxDamage != null) {
-				theMaxDamage = this.maxDamage.callback(game, caster, localStore, castId);
-			}
 			if (this.source != null) {
 				theSource = this.source.callback(game, caster, localStore, castId);
 			}
@@ -78,7 +96,7 @@ public class ABActionDamageArea implements ABAction {
 			final CAttackType ftheAttackType = theAttackType;
 			final CDamageType ftheDamageType = theDamageType;
 			final CUnit ftheSource = theSource;
-			final float baseDamage = damage.callback(game, caster, localStore, castId);
+			final float baseDamage = theDamage;
 
 			if (theMaxDamage > 0) {
 				List<CUnit> hits = new ArrayList<>();
@@ -90,7 +108,8 @@ public class ABActionDamageArea implements ABAction {
 						if (validTarget == null || validTarget.callback(game, caster, localStore, castId)) {
 							hits.add(enumUnit);
 							if (unitSpecificDamageMod != null) {
-								counts.add(unitSpecificDamageMod.callback(game, caster, localStore, castId));
+								final Float mod = unitSpecificDamageMod.callback(game, caster, localStore, castId);
+								counts.add(mod == null ? 1f : mod);
 							} else {
 								counts.add(1f);
 							}
@@ -113,9 +132,10 @@ public class ABActionDamageArea implements ABAction {
 						}
 					}
 					if (unitSpecificDamageMod != null) {
+						final Float mod = unitSpecificDamageMod.callback(game, caster, localStore, castId);
 						hit.damage(game, ftheSource, flags, ftheAttackType, ftheDamageType,
 								CWeaponSoundTypeJass.WHOKNOWS.name(),
-								damPerTar * unitSpecificDamageMod.callback(game, caster, localStore, castId));
+								damPerTar * (mod == null ? 1f : mod.floatValue()));
 					} else {
 						hit.damage(game, ftheSource, flags, ftheAttackType, ftheDamageType,
 								CWeaponSoundTypeJass.WHOKNOWS.name(), damPerTar);
@@ -135,9 +155,10 @@ public class ABActionDamageArea implements ABAction {
 								}
 							}
 							if (unitSpecificDamageMod != null) {
+								final Float mod = unitSpecificDamageMod.callback(game, caster, localStore, castId);
 								enumUnit.damage(game, ftheSource, flags, ftheAttackType, ftheDamageType,
 										CWeaponSoundTypeJass.WHOKNOWS.name(),
-										baseDamage * unitSpecificDamageMod.callback(game, caster, localStore, castId));
+										baseDamage * (mod == null ? 1f : mod.floatValue()));
 							} else {
 								enumUnit.damage(game, ftheSource, flags, ftheAttackType, ftheDamageType,
 										CWeaponSoundTypeJass.WHOKNOWS.name(), baseDamage);

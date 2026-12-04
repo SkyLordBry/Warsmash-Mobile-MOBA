@@ -2745,6 +2745,9 @@ public class CUnit extends CWidget {
 	}
 
 	public int getCooldownRemainingTicks(final CSimulation game, final War3ID abilityId) {
+		if (abilityId == null) {
+			return 0;
+		}
 		final int expireTime = this.rawcodeToCooldownExpireTime.get(abilityId.getValue(), -1);
 		final int gameTurnTick = game.getGameTurnTick();
 		if ((expireTime == -1) || (expireTime <= gameTurnTick)) {

@@ -130,7 +130,12 @@ public final class CReplayRecorder {
 		}
 		try {
 			writeNewCommands();
-			this.writer.end(this.game.getGameTurnTick());
+			// The last checksum: with checksums only now and then, a playback still learns whether it ended alike.
+			final int tick = this.game.getGameTurnTick();
+			if ((tick % this.checksumInterval) != 0) {
+				this.writer.checksum(tick, this.checksum.applyAsInt(this.game));
+			}
+			this.writer.end(tick);
 			this.writer.close();
 			this.stopped = true;
 			this.ended = true;

@@ -35,6 +35,8 @@ public class SplatModel implements Comparable<SplatModel> {
 	private final boolean noDepthTest;
 	private final boolean highPriority;
 	private final boolean aboveWater;
+	/** The map's center offset while the batches wait to be made again, else null. */
+	private float[] compactPending;
 
 	public SplatModel(final GL30 gl, final ViewerTextureRenderable texture, final List<float[]> locations,
 			final float[] centerOffset, final List<Consumer<SplatMover>> unitMapping, final boolean unshaded,
@@ -80,10 +82,25 @@ public class SplatModel implements Comparable<SplatModel> {
 	}
 
 	public void compact(final GL30 gl, final float[] centerOffset) {
+		this.compactPending = null;
 		// delete all the batches
 		dispose(gl);
 
 		loadBatches(gl, centerOffset);
+	}
+
+	/**
+	 * The splats were added or removed: the batches are made again once, before they are drawn. Made again at each
+	 * change, a creep wave (each creep's shadow added, then each dead one's removed) rebuilt every shadow of the map
+	 * once per creep, which stopped a tablet's game for a quarter of a second.
+	 */
+	private void compactLater(final float[] centerOffset) {
+		this.compactPending = centerOffset;
+	}
+
+	/** Whether the batches wait to be made again; until then a mover changes only its location. */
+	private boolean isCompactPending() {
+		return this.compactPending != null;
 	}
 
 	private void loadBatches(final GL30 gl, final float[] centerOffset) {
@@ -206,6 +223,9 @@ public class SplatModel implements Comparable<SplatModel> {
 				if (splatMover.hidden) {
 					splatMover.hide();
 				}
+				else if (splatMover.heightIsAbsolute) {
+					splatMover.updateAbsoluteHeightParams();
+				}
 			}
 		}
 	}
@@ -239,6 +259,9 @@ public class SplatModel implements Comparable<SplatModel> {
 	}
 
 	public void render(final GL30 gl, final ShaderProgram shader) {
+		if (this.compactPending != null) {
+			compact(gl, this.compactPending);
+		}
 		if (this.color[3] <= 0) {
 			return;
 		}
@@ -281,16 +304,19 @@ public class SplatModel implements Comparable<SplatModel> {
 
 	public SplatMover add(final float x, final float y, final float x2, final float y2, final float zDepthUpward,
 			final float[] centerOffset) {
-		this.locations.add(new float[] { x, y, x2, y2, zDepthUpward });
+		final float[] location = new float[] { x, y, x2, y2, zDepthUpward };
+		this.locations.add(location);
 		final SplatMover splatMover;
 		if (this.splatInstances != null) {
 			splatMover = new SplatMover(this);
+			// Moved before the batches are made again, it moves this location, which they are made from.
+			splatMover.locs = location;
 			this.splatInstances.add(splatMover);
 		}
 		else {
 			splatMover = null;
 		}
-		compact(Gdx.gl30, centerOffset);
+		compactLater(centerOffset);
 		return splatMover;
 	}
 
@@ -415,6 +441,9 @@ public class SplatModel implements Comparable<SplatModel> {
 		}
 
 		private void updateAfterMove(final float[] centerOffset) {
+			if (this.splatModel.isCompactPending()) {
+				return;
+			}
 			final float x0 = this.locs[0];
 			final float y0 = this.locs[1];
 			final float x1 = this.locs[2];
@@ -514,14 +543,24 @@ public class SplatModel implements Comparable<SplatModel> {
 		}
 
 		public void destroy(final GL30 gl, final float[] centerOffset) {
-			this.splatModel.locations.remove(this.index);
-			this.splatModel.splatInstances.remove(this.index);
-			this.splatModel.compact(gl, centerOffset);
+			// Found again by identity: the index each mover keeps is right again only once the batches are made again.
+			// The locations and the movers are kept in the same order, so the mover's place is its location's too.
+			final int place = this.splatModel.splatInstances.indexOf(this);
+			if (place >= 0) {
+				this.splatModel.splatInstances.remove(place);
+				this.splatModel.locations.remove(place);
+				this.splatModel.compactLater(centerOffset);
+			}
 		}
 
 		public void hide() {
 			// does not remove the shadow, just makes it not show, so it would still be
 			// using GPU resources
+			if (this.splatModel.isCompactPending()) {
+				// The batches made again hide it.
+				this.hidden = true;
+				return;
+			}
 			final GL30 gl = Gdx.gl30;
 			for (final float[] vertex : this.vertices) {
 				for (int i = 0; i < vertex.length; i++) {
@@ -566,6 +605,10 @@ public class SplatModel implements Comparable<SplatModel> {
 		}
 
 		private void updateAbsoluteHeightParams() {
+			if (this.splatModel.isCompactPending()) {
+				// The batches made again take the height.
+				return;
+			}
 			final GL30 gl = Gdx.gl30;
 			final float height = this.heightIsAbsolute ? this.absoluteHeightValue : NO_ABS_HEIGHT;
 			for (final float[] absHeight : this.absoluteHeights) {

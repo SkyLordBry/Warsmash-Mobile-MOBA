@@ -32,7 +32,9 @@ import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CUnitType;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.mine.CAbilityEntangledMine;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.mine.CAbilityOverlayedMine;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CWidget;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.AbstractCAbility;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.CAbility;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.CAbilityDisableType;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.generic.AbilityGenericSingleIconPassiveAbility;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.generic.CBuff;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.timers.CTimer;
@@ -184,6 +186,13 @@ public class RenderUnit implements RenderWidget {
 				.reset(game, gameUI, this.simulationUnit, commandButtonListener, abilityDataUI, subMenuOrderId,
 						multiSelect, localPlayerIndex);
 		for (final CAbility ability : this.simulationUnit.getAbilities()) {
+			if ((ability instanceof AbstractCAbility)
+					&& ((AbstractCAbility) ability).isDisabled(CAbilityDisableType.PLAYER)) {
+				// Made unavailable to the player (SetPlayerAbilityAvailable): gone from the card, not greyed out, as
+				// in the game. DotA gives Invoker all his invoked spells this way and shows one when it is invoked;
+				// greyed out, they covered his Quas, Wex, Exort and Invoke.
+				continue;
+			}
 			if (!this.simulationUnit.isPaused() || (ability instanceof CBuff)
 					|| (ability instanceof AbilityGenericSingleIconPassiveAbility)) {
 				final int containerMenuOrderId = ability.getContainerMenuOrderId();
@@ -689,6 +698,11 @@ public class RenderUnit implements RenderWidget {
 	@Override
 	public void assignSelectionPreviewHighlight(final SplatMover t) {
 		this.selectionPreviewHighlight = t;
+	}
+
+	/** Whether the local player sees the unit drawn now (not in the fog, not hidden). */
+	public boolean isShownToLocalPlayer() {
+		return this.shownToLocalPlayer;
 	}
 
 	@Override

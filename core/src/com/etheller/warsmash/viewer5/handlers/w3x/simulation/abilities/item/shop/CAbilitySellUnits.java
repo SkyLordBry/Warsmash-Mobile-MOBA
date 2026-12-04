@@ -108,7 +108,7 @@ public final class CAbilitySellUnits extends AbstractCAbility {
 		if (!requirementsMet) {
 			return;
 		}
-		if (!CAbilityNeutralBuilding.hasPatron(unit, playerIndex)) {
+		if (CAbilityNeutralBuilding.patronAt(game, unit, playerIndex) == null) {
 			receiver.activationCheckFailed(CommandStringErrorKeys.A_VALID_PATRON_MUST_BE_NEARBY);
 		}
 		else if (sellState.getStock() <= 0) {
@@ -207,8 +207,9 @@ public final class CAbilitySellUnits extends AbstractCAbility {
 		final War3ID unitTypeId = new War3ID(orderId);
 		final SellStockState sellState = this.unitToSellState.get(unitTypeId);
 		final CUnitType unitType = game.getUnitData().getUnitType(unitTypeId);
-		if ((sellState == null) || (unitType == null) || (sellState.getStock() <= 0)
-				|| !CAbilityNeutralBuilding.hasPatron(caster, playerIndex)) {
+		// Sold to a unit of the buyer's that stands at the shop; the shop's own owner has to stand there too.
+		final CUnit buyingUnit = CAbilityNeutralBuilding.patronAt(game, caster, playerIndex);
+		if ((sellState == null) || (unitType == null) || (sellState.getStock() <= 0) || (buyingUnit == null)) {
 			return null;
 		}
 		final CPlayer buyer = game.getPlayer(playerIndex);
@@ -238,9 +239,6 @@ public final class CAbilitySellUnits extends AbstractCAbility {
 		}
 		soldUnit.nudgeAround(game, caster);
 		game.unitTrainedEvent(caster, soldUnit);
-		final CAbilityNeutralBuilding neutralBuildingData = caster.getNeutralBuildingData();
-		final CUnit buyingUnit = neutralBuildingData == null ? null
-				: neutralBuildingData.getSelectedPlayerUnit(playerIndex);
 		CShopEvents.fireSellEvents(game, caster, soldUnit, buyingUnit);
 		return null;
 	}

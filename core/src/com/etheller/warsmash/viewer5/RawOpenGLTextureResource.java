@@ -50,8 +50,25 @@ public abstract class RawOpenGLTextureResource extends Texture {
 		gl.glTexParameteri(GL20.GL_TEXTURE_2D, GL20.GL_TEXTURE_MAG_FILTER, this.magFilter);
 	}
 
+	/** Set once the texture is deleted: an upload decoded in the background for it is dropped. */
+	private boolean disposed;
+
+	public boolean isDisposed() {
+		return this.disposed;
+	}
+
+	/**
+	 * One clear pixel, until the texture's own pixels are decoded: an effect or a particle drawn meanwhile shows
+	 * nothing, where a texture without pixels draws black.
+	 */
+	protected void updatePlaceholder() {
+		final ByteBuffer clear = ByteBuffer.allocateDirect(BYTES_PER_PIXEL).order(ByteOrder.nativeOrder());
+		update(1, 1, clear, false);
+	}
+
 	@Override
 	public void dispose() {
+		this.disposed = true;
 		this.viewer.gl.glDeleteTexture(this.handle);
 		this.viewer.addTextureBytes(-this.uploadedBytes);
 		this.uploadedBytes = 0;
@@ -250,7 +267,7 @@ public abstract class RawOpenGLTextureResource extends Texture {
 		return this.data;
 	}
 
-	private boolean keepsPixels() {
+	protected boolean keepsPixels() {
 		return (this.fetchUrl != null) && this.fetchUrl.toLowerCase(Locale.ROOT).contains("shadows");
 	}
 

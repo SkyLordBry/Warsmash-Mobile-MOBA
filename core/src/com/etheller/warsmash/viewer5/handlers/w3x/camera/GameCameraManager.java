@@ -804,6 +804,15 @@ public final class GameCameraManager extends CameraManager {
 
 	}
 
+	/**
+	 * Moves where the camera looks relative to the unit it follows, smoothly from frame to frame (the mobile
+	 * controls lean it toward an aimed skill); the following itself is unchanged.
+	 */
+	public void setTargetControllerOffset(final float xoffset, final float yoffset) {
+		this.targetControllerXOffset = xoffset;
+		this.targetControllerYOffset = yoffset;
+	}
+
 	public RenderUnit getTargetControllerUnit() {
 		return this.targetControllerUnit;
 	}

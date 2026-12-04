@@ -56,6 +56,15 @@ public class BlpTexture extends RawOpenGLTextureResource {
 			if (BlpDecoder.isBlp(data)) {
 				// The ImageIO plugin reads these colors as linear and the sRGB texture format
 				// undoes that, so the raw colors in a plain RGBA texture match it.
+				if (this.viewer.isDecodeTexturesInBackground() && !keepsPixels()) {
+					updatePlaceholder();
+					this.viewer.decodeInBackground(() -> BlpDecoder.decode(data, limit, true).getLevels(), levels -> {
+						if (!isDisposed()) {
+							update(levels, false);
+						}
+					});
+					return;
+				}
 				update(BlpDecoder.decode(data, this.viewer.getTextureSizeLimit(), true).getLevels(), false);
 				return;
 			}

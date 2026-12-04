@@ -363,17 +363,23 @@ final class CUnitVisibility {
 			}
 		}
 
+		final boolean hasDetectors = !detectorLevels.isEmpty();
 		for (int y = 1; y <= sightCells; y++) {
 			for (int x = 1; x <= sightCells; x++) {
-				final float distance = (x * x) + (y * y);
+				if (!CPlayerFogOfWar.isInSight(x, y, sightCells)) {
+					break;
+				}
 				detections = 0;
-				for (int d = 0, dn = detectorLevels.size(); d < dn; d++) {
-					final int detectionLevel = detectorLevels.get(d);
-					if (((detectionLevel >> 8) * (detectionLevel >> 8)) > distance) {
-						detections |= (byte) detectionLevel;
+				if (hasDetectors) {
+					final float distance = (x * x) + (y * y);
+					for (int d = 0, dn = detectorLevels.size(); d < dn; d++) {
+						final int detectionLevel = detectorLevels.get(d);
+						if (((detectionLevel >> 8) * (detectionLevel >> 8)) > distance) {
+							detections |= (byte) detectionLevel;
+						}
 					}
 				}
-				if (CPlayerFogOfWar.isInSight(x, y, sightCells)) {
+				{
 					final int xf = x * CPlayerFogOfWar.GRID_STEP;
 					final int yf = y * CPlayerFogOfWar.GRID_STEP;
 					final int slot = (((y - 1) * sightCells) + (x - 1)) * 4;

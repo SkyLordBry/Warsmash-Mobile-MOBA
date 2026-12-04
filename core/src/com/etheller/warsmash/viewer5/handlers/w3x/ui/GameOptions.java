@@ -185,6 +185,40 @@ public final class GameOptions {
 		setFlag("cinePortraits", value);
 	}
 
+	/**
+	 * With the MOBA controls (the [Emulator] MobaControls setting): a joystick and skill buttons on the screen in place
+	 * of the console, or the console with the keyboard and mouse. On by default on phones and tablets.
+	 */
+	public boolean isMobileControls() {
+		return flag("mobileControls", (Gdx.app != null) && (Gdx.app.getType() == Application.ApplicationType.Android));
+	}
+
+	public void setMobileControls(final boolean value) {
+		setFlag("mobileControls", value);
+	}
+
+	/** Which enemy the mobile controls' attack button and quick-cast skills pick within reach. */
+	public static final int TARGET_CLOSEST = 0;
+	public static final int TARGET_LOWEST_HEALTH_PERCENT = 1;
+	public static final int TARGET_LOWEST_HEALTH = 2;
+
+	public int getTargetPriority() {
+		return number("targetPriority", TARGET_CLOSEST, TARGET_LOWEST_HEALTH);
+	}
+
+	public void setTargetPriority(final int value) {
+		this.values.put("targetPriority", value);
+	}
+
+	/** A light vibration as a mobile control is pressed, a stronger one when it cannot be used. */
+	public boolean isMobileHaptics() {
+		return flag("mobileHaptics", true);
+	}
+
+	public void setMobileHaptics(final boolean value) {
+		setFlag("mobileHaptics", value);
+	}
+
 	public int getMouseScroll() {
 		return number("mouseScroll", NEUTRAL_SCROLL, 100);
 	}
@@ -316,7 +350,8 @@ public final class GameOptions {
 
 	/** The most frames a second to draw, 0 for no cap: on a device that cannot turn vertical sync off, the way to spare it. */
 	public int getFrameCap() {
-		return number("frameCap", 0, 240);
+		final int defaultCap = (Gdx.app != null && Gdx.app.getType() == Application.ApplicationType.Android) ? 60 : 0;
+		return number("frameCap", defaultCap, 240);
 	}
 
 	public void setFrameCap(final int framesPerSecond) {

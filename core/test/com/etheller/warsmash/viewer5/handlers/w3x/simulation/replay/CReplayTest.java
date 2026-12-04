@@ -179,7 +179,8 @@ public class CReplayTest {
 
 		assertEquals(-1, player.getDesyncTick(), player.report());
 		assertEquals(75, played.getGameTurnTick());
-		assertEquals(3, player.getChecksumsCompared());
+		// Steps 20, 40 and 60, and the replay's last step.
+		assertEquals(4, player.getChecksumsCompared());
 		assertEquals(8, player.getCommandsApplied());
 		for (int i = 0; i < WarsmashConstants.MAX_PLAYERS; i++) {
 			assertEquals(recorded.getPlayer(i).getGold(), played.getPlayer(i).getGold(), "player " + i);
@@ -207,7 +208,8 @@ public class CReplayTest {
 			player.afterStep();
 		}
 		assertEquals(40, player.getDesyncTick());
-		assertEquals(2, player.getDesyncCount());
+		// Steps 40 and 60, and the replay's last step.
+		assertEquals(3, player.getDesyncCount());
 		assertTrue(player.report().startsWith("result=DESYNC"));
 	}
 

@@ -127,6 +127,11 @@ public class CBehaviorAttack extends CAbstractRangedBehavior {
 		return this.reset(game, highlightOrderId, unitAttack, target, disableMove, attackListener);
 	}
 
+	/** Whether a swing has started and not reached its damage point: an order now would waste it. */
+	public boolean isBeforeDamagePoint() {
+		return this.damagePointLaunchTime != 0;
+	}
+
 	@Override
 	public int getHighlightOrderId() {
 		return this.highlightOrderId;

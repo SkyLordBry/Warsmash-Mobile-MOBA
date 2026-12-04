@@ -211,7 +211,7 @@ final class MapViewerUpdate {
 				renderSky(viewer);
 			}
 			// The score screen covers the game: only the interface scenes are drawn.
-			if (!viewer.worldHidden && (viewer.debugDepth > 0)) {
+			if (!viewer.worldHidden && (viewer.debugDepth > 0) && DynamicShadowManager.IS_SHADOW_MAPPING) {
 				worldScene.renderOpaque(viewer.dynamicShadowManager, viewer.webGL);
 			}
 			PerfStats.end(PerfStats.Section.SHADOWS);

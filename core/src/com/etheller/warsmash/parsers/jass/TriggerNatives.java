@@ -275,6 +275,15 @@ final class TriggerNatives extends CommonNatives {
 					}
 					return null;
 				});
+		jassProgramVisitor.getJassNativeManager().createNative("ConditionalTriggerExecute",
+				(arguments, globalScope, triggerScope) -> {
+					final Trigger whichTrigger = arguments.get(0).visit(ObjectJassValueVisitor.getInstance());
+					if (whichTrigger != null) {
+						whichTrigger.conditionalExecute(globalScope,
+								new CommonTriggerExecutionScope(whichTrigger, triggerScope));
+					}
+					return null;
+				});
 		jassProgramVisitor.getJassNativeManager().createNative("TriggerExecuteWait",
 				(arguments, globalScope, triggerScope) -> {
 					final Trigger whichTrigger = arguments.get(0).visit(ObjectJassValueVisitor.getInstance());

@@ -265,16 +265,108 @@ public class CAbilityNeutralBuilding extends AbstractGenericAliasedAbility {
 		return (playerIndex < this.selectedPlayerUnit.length) ? this.selectedPlayerUnit[playerIndex] : null;
 	}
 
-	/**
-	 * Other players can only buy from a neutral building while one of their units is near it; the owner of a
-	 * shop does not need one.
-	 */
-	public static boolean hasPatron(final CUnit shop, final int playerIndex) {
-		if (playerIndex == shop.getPlayerIndex()) {
-			return true;
+	/** How near a shop a unit has to stand to buy there, when the shop's own data does not say. */
+	public static final float DEFAULT_SHOP_REACH = 1000f;
+
+	private boolean allowsBuildings() {
+		return (this.interactionType == INTERACTION_TYPE_ANY) || (this.interactionType == INTERACTION_TYPE_ANY_ANE2);
+	}
+
+	/** The units of one patron search, kept so that a purchase allocates nothing. */
+	private static final class PatronSearch implements CUnitEnumFunction {
+		private CUnit shop;
+		private int playerIndex;
+		private float reach;
+		private boolean carryingItems;
+		private boolean allowsBuildings;
+		private boolean requiresInventory;
+		private CUnit hero;
+		private CUnit nearest;
+		private float nearestDistance = Float.MAX_VALUE;
+		private CUnit nearestBuilding;
+		private float nearestBuildingDistance = Float.MAX_VALUE;
+
+		private PatronSearch reset(final CUnit shop, final int playerIndex, final float reach,
+				final boolean carryingItems) {
+			final CAbilityNeutralBuilding neutralBuildingData = shop.getNeutralBuildingData();
+			this.shop = shop;
+			this.playerIndex = playerIndex;
+			this.reach = reach;
+			this.carryingItems = carryingItems;
+			this.allowsBuildings = (neutralBuildingData == null) ? !carryingItems
+					: neutralBuildingData.allowsBuildings();
+			this.requiresInventory = carryingItems || ((neutralBuildingData != null)
+					&& (neutralBuildingData.interactionType == INTERACTION_TYPE_ANY_UNIT_W_INVENTORY));
+			this.hero = null;
+			this.nearest = null;
+			this.nearestDistance = Float.MAX_VALUE;
+			this.nearestBuilding = null;
+			this.nearestBuildingDistance = Float.MAX_VALUE;
+			return this;
 		}
-		final CAbilityNeutralBuilding neutralBuildingData = shop.getNeutralBuildingData();
-		return (neutralBuildingData == null) || (neutralBuildingData.getSelectedPlayerUnit(playerIndex) != null);
+
+		@Override
+		public boolean call(final CUnit unit) {
+			final boolean building = unit.isBuilding();
+			if ((unit == this.shop) || (unit.getPlayerIndex() != this.playerIndex) || unit.isDead() || unit.isHidden()
+					|| (building && !this.allowsBuildings)
+					|| (this.requiresInventory && (unit.getInventoryData() == null))
+					|| !this.shop.canReach(unit, this.reach)) {
+				return false;
+			}
+			if (unit.isHero()) {
+				this.hero = unit;
+				return true;
+			}
+			final float dx = unit.getX() - this.shop.getX();
+			final float dy = unit.getY() - this.shop.getY();
+			final float distance = (dx * dx) + (dy * dy);
+			if (building) {
+				if (distance < this.nearestBuildingDistance) {
+					this.nearestBuilding = unit;
+					this.nearestBuildingDistance = distance;
+				}
+			}
+			else if (distance < this.nearestDistance) {
+				this.nearest = unit;
+				this.nearestDistance = distance;
+			}
+			return false;
+		}
+	}
+
+	/** How near a shop a unit has to stand to buy there: the reach its own data gives, else a shop's usual one. */
+	public static float shopReach(final CUnit shop) {
+		final CAbilityNeutralBuilding neutralBuildingData = (shop == null) ? null : shop.getNeutralBuildingData();
+		final float reach = (neutralBuildingData == null) ? 0 : neutralBuildingData.getActivationRadius();
+		return (reach > 0) ? reach : DEFAULT_SHOP_REACH;
+	}
+
+	/**
+	 * The unit a player buys from a shop with: one of his within the shop's reach, his hero when one of them stands
+	 * there, else the nearest of them; null when none of his is near. Another player's shop is no different, and the
+	 * shop's own owner is no exception: no buying from across the map.
+	 */
+	public static CUnit patronAt(final CSimulation game, final CUnit shop, final int playerIndex) {
+		return patronAt(game, shop, playerIndex, false);
+	}
+
+	/** As patronAt, also asking that the unit can take the item bought: a hero, or a courier carrying items. */
+	public static CUnit patronAt(final CSimulation game, final CUnit shop, final int playerIndex,
+			final boolean carryingItems) {
+		if ((game == null) || (shop == null)) {
+			return null;
+		}
+		final float reach = shopReach(shop);
+		final PatronSearch search = new PatronSearch().reset(shop, playerIndex, reach, carryingItems);
+		// A shop is a building, and a unit beside one stands further from its centre than its reach: look wider, and
+		// let the shop's own pathing-aware reach decide.
+		game.getWorldCollision().enumUnitsInRange(shop.getX(), shop.getY(),
+				(reach * 2f) + Math.max(64f, shop.getUnitType().getCollisionSize()), search);
+		if (search.hero != null) {
+			return search.hero;
+		}
+		return (search.nearest != null) ? search.nearest : search.nearestBuilding;
 	}
 
 	private void selectUnit(final CSimulation game, final CUnit enumUnit, final int playerIndex) {
