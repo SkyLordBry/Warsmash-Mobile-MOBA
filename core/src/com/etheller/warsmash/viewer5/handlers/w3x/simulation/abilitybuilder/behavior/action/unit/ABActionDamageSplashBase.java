@@ -48,7 +48,25 @@ public abstract class ABActionDamageSplashBase implements ABAction {
 
 	private List<ABAction> extraActions;
 
+	protected final void setTarget(final ABLocationCallback target) {
+		this.target = target;
+	}
+
+	private static float floatOr(final ABFloatCallback cb, final float fallback, final CSimulation game,
+			final CUnit caster, final Map<String, Object> localStore, final int castId) {
+		if (cb == null) {
+			return fallback;
+		}
+		final Float val = cb.callback(game, caster, localStore, castId);
+		return val == null ? fallback : val.floatValue();
+	}
+
 	protected abstract ABFloatCallback baseDamageCallback();
+
+	/** Radius that takes the full damage; the actions that have no reduced tiers name it differently. */
+	protected ABFloatCallback fullRadiusCallback() {
+		return fullDamageRadius;
+	}
 
 	protected abstract int tierCount();
 
@@ -67,7 +85,12 @@ public abstract class ABActionDamageSplashBase implements ABAction {
 		CAttackType theAttackType = CAttackType.SPELLS;
 		CDamageType theDamageType = CDamageType.MAGIC;
 
-		float theDamage = baseDamageCallback().callback(game, caster, localStore, castId);
+		final ABFloatCallback damageCb = baseDamageCallback();
+		final Float damageVal = damageCb == null ? null : damageCb.callback(game, caster, localStore, castId);
+		if (damageVal == null) {
+			return;
+		}
+		final float theDamage = damageVal.floatValue();
 		final CDamageFlags flags = ABDamageFlagsBuilder.build(game, caster, localStore, castId, isAttack, isRanged,
 				damageInvulnerable, explodeOnDeath, onlyDamageSummons, nonlethal);
 
@@ -78,30 +101,21 @@ public abstract class ABActionDamageSplashBase implements ABAction {
 			theDamageType = this.damageType.callback(game, caster, localStore, castId);
 		}
 		if (theDamage > 0 || ignoreLTEZero == null || !ignoreLTEZero.callback(game, caster, localStore, castId)) {
-			final AbilityPointTarget loc = target.callback(game, caster, localStore, castId);
+			final AbilityPointTarget loc = target == null ? null : target.callback(game, caster, localStore, castId);
+			if (loc == null) {
+				return;
+			}
 			final int tiers = tierCount();
-			float pfullRad = 0;
+			final float pfullRad = floatOr(fullRadiusCallback(), 0f, game, caster, localStore, castId);
 			final float[] tierRad = new float[tiers];
 			final float[] tierValue = new float[tiers];
-			float theMaxDamage = 0;
+			final float theMaxDamage = floatOr(this.maxDamage, 0f, game, caster, localStore, castId);
 			CUnit theSource = caster;
-			if (this.fullDamageRadius != null) {
-				pfullRad = this.fullDamageRadius.callback(game, caster, localStore, castId);
+			for (int i = 0; i < tiers; i++) {
+				tierRad[i] = floatOr(tierRadiusCallback(i), 0f, game, caster, localStore, castId);
 			}
 			for (int i = 0; i < tiers; i++) {
-				final ABFloatCallback radius = tierRadiusCallback(i);
-				if (radius != null) {
-					tierRad[i] = radius.callback(game, caster, localStore, castId);
-				}
-			}
-			for (int i = 0; i < tiers; i++) {
-				final ABFloatCallback value = tierValueCallback(i);
-				if (value != null) {
-					tierValue[i] = value.callback(game, caster, localStore, castId);
-				}
-			}
-			if (this.maxDamage != null) {
-				theMaxDamage = this.maxDamage.callback(game, caster, localStore, castId);
+				tierValue[i] = floatOr(tierValueCallback(i), 0f, game, caster, localStore, castId);
 			}
 			if (this.source != null) {
 				theSource = this.source.callback(game, caster, localStore, castId);
@@ -111,7 +125,7 @@ public abstract class ABActionDamageSplashBase implements ABAction {
 			final CAttackType ftheAttackType = theAttackType;
 			final CDamageType ftheDamageType = theDamageType;
 			final CUnit ftheSource = theSource;
-			final float baseDamage = baseDamageCallback().callback(game, caster, localStore, castId);
+			final float baseDamage = theDamage;
 			float maxRad = pfullRad;
 			for (int i = 0; i < tiers; i++) {
 				maxRad = Math.max(maxRad, tierRad[i]);
@@ -133,21 +147,12 @@ public abstract class ABActionDamageSplashBase implements ABAction {
 						if (validTarget == null || validTarget.callback(game, caster, localStore, castId)) {
 							if (enumUnit.canReach(loc, fullRad)) {
 								fullhits.add(enumUnit);
-								if (unitSpecificDamageMod != null) {
-									counts.add(unitSpecificDamageMod.callback(game, caster, localStore, castId));
-								} else {
-									counts.add(1f);
-								}
+								counts.add(1f);
 							} else {
 								for (int i = 0; i < tiers; i++) {
 									if (enumUnit.canReach(loc, tierRad[i])) {
 										tierhits.get(i).add(enumUnit);
-										if (unitSpecificDamageMod != null) {
-											counts.add(ratio[i]
-													* unitSpecificDamageMod.callback(game, caster, localStore, castId));
-										} else {
-											counts.add(ratio[i]);
-										}
+										counts.add(ratio[i]);
 										break;
 									}
 								}
@@ -158,40 +163,27 @@ public abstract class ABActionDamageSplashBase implements ABAction {
 					}
 				});
 
+				// the maximum is shared by the units; a modifier such as a building's reduction applies after it
 				float count = 0;
 				for (float c : counts) {
 					count += c;
 				}
-				float hitWeight = fullhits.size();
-				for (int i = 0; i < tiers; i++) {
-					hitWeight += ratio[i] * tierhits.get(i).size();
-				}
-				final float damPerTar = baseDamage * count > theMaxDamage ? theMaxDamage / hitWeight : baseDamage;
+				final float damPerTar = baseDamage * count > theMaxDamage ? theMaxDamage / count : baseDamage;
 
 				for (CUnit hit : fullhits) {
 					localStore.put(ABLocalStoreKeys.ENUMUNIT + castId, hit);
 					runExtraActions(game, caster, localStore, castId);
-					if (unitSpecificDamageMod != null) {
-						hit.damage(game, ftheSource, flags, ftheAttackType, ftheDamageType,
-								CWeaponSoundTypeJass.WHOKNOWS.name(),
-								damPerTar * unitSpecificDamageMod.callback(game, caster, localStore, castId));
-					} else {
-						hit.damage(game, ftheSource, flags, ftheAttackType, ftheDamageType,
-								CWeaponSoundTypeJass.WHOKNOWS.name(), damPerTar);
-					}
+					final float mod = floatOr(unitSpecificDamageMod, 1f, game, caster, localStore, castId);
+					hit.damage(game, ftheSource, flags, ftheAttackType, ftheDamageType,
+							CWeaponSoundTypeJass.WHOKNOWS.name(), damPerTar * mod);
 				}
 				for (int i = 0; i < tiers; i++) {
 					for (CUnit hit : tierhits.get(i)) {
 						localStore.put(ABLocalStoreKeys.ENUMUNIT + castId, hit);
 						runExtraActions(game, caster, localStore, castId);
-						if (unitSpecificDamageMod != null) {
-							hit.damage(game, ftheSource, flags, ftheAttackType, ftheDamageType,
-									CWeaponSoundTypeJass.WHOKNOWS.name(), damPerTar * ratio[i]
-											* unitSpecificDamageMod.callback(game, caster, localStore, castId));
-						} else {
-							hit.damage(game, ftheSource, flags, ftheAttackType, ftheDamageType,
-									CWeaponSoundTypeJass.WHOKNOWS.name(), damPerTar * ratio[i]);
-						}
+						final float mod = floatOr(unitSpecificDamageMod, 1f, game, caster, localStore, castId);
+						hit.damage(game, ftheSource, flags, ftheAttackType, ftheDamageType,
+								CWeaponSoundTypeJass.WHOKNOWS.name(), damPerTar * ratio[i] * mod);
 					}
 				}
 				localStore.remove(ABLocalStoreKeys.ENUMUNIT + castId);
@@ -218,14 +210,9 @@ public abstract class ABActionDamageSplashBase implements ABAction {
 							}
 							if (reached) {
 								runExtraActions(game, caster, localStore, castId);
-								if (unitSpecificDamageMod != null) {
-									enumUnit.damage(game, ftheSource, flags, ftheAttackType, ftheDamageType,
-											CWeaponSoundTypeJass.WHOKNOWS.name(),
-											amount * unitSpecificDamageMod.callback(game, caster, localStore, castId));
-								} else {
-									enumUnit.damage(game, ftheSource, flags, ftheAttackType, ftheDamageType,
-											CWeaponSoundTypeJass.WHOKNOWS.name(), amount);
-								}
+								final float mod = floatOr(unitSpecificDamageMod, 1f, game, caster, localStore, castId);
+								enumUnit.damage(game, ftheSource, flags, ftheAttackType, ftheDamageType,
+										CWeaponSoundTypeJass.WHOKNOWS.name(), amount * mod);
 							}
 						}
 						localStore.remove(ABLocalStoreKeys.ENUMUNIT + castId);

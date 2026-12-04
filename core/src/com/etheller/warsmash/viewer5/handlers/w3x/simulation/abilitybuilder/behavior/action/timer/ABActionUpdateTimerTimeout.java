@@ -22,6 +22,10 @@ public class ABActionUpdateTimerTimeout implements ABSingleAction {
 		final Float timeoutVal = this.timeout == null ? null : this.timeout.callback(game, caster, localStore, castId);
 		if ((theT != null) && (timeoutVal != null)) {
 			theT.resetTimeoutTime(timeoutVal.floatValue());
+			if (theT.isRunning() && theT.hasExactTiming()) {
+				// the queue is ordered by fire tick, which just changed
+				game.registerTimer(theT);
+			}
 		}
 	}
 

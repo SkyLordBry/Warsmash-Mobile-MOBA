@@ -25,6 +25,11 @@ public final class War3ID implements Comparable<War3ID> {
 		return new War3ID(RawcodeUtils.toInt(idString));
 	}
 
+	/** An object data field holds longer text than an id: the original reads its first four characters. */
+	public static War3ID fromFieldValue(final String value) {
+		return fromString((value.length() > 4) ? value.substring(0, 4) : value);
+	}
+
 	public String asStringValue() {
 		String string = RawcodeUtils.toString(this.value);
 		if (((string.charAt(3) == '\0') || (string.charAt(3) == ' ')) && (string.charAt(2) != '\0')) {

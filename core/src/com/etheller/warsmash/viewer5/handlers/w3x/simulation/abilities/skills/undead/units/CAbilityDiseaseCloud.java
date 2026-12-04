@@ -60,9 +60,25 @@ public class CAbilityDiseaseCloud extends CAbilityPassiveSpellBase {
 	}
 
 	@Override
+	public void onUnitRemovedFromGame(final CSimulation game, final CUnit unit) {
+		releaseFx();
+	}
+
+	private void releaseFx() {
+		if (this.fx != null) {
+			this.fx.remove();
+			this.fx = null;
+		}
+	}
+
+	@Override
 	public void onTick(final CSimulation game, final CUnit source) {
 		if (isDisabled() || source.isDead() || source.isHidden()) {
 			return;
+		}
+		if (this.fx == null) {
+			// Raised again after its art ended with its death.
+			this.fx = game.createPersistentSpellEffectOnUnit(source, getAlias(), CEffectType.TARGET, 0);
 		}
 		final int gameTurnTick = game.getGameTurnTick();
 		if (gameTurnTick < this.nextAreaCheckTick) {
@@ -87,6 +103,7 @@ public class CAbilityDiseaseCloud extends CAbilityPassiveSpellBase {
 
 	@Override
 	public void onDeath(final CSimulation game, final CUnit unit) {
+		releaseFx();
 		if (isDisabled() || (this.plagueWardDuration <= 0) || (this.plagueWardUnitType == null)) {
 			return;
 		}

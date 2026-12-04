@@ -3,6 +3,7 @@ package com.etheller.warsmash.parsers.jass;
 import com.etheller.interpreter.ast.function.JassFunction;
 import com.etheller.interpreter.ast.scope.GlobalScope;
 import com.etheller.interpreter.ast.scope.TriggerExecutionScope;
+import com.etheller.interpreter.ast.util.JassProgram;
 import com.etheller.interpreter.ast.value.BooleanJassValue;
 import com.etheller.interpreter.ast.value.HandleJassType;
 import com.etheller.interpreter.ast.value.HandleJassValue;
@@ -15,6 +16,7 @@ import com.etheller.interpreter.ast.value.visitor.IntegerJassValueVisitor;
 import com.etheller.interpreter.ast.value.visitor.JassTypeGettingValueVisitor;
 import com.etheller.interpreter.ast.value.visitor.ObjectJassValueVisitor;
 import com.etheller.warsmash.parsers.jass.Jass2.CommonEnvironment;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.HandleIdAllocator;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.util.CHashtable;
 import java.util.List;
 
@@ -24,6 +26,10 @@ import java.util.List;
 final class HashtableNatives extends CommonNatives {
 	HashtableNatives(final CommonEnvironment environment) {
 		super(environment);
+	}
+
+	HashtableNatives(final JassProgram program, final HandleIdAllocator handleIds) {
+		super(program, handleIds);
 	}
 
 	@Override
@@ -91,6 +97,7 @@ final class HashtableNatives extends CommonNatives {
 		jassProgramVisitor.getJassNativeManager().createNative("SaveDestructableHandle",
 				new SaveHashtableValueFunc());
 		jassProgramVisitor.getJassNativeManager().createNative("SaveItemHandle", new SaveHashtableValueFunc());
+		jassProgramVisitor.getJassNativeManager().createNative("SaveFrameHandle", new SaveHashtableValueFunc());
 		jassProgramVisitor.getJassNativeManager().createNative("SaveUnitHandle", new SaveHashtableValueFunc());
 		jassProgramVisitor.getJassNativeManager().createNative("SaveAbilityHandle", new SaveHashtableValueFunc());
 		jassProgramVisitor.getJassNativeManager().createNative("SaveTimerHandle", new SaveHashtableValueFunc());
@@ -152,6 +159,8 @@ final class HashtableNatives extends CommonNatives {
 				new LoadHashtableValueFunc(destructableType.getNullValue()));
 		jassProgramVisitor.getJassNativeManager().createNative("LoadItemHandle",
 				new LoadHashtableValueFunc(itemType.getNullValue()));
+		jassProgramVisitor.getJassNativeManager().createNative("LoadFrameHandle",
+				new LoadHashtableValueFunc(type("framehandle").getNullValue()));
 		jassProgramVisitor.getJassNativeManager().createNative("LoadUnitHandle",
 				new LoadHashtableValueFunc(unitType.getNullValue()));
 		jassProgramVisitor.getJassNativeManager().createNative("LoadAbilityHandle",
@@ -246,7 +255,7 @@ final class HashtableNatives extends CommonNatives {
 				(arguments, globalScope, triggerScope) -> {
 					final CHashtable table = nullable(arguments, 0, ObjectJassValueVisitor.getInstance());
 					if (table != null) {
-						table.flushChild(arguments.get(1).visit(IntegerJassValueVisitor.getInstance()));
+						table.flushChild(intArgument(arguments, 1));
 					}
 					return null;
 				});
@@ -258,6 +267,12 @@ final class HashtableNatives extends CommonNatives {
 					}
 					return null;
 				});
+	}
+
+	private static int intArgument(final List<JassValue> arguments, final int index) {
+		final JassValue value = arguments.get(index);
+		return value instanceof IntegerJassValue ? ((IntegerJassValue) value).getValue()
+				: value.visit(IntegerJassValueVisitor.getInstance());
 	}
 
 	private static boolean isNullValue(final JassValue value) {
@@ -295,8 +310,8 @@ final class HashtableNatives extends CommonNatives {
 		public JassValue call(final List<JassValue> arguments, final GlobalScope globalScope,
 				final TriggerExecutionScope triggerScope) {
 			final CHashtable table = nullable(arguments, 0, ObjectJassValueVisitor.getInstance());
-			final Integer parentKey = arguments.get(1).visit(IntegerJassValueVisitor.getInstance());
-			final Integer childKey = arguments.get(2).visit(IntegerJassValueVisitor.getInstance());
+			final int parentKey = intArgument(arguments, 1);
+			final int childKey = intArgument(arguments, 2);
 			if (table == null) {
 				return BooleanJassValue.FALSE;
 			}
@@ -326,16 +341,15 @@ final class HashtableNatives extends CommonNatives {
 		public JassValue call(final List<JassValue> arguments, final GlobalScope globalScope,
 				final TriggerExecutionScope triggerScope) {
 			final CHashtable table = nullable(arguments, 0, ObjectJassValueVisitor.getInstance());
-			final Integer parentKey = arguments.get(1).visit(IntegerJassValueVisitor.getInstance());
-			final Integer childKey = arguments.get(2).visit(IntegerJassValueVisitor.getInstance());
+			final int parentKey = intArgument(arguments, 1);
+			final int childKey = intArgument(arguments, 2);
 			if (table == null) {
 				return this.nullValue;
 			}
-			final Object loadedValue = table.load(this.slot, parentKey, childKey);
-			if (loadedValue == null) {
+			final JassValue loadedJassValue = table.load(this.slot, parentKey, childKey);
+			if (loadedJassValue == null) {
 				return this.nullValue;
 			}
-			final JassValue loadedJassValue = (JassValue) loadedValue;
 			if ((this.slot == CHashtable.HANDLE) && !this.type
 					.isAssignableFrom(loadedJassValue.visit(JassTypeGettingValueVisitor.getInstance()))) {
 				return this.nullValue;
@@ -358,9 +372,9 @@ final class HashtableNatives extends CommonNatives {
 			if (table == null) {
 				return BooleanJassValue.FALSE;
 			}
-			final Integer parentKey = arguments.get(1).visit(IntegerJassValueVisitor.getInstance());
-			final Integer childKey = arguments.get(2).visit(IntegerJassValueVisitor.getInstance());
-			return BooleanJassValue.of(table.load(this.slot, parentKey, childKey) != null);
+			final int parentKey = intArgument(arguments, 1);
+			final int childKey = intArgument(arguments, 2);
+			return BooleanJassValue.of(table.has(this.slot, parentKey, childKey));
 		}
 	}
 
@@ -376,8 +390,7 @@ final class HashtableNatives extends CommonNatives {
 				final TriggerExecutionScope triggerScope) {
 			final CHashtable table = nullable(arguments, 0, ObjectJassValueVisitor.getInstance());
 			if (table != null) {
-				table.remove(this.slot, arguments.get(1).visit(IntegerJassValueVisitor.getInstance()),
-						arguments.get(2).visit(IntegerJassValueVisitor.getInstance()));
+				table.remove(this.slot, intArgument(arguments, 1), intArgument(arguments, 2));
 			}
 			return null;
 		}

@@ -1,7 +1,7 @@
 package com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilitybuilder.ability.template;
 
-import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilitybuilder.behavior.callback.ABAbilityDataParse;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.List;
 import java.util.Map;
 
@@ -10,6 +10,7 @@ import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CSimulation;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CUnit;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.generic.CBuff;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilitybuilder.buff.ABGenericAuraBuff;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilitybuilder.core.ABDataText;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilitybuilder.parser.template.DataFieldLetter;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilitybuilder.parser.template.MeleeRangeTargetOverride;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilitybuilder.parser.template.StatBuffFromDataField;
@@ -73,7 +74,7 @@ public class CAbilityAbilityBuilderStatAuraTemplate extends AbstractCAbilityAbil
 		final int index = statBuff.getDataField().getIndex();
 		float value;
 		try {
-			value = ABAbilityDataParse.parseFloat(levelData.get(getLevel() - 1).getData().get(index));
+			value = ABDataText.parseFloat(levelData.get(getLevel() - 1).getData().get(index));
 		} catch (NumberFormatException exc) {
 			value = 0;
 		}
@@ -96,6 +97,9 @@ public class CAbilityAbilityBuilderStatAuraTemplate extends AbstractCAbilityAbil
 		}
 		else {
 			for (final StatBuffFromDataField statBuff : this.statBuffDataFields) {
+				if (statBuff.getBuff() == null) {
+					continue;
+				}
 				statBuff.getBuff().setValue(getDataValue(statBuff));
 				if (statBuff.getSecondAtkBuff() != null) {
 					statBuff.getSecondAtkBuff().setValue(getDataValue(statBuff));
@@ -105,6 +109,12 @@ public class CAbilityAbilityBuilderStatAuraTemplate extends AbstractCAbilityAbil
 	}
 
 	private void removeExistingBuffs(CSimulation game, StatBuffFromDataField statBuff) {
+		if (auraGroup == null) {
+			return;
+		}
+		if (statBuff.getBuff() == null) {
+			return;
+		}
 		for (CUnit unit : auraGroup) {
 			unit.removeNonStackingStatBuff(game, statBuff.getBuff());
 			if (statBuff.getSecondAtkBuff() != null) {
@@ -114,6 +124,12 @@ public class CAbilityAbilityBuilderStatAuraTemplate extends AbstractCAbilityAbil
 	}
 
 	private void addNewBuffs(CSimulation game, StatBuffFromDataField statBuff) {
+		if (auraGroup == null) {
+			return;
+		}
+		if (statBuff.getBuff() == null) {
+			return;
+		}
 		for (CUnit unit : auraGroup) {
 			unit.addNonStackingStatBuff(game, statBuff.getBuff());
 			if (statBuff.getSecondAtkBuff() != null) {
@@ -124,6 +140,12 @@ public class CAbilityAbilityBuilderStatAuraTemplate extends AbstractCAbilityAbil
 
 	private void createNewBuffs(StatBuffFromDataField parsedBuff) {
 		NonStackingStatBuffType type = parsedBuff.convertToNonStackingType(levelData.get(getLevel() - 1));
+		parsedBuff.setBuff(null);
+		parsedBuff.setSecondAtkBuff(null);
+		if (type == null) {
+			// An attack bonus that names neither melee nor ranged attackers gives nothing.
+			return;
+		}
 		NonStackingStatBuff newBuff = null;
 		switch (type) {
 		case RNGDATK:
@@ -175,6 +197,8 @@ public class CAbilityAbilityBuilderStatAuraTemplate extends AbstractCAbilityAbil
 		for (StatBuffFromDataField statBuff : this.statBuffDataFields) {
 			NonStackingStatBuffType type = statBuff.convertToNonStackingType(levelData.get(getLevel() - 1));
 			if (type == null) {
+				removeExistingBuffs(game, statBuff);
+				createNewBuffs(statBuff);
 				continue;
 			}
 			switch (type) {
@@ -183,7 +207,7 @@ public class CAbilityAbilityBuilderStatAuraTemplate extends AbstractCAbilityAbil
 					removeExistingBuffs(game, statBuff);
 					createNewBuffs(statBuff);
 					addNewBuffs(game, statBuff);
-				} else if (statBuff.getBuff().getBuffType() != NonStackingStatBuffType.MELEEATK) {
+				} else if (statBuff.getBuff() == null || statBuff.getBuff().getBuffType() != NonStackingStatBuffType.MELEEATK) {
 					removeExistingBuffs(game, statBuff);
 					createNewBuffs(statBuff);
 					addNewBuffs(game, statBuff);
@@ -199,7 +223,7 @@ public class CAbilityAbilityBuilderStatAuraTemplate extends AbstractCAbilityAbil
 					removeExistingBuffs(game, statBuff);
 					createNewBuffs(statBuff);
 					addNewBuffs(game, statBuff);
-				} else if (statBuff.getBuff().getBuffType() != NonStackingStatBuffType.MELEEATKPCT) {
+				} else if (statBuff.getBuff() == null || statBuff.getBuff().getBuffType() != NonStackingStatBuffType.MELEEATKPCT) {
 					removeExistingBuffs(game, statBuff);
 					createNewBuffs(statBuff);
 					addNewBuffs(game, statBuff);
@@ -211,7 +235,7 @@ public class CAbilityAbilityBuilderStatAuraTemplate extends AbstractCAbilityAbil
 				}
 				break;
 			default:
-				if (statBuff.getSecondAtkBuff() != null) {
+				if ((statBuff.getSecondAtkBuff() != null) || (statBuff.getBuff() == null)) {
 					removeExistingBuffs(game, statBuff);
 					createNewBuffs(statBuff);
 					addNewBuffs(game, statBuff);
@@ -231,7 +255,8 @@ public class CAbilityAbilityBuilderStatAuraTemplate extends AbstractCAbilityAbil
 					}
 				}
 			}
-			for (CUnit unitA : auraGroup) {
+			// An aura added while disabled has no group until it is enabled.
+			for (CUnit unitA : auraGroup == null ? Collections.<CUnit>emptySet() : auraGroup) {
 				if (statBuff.getBuff().getBuffType().isHeroStat()) {
 					unitA.computeDerivedHeroFields(game, statBuff.getBuff().getBuffType());
 				} else {
@@ -271,7 +296,37 @@ public class CAbilityAbilityBuilderStatAuraTemplate extends AbstractCAbilityAbil
 	@Override
 	public void onRemove(CSimulation game, CUnit unit) {
 		super.onRemove(game, unit);
-		this.fx.remove();
+		releaseFx();
+	}
+
+	@Override
+	public void onDeath(CSimulation game, CUnit unit) {
+		super.onDeath(game, unit);
+		// The buff of the carrier itself ends with its death, and its art with it.
+		releaseFx();
+	}
+
+	@Override
+	public void onUnitRemovedFromGame(CSimulation game, CUnit unit) {
+		super.onUnitRemovedFromGame(game, unit);
+		releaseFx();
+	}
+
+	@Override
+	public void onTick(CSimulation game, CUnit unit) {
+		if ((this.fx == null) && (this.auraGroup != null) && !isDisabled() && !unit.isDead()
+				&& !unit.isRemovedFromGame()) {
+			// Raised again after its art ended with its death.
+			this.fx = game.createPersistentSpellEffectOnUnit(unit, this.getAlias(), CEffectType.TARGET);
+		}
+		super.onTick(game, unit);
+	}
+
+	private void releaseFx() {
+		if (this.fx != null) {
+			this.fx.remove();
+			this.fx = null;
+		}
 	}
 
 	@Override
@@ -287,6 +342,9 @@ public class CAbilityAbilityBuilderStatAuraTemplate extends AbstractCAbilityAbil
 	@Override
 	public void addUnitToAura(CSimulation game, CUnit unit) {
 		for (StatBuffFromDataField statBuff : this.statBuffDataFields) {
+			if (statBuff.getBuff() == null) {
+				continue;
+			}
 			unit.addNonStackingStatBuff(game, statBuff.getBuff());
 			if (statBuff.getSecondAtkBuff() != null) {
 				unit.addNonStackingStatBuff(game, statBuff.getSecondAtkBuff());
@@ -304,6 +362,9 @@ public class CAbilityAbilityBuilderStatAuraTemplate extends AbstractCAbilityAbil
 			unit.removeNonStackingDisplayBuff(game, auraStackingKey, buff);
 		}
 		for (StatBuffFromDataField statBuff : this.statBuffDataFields) {
+			if (statBuff.getBuff() == null) {
+				continue;
+			}
 			unit.removeNonStackingStatBuff(game, statBuff.getBuff());
 			if (statBuff.getSecondAtkBuff() != null) {
 				unit.removeNonStackingStatBuff(game, statBuff.getSecondAtkBuff());

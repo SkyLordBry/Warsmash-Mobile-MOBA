@@ -18,7 +18,7 @@ public class ABConditionFloatGt extends ABCondition {
 		Float v1 = ABNumbers.orZero(value1.callback(game, caster, localStore, castId));
 		Float v2 = ABNumbers.orZero(value2.callback(game, caster, localStore, castId));
 
-		return v1 > v2;
+		return floatValue(v1) > floatValue(v2);
 	}
 
 	@Override

@@ -128,7 +128,13 @@ final class MeleeUIMultiboard {
 
 	private void createFrames() {
 		final GameUI root = this.ui.rootFrame;
-		this.boardFrame = root.createFrame("Multiboard", root, 0, 0);
+		final UIFrame previous = this.ui.enterBoardLayer();
+		try {
+			this.boardFrame = root.createFrame("Multiboard", root, 0, 0);
+		}
+		finally {
+			this.ui.leaveBoardLayer(previous);
+		}
 		this.titleBackdrop = root.getFrameByName("MultiboardTitleBackdrop", 0);
 		this.titleFrame = (StringFrame) root.getFrameByName("MultiboardTitle", 0);
 		this.bodyBackdrop = root.getFrameByName("MultiboardBackdrop", 0);
@@ -227,15 +233,21 @@ final class MeleeUIMultiboard {
 		final GameUI root = this.ui.rootFrame;
 		while (this.cellTexts.size() <= index) {
 			final int n = this.cellTexts.size();
-			final StringFrame text = root.createStringFrame("SmashMultiboardCell" + n, this.bodyBackdrop,
-					Color.WHITE, TextJustify.LEFT, TextJustify.MIDDLE, CELL_FONT_HEIGHT);
-			text.setHeight(GameUI.convertY(this.ui.uiViewport, ROW_HEIGHT));
-			this.cellTexts.add(text);
-			final TextureFrame icon = root.createTextureFrame("SmashMultiboardIcon" + n, this.bodyBackdrop, false,
-					null);
-			icon.setWidth(GameUI.convertX(this.ui.uiViewport, ICON_SIZE));
-			icon.setHeight(GameUI.convertY(this.ui.uiViewport, ICON_SIZE));
-			this.cellIcons.add(icon);
+			final UIFrame previous = this.ui.enterBoardLayer();
+			try {
+				final StringFrame text = root.createStringFrame("SmashMultiboardCell" + n, this.bodyBackdrop,
+						Color.WHITE, TextJustify.LEFT, TextJustify.MIDDLE, CELL_FONT_HEIGHT);
+				text.setHeight(GameUI.convertY(this.ui.uiViewport, ROW_HEIGHT));
+				this.cellTexts.add(text);
+				final TextureFrame icon = root.createTextureFrame("SmashMultiboardIcon" + n, this.bodyBackdrop,
+						false, null);
+				icon.setWidth(GameUI.convertX(this.ui.uiViewport, ICON_SIZE));
+				icon.setHeight(GameUI.convertY(this.ui.uiViewport, ICON_SIZE));
+				this.cellIcons.add(icon);
+			}
+			finally {
+				this.ui.leaveBoardLayer(previous);
+			}
 		}
 		final StringFrame text = this.cellTexts.get(index);
 		final TextureFrame icon = this.cellIcons.get(index);

@@ -50,6 +50,10 @@ public class CAbilityFingerOfDeath extends CAbilityTargetSpellBase {
 			simulation.createLightning(caster, this.lightningId, targetUnit, this.graphicDuration);
 		}
 		simulation.createTemporarySpellEffectOnUnit(targetUnit, getAlias(), CEffectType.TARGET);
+		if (targetUnit.isMagicImmune()) {
+			// Measured on 1.29: the order at a magic-immune unit is taken and paid for, but it is not hit.
+			return false;
+		}
 		targetUnit.damage(simulation, caster, DAMAGE_FLAGS, CAttackType.SPELLS, CDamageType.UNIVERSAL,
 				CWeaponSoundTypeJass.WHOKNOWS.name(), this.damage);
 		return false;

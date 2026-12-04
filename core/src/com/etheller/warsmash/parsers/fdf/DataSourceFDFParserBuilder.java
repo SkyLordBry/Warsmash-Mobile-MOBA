@@ -6,6 +6,7 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.lang.ref.SoftReference;
 import java.util.Arrays;
+import java.util.Locale;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 
@@ -27,6 +28,11 @@ public class DataSourceFDFParserBuilder implements FDFParserBuilder {
 	 * A tree stands for the bytes it was parsed from, so a file another source replaced is parsed again.
 	 */
 	private static final Map<String, SoftReference<ParsedFile>> PARSED = new ConcurrentHashMap<>();
+
+	/** Lets go of the parse trees, which are parsed again from the files when an interface asks for them. */
+	public static void releaseParsed() {
+		PARSED.clear();
+	}
 
 	private final DataSource dataSource;
 
@@ -79,10 +85,54 @@ public class DataSourceFDFParserBuilder implements FDFParserBuilder {
 		}
 	}
 
+	/**
+	 * The game reads a number written as ".15" or "-.5"; the grammar wants a digit first, so one is put in front of
+	 * every such number outside strings and comments.
+	 */
+	static String withLeadingZeros(final String text) {
+		if (text.indexOf('.') < 0) {
+			return text;
+		}
+		final StringBuilder out = new StringBuilder(text.length() + 16);
+		final int length = text.length();
+		int i = 0;
+		while (i < length) {
+			final char c = text.charAt(i);
+			if (c == '"') {
+				int end = text.indexOf('"', i + 1);
+				end = end < 0 ? length : end + 1;
+				out.append(text, i, end);
+				i = end;
+			}
+			else if ((c == '/') && (i + 1 < length) && (text.charAt(i + 1) == '/')) {
+				int end = text.indexOf('\n', i);
+				end = end < 0 ? length : end;
+				out.append(text, i, end);
+				i = end;
+			}
+			else if ((c == '/') && (i + 1 < length) && (text.charAt(i + 1) == '*')) {
+				int end = text.indexOf("*/", i + 2);
+				end = end < 0 ? length : end + 2;
+				out.append(text, i, end);
+				i = end;
+			}
+			else if ((c == '.') && (i + 1 < length) && Character.isDigit(text.charAt(i + 1))
+					&& ((i == 0) || !(Character.isLetterOrDigit(text.charAt(i - 1)) || (text.charAt(i - 1) == '_')))) {
+				out.append('0').append(c);
+				i++;
+			}
+			else {
+				out.append(c);
+				i++;
+			}
+		}
+		return out.toString();
+	}
+
 	private FDFParser build(final String path, final InputStream input) {
 		FDFLexer lexer;
 		try {
-			lexer = new FDFLexer(CharStreams.fromStream(input));
+			lexer = new FDFLexer(CharStreams.fromString(withLeadingZeros(CharStreams.fromStream(input).toString())));
 		}
 		catch (final IOException e) {
 			throw new RuntimeException(e);
@@ -94,7 +144,7 @@ public class DataSourceFDFParserBuilder implements FDFParserBuilder {
 					final int charPositionInLine, final String msg, final RecognitionException e) {
 				String sourceName = path;
 				if (!sourceName.isEmpty()) {
-					sourceName = String.format("%s:%d:%d: ", sourceName, line, charPositionInLine);
+					sourceName = String.format(Locale.ROOT, "%s:%d:%d: ", sourceName, line, charPositionInLine);
 				}
 
 				Log.warn(sourceName + "line " + line + ":" + charPositionInLine + " " + msg);

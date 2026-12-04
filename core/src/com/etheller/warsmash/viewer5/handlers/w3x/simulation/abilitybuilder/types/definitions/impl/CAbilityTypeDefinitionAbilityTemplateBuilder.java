@@ -55,7 +55,7 @@ public class CAbilityTypeDefinitionAbilityTemplateBuilder
 		final String unitIdStr = abilityEditorData.readSLKTag(UNIT_ID+level);
 		War3ID unitId = War3ID.NONE;
 		if (unitIdStr != null && !unitIdStr.isEmpty()) {
-			unitId = War3ID.fromString(unitIdStr);
+			unitId = War3ID.fromFieldValue(unitIdStr);
 		}
 		
 		final List<String> data = new ArrayList<>();
@@ -63,12 +63,12 @@ public class CAbilityTypeDefinitionAbilityTemplateBuilder
 		List<War3ID> effects = new ArrayList<>();
 		for (String buff : buffStrings) {
 			if (buff != null && !buff.isEmpty()) {
-				buffs.add(War3ID.fromString(buff));
+				buffs.add(War3ID.fromFieldValue(buff));
 			}
 		}
 		for (String effect : effectStrings) {
 			if (effect != null && !effect.isEmpty()) {
-				effects.add(War3ID.fromString(effect));
+				effects.add(War3ID.fromFieldValue(effect));
 			}
 		}
 		String[] letters = { "A", "B", "C", "D", "E", "F", "G", "H", "I" };

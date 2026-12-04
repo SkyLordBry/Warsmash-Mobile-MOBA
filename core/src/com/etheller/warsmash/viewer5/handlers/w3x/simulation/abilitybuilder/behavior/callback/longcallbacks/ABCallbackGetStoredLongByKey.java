@@ -16,9 +16,9 @@ public class ABCallbackGetStoredLongByKey extends ABLongCallback {
 	@Override
 	public Long callback(CSimulation game, CUnit caster, Map<String, Object> localStore, final int castId) {
 		if (instanceValue == null || instanceValue.callback(game, caster, localStore, castId)) {
-			return (Long) localStore.get(ABLocalStoreKeys.combineUserInstanceKey(key.callback(game, caster, localStore, castId), castId));
+			return ABLocalStoreKeys.storedLong(localStore.get(ABLocalStoreKeys.combineUserInstanceKey(key.callback(game, caster, localStore, castId), castId)));
 		} else {
-			return (Long) localStore.get(ABLocalStoreKeys.combineUserKey(key.callback(game, caster, localStore, castId), castId));
+			return ABLocalStoreKeys.storedLong(localStore.get(ABLocalStoreKeys.combineUserKey(key.callback(game, caster, localStore, castId), castId)));
 		}
 	}
 

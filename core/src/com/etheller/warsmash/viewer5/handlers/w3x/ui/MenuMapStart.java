@@ -1,5 +1,6 @@
 package com.etheller.warsmash.viewer5.handlers.w3x.ui;
 
+import java.io.File;
 import java.io.IOException;
 import java.net.InetAddress;
 import java.net.UnknownHostException;
@@ -7,19 +8,26 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Random;
 import java.util.function.Predicate;
-import java.util.function.ToIntFunction;
 
 import com.badlogic.gdx.Application.ApplicationType;
+import com.badlogic.gdx.graphics.GL20;
 import com.badlogic.gdx.Gdx;
 import com.badlogic.gdx.files.FileHandle;
 import com.etheller.warsmash.WarsmashGdxMapScreen;
 import com.etheller.warsmash.WarsmashGdxMenuScreen;
 import com.etheller.warsmash.datasources.DataSource;
+import com.etheller.warsmash.datasources.GameLanguage;
 import com.etheller.warsmash.datasources.GraphicsSet;
+import com.etheller.warsmash.datasources.GpuMemory;
 import com.etheller.warsmash.datasources.GraphicsSettings;
+import com.etheller.warsmash.launcher.CustomCampaigns;
+import com.etheller.warsmash.launcher.GameResult;
+import com.etheller.warsmash.launcher.MapIssue;
+import com.etheller.warsmash.launcher.MapIssueException;
 import com.etheller.warsmash.lan.LanGameStart;
 import com.etheller.warsmash.lan.LockstepTurnManager;
 import com.etheller.warsmash.networking.GameTurnManager;
@@ -27,6 +35,8 @@ import com.etheller.warsmash.networking.WarsmashClient;
 import com.etheller.warsmash.networking.WarsmashClientSendingOrderListener;
 import com.etheller.warsmash.networking.WarsmashClientWriter;
 import com.etheller.warsmash.parsers.jass.Jass2;
+import com.etheller.warsmash.parsers.lua.LuaMapScript;
+import com.etheller.warsmash.parsers.w3x.War3Campaign;
 import com.etheller.warsmash.parsers.w3x.War3Map;
 import com.etheller.warsmash.parsers.w3x.objectdata.Warcraft3MapObjectData;
 import com.etheller.warsmash.parsers.w3x.w3i.War3MapW3i;
@@ -34,6 +44,7 @@ import com.etheller.warsmash.parsers.w3x.w3i.War3MapW3iFlags;
 import com.etheller.warsmash.units.DataTable;
 import com.etheller.warsmash.units.custom.WTS;
 import com.etheller.warsmash.util.Log;
+import com.etheller.warsmash.util.PerfStats;
 import com.etheller.warsmash.util.WarsmashConstants;
 import com.etheller.warsmash.viewer5.handlers.w3x.CampaignMaps;
 import com.etheller.warsmash.viewer5.handlers.w3x.War3MapViewer;
@@ -42,8 +53,7 @@ import com.etheller.warsmash.viewer5.handlers.w3x.replay.GameReplays;
 import com.etheller.warsmash.viewer5.handlers.w3x.replay.ReplayPlayback;
 import com.etheller.warsmash.viewer5.handlers.w3x.replay.ReplayRecording;
 import com.etheller.warsmash.viewer5.handlers.w3x.save.SavedGame;
-import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CSimulation;
-import com.etheller.warsmash.viewer5.handlers.w3x.simulation.SimulationChecksum;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.ChecksumSteps;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.ai.AIDifficulty;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.campaign.CSaveStorage;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.config.CBasePlayer;
@@ -71,7 +81,14 @@ import com.etheller.warsmash.viewer5.handlers.w3x.ui.mapsetup.CurrentNetGameMapL
  */
 final class MenuMapStart {
 	/** The game shows its error dialog without any text for a map it cannot open. */
+	/**
+	 * System property (true or false) that says whether a map started without the menus (-loadfile) is a campaign's;
+	 * without it the map's folder tells.
+	 */
+	static final String CAMPAIGN_GAME_PROPERTY = "warsmash.campaignGame";
 	private static final String MAP_LOAD_ERROR = "";
+	/** The part of the loading bar the game screen's setup takes when no tap comes between. */
+	private static final float SETUP_BAR_SHARE = 0.1f;
 	private final MenuUI menu;
 	/** The map being loaded, for the error when it cannot be. */
 	private String loadingMapFilename;
@@ -79,6 +96,9 @@ final class MenuMapStart {
 	private CReplayHeader loadingReplayHeader;
 	private Predicate<String> mapLoadFailureListener;
 	private LoadingMap loadingMap;
+	/** The game loaded, setting up its screen a step a frame under the loading screen before it is shown. */
+	private WarsmashGdxMapScreen startingScreen;
+	private WarsmashClient startingClient;
 	private FileHandle pendingSavedGame;
 	private boolean loadedFixedPlayerSettings;
 	private boolean pendingSavedGameByScript;
@@ -89,6 +109,12 @@ final class MenuMapStart {
 	private boolean reforgedCampaign;
 	/** The campaign of the mission started last, by the number scripts know it by; -1 for none. */
 	private int campaign = -1;
+	/**
+	 * Whether the game started next is a campaign's: told by the campaign screens, a saved game or a replay, or by the
+	 * {@link #CAMPAIGN_GAME_PROPERTY} of a game started from the command line; null when nothing told, which leaves it
+	 * to the map's folder.
+	 */
+	private Boolean campaignGame;
 	/** The map prepared last when it is made for the Reforged graphics alone, else null. */
 	private String reforgedGraphicsMap;
 	/** The start locations of a LAN game come from its shared seed, so every player's game has the same ones. */
@@ -97,6 +123,10 @@ final class MenuMapStart {
 	MenuMapStart(final MenuUI menu) {
 		this.menu = menu;
 	}
+
+	private int mapLoadErrorCount;
+	private String mapLoadFailureReason;
+	private MapIssue mapLoadFailureIssue = MapIssue.NONE;
 
 	void setMapLoadFailureListener(final Predicate<String> listener) {
 		this.mapLoadFailureListener = listener;
@@ -109,6 +139,8 @@ final class MenuMapStart {
 	private void mapLoadFailed(final String mapFilename, final Exception cause) {
 		Log.error("Unable to load the map " + mapFilename + ":");
 		Log.error(cause);
+		this.mapLoadFailureReason = GameResult.describeFailure(cause);
+		this.mapLoadFailureIssue = MapIssue.ofFailure(cause);
 		if (this.loadingMap != null) {
 			try {
 				this.loadingMap.viewer.dispose();
@@ -127,14 +159,40 @@ final class MenuMapStart {
 		showMapLoadError();
 	}
 
+	/** How many times a map or replay failed to load and the error was shown; a headless run ends on the first. */
+	int mapLoadErrorCount() {
+		return this.mapLoadErrorCount;
+	}
+
+	/** Why the last map or mission failed to start or load, in one line; null when none has. */
+	String mapLoadFailureReason() {
+		return this.mapLoadFailureReason;
+	}
+
+	/** The known cause of the last failed start, or {@link MapIssue#NONE}. */
+	MapIssue mapLoadFailureIssue() {
+		return this.mapLoadFailureIssue;
+	}
+
 	void showMapLoadError() {
+		this.menu.loadDeferredMenuModels();
+		this.mapLoadErrorCount++;
+		this.menu.finishReturnFromGame();
+		// A start refused before any loading began leaves the startup preview of the map's loading screen up.
+		this.menu.loadingScreen.abandon();
 		this.menu.restoreMainMenuBackground();
 		this.menu.campaigns.getFade().setVisible(false);
 		this.menu.glueSpriteLayerTopLeft.setVisible(true);
 		this.menu.glueSpriteLayerTopRight.setVisible(true);
 		this.menu.setGlueLayersSequence("Death");
 		this.menu.menuState = MenuState.GOING_TO_MAIN_MENU;
-		this.menu.dialog.showError(MAP_LOAD_ERROR, null);
+		this.menu.dialog.showError(
+				this.mapLoadFailureIssue != MapIssue.NONE ? issueText(this.mapLoadFailureIssue) : MAP_LOAD_ERROR, null);
+	}
+
+	/** What a map's issue says on the menu's error dialog: the engine's text for the game language, else the English one. */
+	private String issueText(final MapIssue issue) {
+		return this.menu.rootFrame.smashString("SMASH_" + issue.message.toUpperCase(Locale.ROOT), issue.english);
 	}
 
 	/**
@@ -144,6 +202,7 @@ final class MenuMapStart {
 	 */
 	void setCampaign(final int campaign, final boolean reforged) {
 		this.campaign = campaign;
+		this.campaignGame = campaign >= 0;
 		this.reforgedCampaign = reforged;
 		this.menu.campaigns.setStartedCampaign(campaign);
 	}
@@ -163,6 +222,9 @@ final class MenuMapStart {
 			return;
 		}
 		int savedCampaign = header.campaign;
+		if (header.formatVersion >= SavedGame.CAMPAIGN_GAME_FORMAT_VERSION) {
+			this.campaignGame = header.campaignGame;
+		}
 		if (header.formatVersion < SavedGame.CAMPAIGN_FORMAT_VERSION) {
 			savedCampaign = this.menu.campaigns.campaignOfMap(header.mapFile);
 			if ((savedCampaign < 0) && byScript) {
@@ -177,21 +239,56 @@ final class MenuMapStart {
 			}
 		}
 		this.campaign = savedCampaign;
+		if (header.formatVersion < SavedGame.CAMPAIGN_GAME_FORMAT_VERSION) {
+			// A save from before the mark is a campaign's when its campaign is known or its map is kept like one's.
+			this.campaignGame = (savedCampaign >= 0) || header.campaignGame;
+		}
 		this.menu.campaigns.setStartedCampaign(savedCampaign);
 	}
 
 	/**
-	 * The graphics a game is played with, its models, icons and interface alike; the menu skin has no say in them. A
-	 * campaign mission has those of its campaign version, any other map those the options set for custom games. A map
-	 * made for the Reforged graphics alone is never played in Classic.
+	 * Whether the GPU reads ETC2 blocks as they are. Desktop drivers decode them to four bytes a pixel in system memory
+	 * for the whole mip chain, which is several times what the game's own S3TC blocks take, so a desktop that reads
+	 * those never gets ETC2, whatever the setting says.
 	 */
-	private GraphicsSet gameGraphics(final String mapFilename) {
-		final boolean reforgedMap = mapFilename.equals(this.reforgedGraphicsMap);
-		if (CampaignMaps.isCampaignMap(mapFilename)) {
-			return this.reforgedCampaign || reforgedMap ? GraphicsSet.REFORGED : GraphicsSet.CLASSIC;
+	private static boolean gpuReadsEtc2() {
+		if (!Gdx.graphics.isGL30Available()) {
+			return false;
 		}
-		final GraphicsSet custom = GraphicsSettings.graphicsSet(this.menu.warsmashIni);
-		return reforgedMap && (custom == GraphicsSet.CLASSIC) ? GraphicsSet.REFORGED : custom;
+		return (Gdx.app.getType() == ApplicationType.Android)
+				|| !Gdx.graphics.supportsExtension("GL_EXT_texture_compression_s3tc");
+	}
+
+	/** Whether the game of this map is a campaign's, which the game's start fixes for everything that asks later. */
+	private boolean isCampaignGame(final String mapFilename) {
+		if (this.campaignGame != null) {
+			return this.campaignGame;
+		}
+		final String forced = System.getProperty(CAMPAIGN_GAME_PROPERTY);
+		return (forced != null) && !forced.isEmpty() ? Boolean.parseBoolean(forced)
+				: CampaignMaps.isCampaignMap(mapFilename);
+	}
+
+	private GraphicsSet gameGraphics(final String mapFilename) {
+		return GraphicsSettings.gameGraphics(this.menu.warsmashIni, isCampaignGame(mapFilename), this.reforgedCampaign,
+				mapFilename.equals(this.reforgedGraphicsMap));
+	}
+
+	/** One line per game start that says what the device and the settings made of the run, for a report of a problem. */
+	private void logStartFacts(final GraphicsSettings.MemoryTier memoryTier, final War3MapViewer viewer,
+			final GraphicsSet graphics) {
+		final java.nio.IntBuffer maxTexture = com.badlogic.gdx.utils.BufferUtils.newIntBuffer(16);
+		Gdx.gl.glGetIntegerv(GL20.GL_MAX_TEXTURE_SIZE, maxTexture);
+		final String simulationThread = System.getProperty("warsmash.simthread");
+		Gdx.app.log("Warsmash",
+				"Game start: memory tier " + memoryTier + ", device RAM " + GraphicsSettings.deviceMemoryMb()
+						+ " MB, texture size limit " + viewer.getTextureSizeLimit() + " (GL max " + maxTexture.get(0)
+						+ "), levels skipped " + memoryTier.skippedLevels() + ", texture budget "
+						+ (memoryTier.textureBudget() >> 20) + " MB, GL renderer " + Gdx.gl.glGetString(GL20.GL_RENDERER)
+						+ ", GL version " + Gdx.gl.glGetString(GL20.GL_VERSION) + ", simulation thread "
+						+ (simulationThread == null ? "off" : simulationThread) + ", data " + graphics.getIniName()
+						+ ", language " + GameLanguage.effective(this.menu.warsmashIni) + ", perf log "
+						+ (PerfStats.ENABLED ? "on" : "off"));
 	}
 
 	private void internalStartMap(final String mapFilename, final int localPlayerIndex) {
@@ -207,12 +304,26 @@ final class MenuMapStart {
 		turnManager = GameTurnManager.PAUSED;
 		final War3MapViewer viewer = new War3MapViewer(codebase, this.menu.screenManager, this.menu.currentMapConfig,
 				turnManager);
-		viewer.setTextureSizeLimit(GraphicsSettings.textureSize(this.menu.warsmashIni));
+		viewer.setTextureSizeLimit(GraphicsSettings.textureSize(this.menu.warsmashIni, gameGraphics(mapFilename),
+				GpuMemory::desktopDefaultTextureSize, gpuReadsEtc2()));
+		final GraphicsSettings.MemoryTier memoryTier = GraphicsSettings.memoryTier();
+		viewer.setTextureSkippedLevels(memoryTier.skippedLevels());
+		viewer.setTextureBudget(memoryTier.textureBudget());
+		logStartFacts(memoryTier, viewer, gameGraphics(mapFilename));
 		viewer.setRenderScale(GraphicsSettings.renderScale(this.menu.warsmashIni));
+		final int shadowMode = GameOptions.get().getUnitShadowMode();
+		viewer.getDynamicShadowManager().setModelShadows(shadowMode >= 0
+				? shadowMode == GameOptions.UNIT_SHADOWS_FULL
+				: GraphicsSettings.modelUnitShadows(this.menu.warsmashIni, gameGraphics(mapFilename),
+						Gdx.app.getType() == ApplicationType.Android));
+		viewer.getDynamicShadowManager().setSceneShadows(gameGraphics(mapFilename) != GraphicsSet.CLASSIC);
 		viewer.setTextureCompression(GraphicsSettings.textureCompression(this.menu.warsmashIni,
-				gameGraphics(mapFilename), Gdx.app.getType() == ApplicationType.Android,
-				Gdx.graphics.isGL30Available()));
+				gameGraphics(mapFilename), Gdx.app.getType() == ApplicationType.Android, gpuReadsEtc2()));
+		viewer.setBlockTextures((Gdx.app.getType() != ApplicationType.Android)
+				&& Gdx.graphics.supportsExtension("GL_EXT_texture_compression_s3tc")
+				&& (Gdx.graphics.isGL30Available() || Gdx.graphics.supportsExtension("GL_ARB_texture_compression_rgtc")));
 		viewer.setCampaign(this.campaign, this.reforgedCampaign);
+		viewer.setCampaignGame(isCampaignGame(mapFilename));
 		final boolean loadingSavedGame = this.pendingSavedGame != null;
 		viewer.setSavedGameToLoad(this.pendingSavedGame, this.pendingSavedGameByScript);
 		setPendingLoad(null, false);
@@ -221,12 +332,14 @@ final class MenuMapStart {
 		final LanGameStart lan = this.menu.beginGameInformation.lan;
 		if (replay != null) {
 			viewer.setGameSeed(replay.getHeader().getSeed());
+			viewer.setGameStartTime(replay.getHeader().getStartTime());
 		}
 		else if (lan != null) {
 			viewer.setGameSeed((int) lan.setup().seed);
+			viewer.setGameStartTime(lan.startTime());
 		}
 		if ((replay == null) && !loadingSavedGame
-				&& GameReplays.isRecorded(mapFilename, this.menu.beginGameInformation.hostInetAddress != null)) {
+				&& GameReplays.isRecorded(isCampaignGame(mapFilename), this.menu.beginGameInformation.hostInetAddress != null)) {
 			try {
 				this.loadingReplayHeader = lan != null
 						? GameReplays.header(codebase, mapFilename, viewer, this.menu.currentMapConfig,
@@ -270,6 +383,7 @@ final class MenuMapStart {
 			return false;
 		}
 		this.menu.campaigns.getFade().setVisible(false);
+		PerfStats.loadingFrame();
 		if (!beginGameInformation.loadingStarted) {
 			final String mapFilename;
 			if (beginGameInformation.gameMapLookup instanceof CurrentNetGameMapLookupFile) {
@@ -296,11 +410,15 @@ final class MenuMapStart {
 		if (this.loadingMap == null) {
 			return false;
 		}
+		if (this.startingScreen != null) {
+			showStartingScreen();
+			return true;
+		}
 		final MenuLoadingScreen loadingScreen = this.menu.loadingScreen;
 		final int localPlayerIndex = beginGameInformation.localPlayerIndex;
 		try {
 			if (this.loadingMap.activeMapLoader != null) {
-				if (loadingScreen.isMapDone() || this.loadingMap.activeMapLoader.process()) {
+				if (loadingScreen.isMapDone() || this.loadingMap.activeMapLoader.processFor(MapLoader.FRAME_NANOS)) {
 					loadingScreen.markMapDone();
 					if (beginGameInformation.lan != null) {
 						// Every player's game starts together, when the host says so.
@@ -312,8 +430,7 @@ final class MenuMapStart {
 						}
 					}
 					// A replay starts at once, as in the original.
-					if (loadingScreen.holdsForTap() && (beginGameInformation.hostInetAddress == null)
-							&& (beginGameInformation.replay == null) && (beginGameInformation.lan == null)) {
+					if (loadingScreen.holdsForTap() && waitsForTap(beginGameInformation)) {
 						loadingScreen.showTapToContinue(deltaTime);
 						return true;
 					}
@@ -343,7 +460,7 @@ final class MenuMapStart {
 					else if (beginGameInformation.lan != null) {
 						final War3MapViewer mapViewer = this.loadingMap.viewer;
 						final LockstepTurnManager turns = beginGameInformation.lan.createTurnManager(mapViewer);
-						turns.setRecording(startRecording(mapViewer, turns.checksumFunction()));
+						turns.setRecording(startRecording(mapViewer, turns.checksumSteps()));
 						mapViewer.setGameTurnManager(turns);
 						uiOrderListener = beginGameInformation.lan.commandSender();
 						warsmashClient = null;
@@ -389,18 +506,17 @@ final class MenuMapStart {
 					}
 
 					// TODO not cast menu screen
-					this.menu.screenManager.setScreen(new WarsmashGdxMapScreen(this.loadingMap.viewer,
-							this.menu.screenManager, (WarsmashGdxMenuScreen) this.menu.menuScreen, uiOrderListener));
-					this.loadingMap = null;
-					this.menu.beginGameInformation = null;
-					// The loading screen stays drawn until the game has drawn its first frame; hiding it now
-					// would end this frame black while the game's first frames are still being prepared.
-					if (warsmashClient != null) {
-						warsmashClient.startThread();
-					}
+					this.startingScreen = new WarsmashGdxMapScreen(this.loadingMap.viewer, this.menu.screenManager,
+							(WarsmashGdxMenuScreen) this.menu.menuScreen, uiOrderListener);
+					this.startingClient = warsmashClient;
+					// The menu's music would otherwise go on under the game's own, which its script may start
+					// before the game is shown.
+					this.menu.hide();
 				}
 				else {
-					loadingScreen.setLoadingProgress(this.loadingMap.activeMapLoader.getCompletionRatio());
+					final float loaded = this.loadingMap.activeMapLoader.getCompletionRatio();
+					loadingScreen.setLoadingProgress(
+							waitsForTap(beginGameInformation) ? loaded : loaded * (1 - SETUP_BAR_SHARE));
 					if (beginGameInformation.lan != null) {
 						beginGameInformation.lan.loadProgress(this.loadingMap.activeMapLoader.getCompletionRatio());
 						loadingScreen.updateLanLoad();
@@ -418,6 +534,42 @@ final class MenuMapStart {
 			mapLoadFailed(this.loadingMapFilename, e);
 		}
 		return true;
+	}
+
+	/**
+	 * Whether the loaded game waits for a tap before its screen is set up, which the loading bar then fills up to;
+	 * else the bar goes on through the setup, as the game is shown at its end.
+	 */
+	private boolean waitsForTap(final BeginGameInformation beginGameInformation) {
+		return this.menu.loadingScreen.isWaitForTap() && (beginGameInformation.hostInetAddress == null)
+				&& (beginGameInformation.replay == null) && (beginGameInformation.lan == null);
+	}
+
+	/**
+	 * Runs the next setup step of the game loaded, or shows it once they have all run. A step that fails is not
+	 * caught here, as the setup was not when it ran in one frame.
+	 */
+	private void showStartingScreen() {
+		final WarsmashGdxMapScreen starting = this.startingScreen;
+		if (!starting.isSetUp()) {
+			starting.setUpNext();
+			if (!waitsForTap(this.menu.beginGameInformation)) {
+				this.menu.loadingScreen
+						.setLoadingProgress((1 - SETUP_BAR_SHARE) + (SETUP_BAR_SHARE * starting.getSetupRatio()));
+			}
+			return;
+		}
+		final WarsmashClient warsmashClient = this.startingClient;
+		this.startingScreen = null;
+		this.startingClient = null;
+		this.menu.screenManager.setScreen(starting);
+		this.loadingMap = null;
+		this.menu.beginGameInformation = null;
+		// The loading screen stays drawn until the game has drawn its first frame; hiding it now would end this
+		// frame black while the game's first frames are still being prepared.
+		if (warsmashClient != null) {
+			warsmashClient.startThread();
+		}
 	}
 
 	/**
@@ -587,10 +739,10 @@ final class MenuMapStart {
 	}
 
 	private ReplayRecording startRecording(final War3MapViewer viewer) {
-		return startRecording(viewer, SimulationChecksum::compute);
+		return startRecording(viewer, null);
 	}
 
-	private ReplayRecording startRecording(final War3MapViewer viewer, final ToIntFunction<CSimulation> checksum) {
+	private ReplayRecording startRecording(final War3MapViewer viewer, final ChecksumSteps checksum) {
 		final CReplayHeader header = this.loadingReplayHeader;
 		this.loadingReplayHeader = null;
 		if (header == null) {
@@ -607,10 +759,19 @@ final class MenuMapStart {
 
 	boolean startReplay(final FileHandle file, final int startTick, final boolean forced) {
 		final CReplay replay;
+		this.mapLoadFailureReason = null;
+		this.mapLoadFailureIssue = MapIssue.NONE;
 		try {
 			replay = GameReplays.load(file);
+			if (!GameReplays.isSupported(replay.getHeader())) {
+				throw new MapIssueException(MapIssue.REPLAY_VERSION, "v" + replay.getHeader().getEngineVersion());
+			}
+			final MapIssue issue = MapIssue.ofRecordedMap(this.menu.dataSource, replay.getHeader().getMapPath());
+			if (issue != MapIssue.NONE) {
+				throw new MapIssueException(issue, replay.getHeader().getMapPath());
+			}
 			final String reason = GameReplays.unplayableReason(replay,
-					this.menu.gameData != null ? this.menu.gameData : this.menu.dataSource);
+					this.menu.gameData != null ? this.menu.gameData : this.menu.dataSource, this.menu.warsmashIni);
 			if (reason != null) {
 				if (!forced && !Boolean.getBoolean(GameReplays.FORCE_PROPERTY)) {
 					throw new CReplayException(reason);
@@ -620,6 +781,8 @@ final class MenuMapStart {
 		}
 		catch (final IOException e) {
 			GameReplays.report("result=REJECTED reason=" + e.getMessage());
+			this.mapLoadFailureReason = GameResult.describeFailure(e);
+			this.mapLoadFailureIssue = MapIssue.ofFailure(e);
 			return false;
 		}
 		final CReplayHeader header = replay.getHeader();
@@ -628,6 +791,7 @@ final class MenuMapStart {
 			Log.warn("Replay: " + buildWarning);
 		}
 		setCampaign(-1, false);
+		this.campaignGame = header.isCampaignGame();
 		if (!startMap(header.getMapPath(), null)) {
 			return false;
 		}
@@ -640,12 +804,41 @@ final class MenuMapStart {
 		return true;
 	}
 
+	/**
+	 * A save of a custom campaign's mission is loaded with that campaign played, so that its map and files are found
+	 * again; any other save stops the custom campaign played before.
+	 *
+	 * @return the issue that keeps the save from being loaded
+	 */
+	private MapIssue playSavedCustomCampaign(final SavedGame.Header header) {
+		if (header.customCampaign == null) {
+			this.menu.campaigns.stopCustomCampaign();
+			return MapIssue.ofRecordedMap(this.menu.dataSource, header.mapFile);
+		}
+		final File campaignFile = CustomCampaigns.find(this.menu.warsmashIni, header.customCampaign);
+		if ((campaignFile == null) || (this.menu.campaigns.playCustomCampaign(campaignFile) == null)) {
+			return MapIssue.MISSING;
+		}
+		final War3Campaign campaign = War3Campaign.playing();
+		return campaign.hasMap(header.mapFile) ? MapIssue.ofName(header.mapFile)
+				: MapIssue.ofRecordedMap(this.menu.dataSource, header.mapFile);
+	}
+
 	boolean startSavedGame(final FileHandle file) {
 		CSaveStorage.finishBackgroundWrites();
 		try {
 			final SavedGame.Header header = SavedGame.readHeader(file);
+			final MapIssue issue = playSavedCustomCampaign(header);
+			if (issue != MapIssue.NONE) {
+				this.mapLoadFailureReason = issue.english;
+				this.mapLoadFailureIssue = issue;
+				this.menu.singlePlayerMenu.setVisible(true);
+				return false;
+			}
 			setPendingLoad(file, false);
 			this.reforgedCampaign = false;
+			// The save's own mark (or its map's folder, before the mark) decides when the game starts.
+			this.campaignGame = null;
 			if (!startMap(header.mapFile, null)) {
 				setPendingLoad(null, false);
 				return false;
@@ -661,26 +854,47 @@ final class MenuMapStart {
 	}
 
 	private void loadAndCacheMapConfigs(final String mapFilename) throws IOException {
-		final War3Map map = War3MapViewer.beginLoadingMap(this.menu.dataSource, mapFilename);
+		final MapIssue named = MapIssue.ofName(mapFilename);
+		if (named != MapIssue.NONE) {
+			throw new MapIssueException(named, mapFilename);
+		}
+		final War3Map map;
+		try {
+			map = War3MapViewer.beginLoadingMap(this.menu.dataSource, mapFilename);
+		}
+		catch (final IllegalArgumentException e) {
+			throw new MapIssueException(MapIssue.MISSING, mapFilename);
+		}
 		final War3MapW3i mapInfo = map.readMapInformation();
 		this.reforgedGraphicsMap = War3MapViewer.isReforgedGraphicsMap(mapInfo) ? mapFilename : null;
 		requireJassScript(map, mapFilename);
 		final WTS wtsFile = Warcraft3MapObjectData.loadWTS(map);
 		this.menu.rootFrame.setMapStrings(wtsFile);
 		final War3MapConfig war3MapConfig = new War3MapConfig(WarsmashConstants.MAX_PLAYERS);
+		war3MapConfig.applyPlayerLayout(mapInfo);
 		war3MapConfig.applyPlayerNames(mapInfo, this.menu.rootFrame::getTrigStr);
 		war3MapConfig.applyMapInformation(mapInfo);
-		Jass2.loadConfig(map, this.menu.uiViewport, this.menu.uiScene, this.menu.rootFrame, war3MapConfig,
-				WarsmashConstants.JASS_FILE_LIST).config();
+		final Jass2.ConfigEnvironment configEnvironment = Jass2.loadConfig(map, this.menu.uiViewport,
+				this.menu.uiScene, this.menu.rootFrame, war3MapConfig, WarsmashConstants.JASS_FILE_LIST);
+		// Loading the config already parsed and compiled the whole script; a map that does not compile is refused here
+		// rather than after the menu has been left.
+		requireCompiledScript(configEnvironment.getScriptError());
+		configEnvironment.config();
 		shuffleStartLocations(war3MapConfig, prepareMeleeLobby(war3MapConfig, mapInfo),
 				this.startLocationRandomOverride != null ? this.startLocationRandomOverride : startLocationRandom());
 		this.loadedFixedPlayerSettings = mapInfo.hasFlag(War3MapW3iFlags.FIXED_PLAYER_SETTINGS_FOR_CUSTOM_FORCES);
 		this.menu.currentMapConfig = war3MapConfig;
 	}
 
+	static void requireCompiledScript(final Exception scriptError) throws IOException {
+		if (scriptError != null) {
+			throw new IOException("The map's script does not compile: " + scriptError.getMessage());
+		}
+	}
+
 	static void requireJassScript(final War3Map map, final String mapFilename) throws IOException {
-		if (!map.hasJassScript()) {
-			throw new IOException("The map has no JASS script (war3map.j), only a Lua one or none: " + mapFilename);
+		if (!map.hasJassScript() && !(LuaMapScript.isEnabled() && map.hasLuaScript())) {
+			throw new MapIssueException(map.hasLuaScript() ? MapIssue.LUA : MapIssue.NO_SCRIPT, mapFilename);
 		}
 	}
 
@@ -690,12 +904,17 @@ final class MenuMapStart {
 	 * @return false when the map cannot be read or has no script this engine runs
 	 */
 	boolean prepareMapConfigs(final String mapFilename) {
+		this.mapLoadFailureReason = null;
+		this.mapLoadFailureIssue = MapIssue.NONE;
 		try {
 			loadAndCacheMapConfigs(mapFilename);
 			return true;
 		}
 		catch (final IOException | RuntimeException e) {
+			Log.error("Unable to read the map " + mapFilename + ":");
 			Log.error(e);
+			this.mapLoadFailureReason = GameResult.describeFailure(e);
+			this.mapLoadFailureIssue = MapIssue.ofFailure(e);
 			return false;
 		}
 	}

@@ -6,12 +6,15 @@ import java.util.List;
 
 import com.badlogic.gdx.graphics.GL20;
 import com.badlogic.gdx.graphics.glutils.ShaderProgram;
+import com.badlogic.gdx.math.Matrix4;
 import com.badlogic.gdx.math.Vector3;
 import com.etheller.warsmash.util.Log;
+import com.etheller.warsmash.util.PerfStats;
 import com.etheller.warsmash.util.WarsmashConstants;
 import com.etheller.warsmash.viewer5.Camera;
 import com.etheller.warsmash.viewer5.ModelViewer;
 import com.etheller.warsmash.viewer5.Scene;
+import com.etheller.warsmash.viewer5.SkeletalNode;
 import com.etheller.warsmash.viewer5.Texture;
 import com.etheller.warsmash.viewer5.TextureMapper;
 import com.etheller.warsmash.viewer5.gl.ANGLEInstancedArrays;
@@ -78,13 +81,16 @@ public class GeometryEmitterFuncs {
 	public static final int EMITTER_SPN = 4; // added by Retera because reasons
 
 	private static final Vector3 locationHeap = new Vector3();
+	private static final Matrix4 worldMatrixHeap = new Matrix4();
 	private static final Vector3 startHeap = new Vector3();
 	private static final Vector3 endHeap = new Vector3();
 	private static final float[] vectorTemp = new float[3];
+	private static int[] drawCounts = new int[8];
 	private static final Vector3[] vector3Heap = { new Vector3(), new Vector3(), new Vector3(), new Vector3(),
 			new Vector3(), new Vector3() };
 
-	public static void bindParticleEmitter2Buffer(final ParticleEmitter2 emitter, final ClientBuffer buffer) {
+	public static void bindParticleEmitter2Buffer(final ParticleEmitter2 emitter, final ClientBuffer buffer,
+			final int base) {
 		final MdxComplexInstance instance = emitter.instance;
 		final List<Particle2> objects = emitter.objects;
 		final float[] staging = buffer.staging;
@@ -100,7 +106,7 @@ public class GeometryEmitterFuncs {
 			final boolean head = tailness.isIncludesHead();
 
 			if (head) {
-				final int floatOffset = offset * FLOATS_PER_OBJECT;
+				final int floatOffset = (base + offset) * FLOATS_PER_OBJECT;
 				final int p0Offset = floatOffset + FLOAT_OFFSET_P0;
 				Vector3 location = object.location;
 				final Vector3 scale = object.scale;
@@ -108,7 +114,7 @@ public class GeometryEmitterFuncs {
 				// If this is a model space emitter, the location is in local space, so convert
 				// it to world space.
 				if (modelSpace != 0) {
-					location = locationHeap.set(location).prj(emitter.node.worldMatrix);
+					location = locationHeap.set(location).prj(emitter.node.getWorldMatrix(worldMatrixHeap));
 				}
 
 				staging[p0Offset + 0] = location.x;
@@ -137,7 +143,7 @@ public class GeometryEmitterFuncs {
 				offset += 1;
 			}
 			if (tail) {
-				final int floatOffset = offset * FLOATS_PER_OBJECT;
+				final int floatOffset = (base + offset) * FLOATS_PER_OBJECT;
 				final int p0Offset = floatOffset + FLOAT_OFFSET_P0;
 				final Vector3 location = object.location;
 				final Vector3 scale = object.scale;
@@ -153,8 +159,8 @@ public class GeometryEmitterFuncs {
 				// If this is a model space emitter, the start and end are in local space, so
 				// convert them to world space.
 				if (modelSpace != 0) {
-					start.prj(emitter.node.worldMatrix);
-					end = endHeap.set(end).prj(emitter.node.worldMatrix);
+					start.prj(emitter.node.getWorldMatrix(worldMatrixHeap));
+					end = endHeap.set(end).prj(emitter.node.getWorldMatrix(worldMatrixHeap));
 				}
 
 				staging[p0Offset + 0] = start.x;
@@ -178,11 +184,19 @@ public class GeometryEmitterFuncs {
 
 		}
 
-		buffer.commitStaging(offset * FLOATS_PER_OBJECT);
+		buffer.commitStaging(base * FLOATS_PER_OBJECT, offset * FLOATS_PER_OBJECT);
 	}
 
 
-	public static void bindParticleEmitter2Shader(final ParticleEmitter2 emitter, final ShaderProgram shader) {
+	private static void setAttribute(final ShaderProgram shader, final int location, final int size, final int type,
+			final boolean normalize, final int stride, final int offset) {
+		if (location >= 0) {
+			shader.setVertexAttribute(location, size, type, normalize, stride, offset);
+		}
+	}
+
+	public static void bindParticleEmitter2Shader(final ParticleEmitter2 emitter, final ShaderProgram shader,
+			final EmitterLocations loc) {
 		final MdxComplexInstance instance = emitter.instance;
 		final Scene scene = instance.scene;
 		final Camera camera = scene.camera;
@@ -216,50 +230,48 @@ public class GeometryEmitterFuncs {
 			vectors = camera.billboardedVectors;
 		}
 
-		shader.setUniformf("u_emitter", EMITTER_PARTICLE2);
+		shader.setUniformf(loc.emitter, EMITTER_PARTICLE2);
 
-		shader.setUniformf("u_filterMode", emitterObject.filterModeForShader);
-		shader.setUniformf("u_lifeSpan", emitterObject.lifeSpan);
-		shader.setUniformf("u_timeMiddle", emitterObject.timeMiddle);
-		shader.setUniformf("u_columns", emitterObject.columns);
-		shader.setUniformf("u_rows", emitterObject.rows);
-		shader.setUniformf("u_teamColored", emitterObject.teamColored);
-		shader.setUniformi("u_unshaded", emitterObject.emitterUsesMdlOrUnshaded != 0 ? 1 : 0);
-		shader.setUniformi("u_unfogged", emitterObject.unfogged != 0 ? 1 : 0);
-		shader.setUniformf("u_fogColor", scene.fogSettings.color);
-		shader.setUniformf("u_fogParams", scene.fogSettings.style.ordinal(), scene.fogSettings.start,
-				scene.fogSettings.end, scene.fogSettings.density);
+		shader.setUniformf(loc.filterMode, emitterObject.filterModeForShader);
+		shader.setUniformf(loc.lifeSpan, emitterObject.lifeSpan);
+		shader.setUniformf(loc.timeMiddle, emitterObject.timeMiddle);
+		shader.setUniformf(loc.columns, emitterObject.columns);
+		shader.setUniformf(loc.rows, emitterObject.rows);
+		shader.setUniformf(loc.teamColored, emitterObject.teamColored);
+		shader.setUniformi(loc.unshaded, emitterObject.emitterUsesMdlOrUnshaded != 0 ? 1 : 0);
+		shader.setUniformi(loc.unfogged, emitterObject.unfogged != 0 ? 1 : 0);
+		scene.fogSettings.uploadUniforms(shader, loc.fogColor, loc.fogParams, loc.fogHeight);
 
 		final W3xSceneLightManager lightManager = (W3xSceneLightManager) scene.getLightManager();
 		final DataTexture unitLightsTexture = lightManager.getUnitLightsTexture();
 
 		unitLightsTexture.bind(14);
-		shader.setUniformi("u_lightTexture", 14);
-		shader.setUniformf("u_lightCount", lightManager.getUnitLightCount());
-		shader.setUniformf("u_lightTextureHeight", unitLightsTexture.getHeight());
+		shader.setUniformi(loc.lightTexture, 14);
+		shader.setUniformf(loc.lightCount, lightManager.getUnitLightCount());
+		shader.setUniformf(loc.lightTextureHeight, unitLightsTexture.getHeight());
 
-		shader.setUniform3fv("u_intervals[0]", intervals[0], 0, 3);
-		shader.setUniform3fv("u_intervals[1]", intervals[1], 0, 3);
-		shader.setUniform3fv("u_intervals[2]", intervals[2], 0, 3);
-		shader.setUniform3fv("u_intervals[3]", intervals[3], 0, 3);
+		shader.setUniform3fv(loc.intervals[0], intervals[0], 0, 3);
+		shader.setUniform3fv(loc.intervals[1], intervals[1], 0, 3);
+		shader.setUniform3fv(loc.intervals[2], intervals[2], 0, 3);
+		shader.setUniform3fv(loc.intervals[3], intervals[3], 0, 3);
 
-		shader.setUniform4fv("u_colors[0]", colors[0], 0, 4);
-		shader.setUniform4fv("u_colors[1]", colors[1], 0, 4);
-		shader.setUniform4fv("u_colors[2]", colors[2], 0, 4);
+		shader.setUniform4fv(loc.colors[0], colors[0], 0, 4);
+		shader.setUniform4fv(loc.colors[1], colors[1], 0, 4);
+		shader.setUniform4fv(loc.colors[2], colors[2], 0, 4);
 
-		shader.setUniform3fv("u_scaling", emitterObject.scaling, 0, 3);
+		shader.setUniform3fv(loc.scaling, emitterObject.scaling, 0, 3);
 
 		if (emitterObject.headOrTail.isIncludesHead()) {
-			shader.setUniform3fv("u_vertices[0]", asFloatArray(vectors[0]), 0, 3);
-			shader.setUniform3fv("u_vertices[1]", asFloatArray(vectors[1]), 0, 3);
-			shader.setUniform3fv("u_vertices[2]", asFloatArray(vectors[2]), 0, 3);
-			shader.setUniform3fv("u_vertices[3]", asFloatArray(vectors[3]), 0, 3);
+			shader.setUniform3fv(loc.vertices[0], asFloatArray(vectors[0]), 0, 3);
+			shader.setUniform3fv(loc.vertices[1], asFloatArray(vectors[1]), 0, 3);
+			shader.setUniform3fv(loc.vertices[2], asFloatArray(vectors[2]), 0, 3);
+			shader.setUniform3fv(loc.vertices[3], asFloatArray(vectors[3]), 0, 3);
 		}
 
-		shader.setUniform3fv("u_cameraZ", asFloatArray(camera.billboardedVectors[6]), 0, 3);
+		shader.setUniform3fv(loc.cameraZ, asFloatArray(camera.billboardedVectors[6]), 0, 3);
 	}
 
-	public static void bindRibbonEmitterBuffer(final RibbonEmitter emitter, final ClientBuffer buffer) {
+	public static void bindRibbonEmitterBuffer(final RibbonEmitter emitter, final ClientBuffer buffer, final int base) {
 		Ribbon object = emitter.first;
 		final ByteBuffer byteView = buffer.byteView;
 		final float[] staging = buffer.staging;
@@ -271,7 +283,7 @@ public class GeometryEmitterFuncs {
 
 		while (object.next != null) {
 			final float[] next = object.next.vertices;
-			final int floatOffset = offset * FLOATS_PER_OBJECT;
+			final int floatOffset = (base + offset) * FLOATS_PER_OBJECT;
 			final int p0Offset = floatOffset + FLOAT_OFFSET_P0;
 			final float[] vertices = object.vertices;
 
@@ -295,11 +307,11 @@ public class GeometryEmitterFuncs {
 		}
 
 		// The color and left/right/top bytes go in after the float copy, over the zeros it leaves in their slots.
-		buffer.commitStaging(offset * FLOATS_PER_OBJECT);
+		buffer.commitStaging(base * FLOATS_PER_OBJECT, offset * FLOATS_PER_OBJECT);
 		offset = 0;
 		object = emitter.first;
 		while (object.next != null) {
-			final int byteOffset = offset * BYTES_PER_OBJECT;
+			final int byteOffset = (base + offset) * BYTES_PER_OBJECT;
 			final int colorOffset = byteOffset + BYTE_OFFSET_COLOR;
 			final int leftRightTopOffset = byteOffset + BYTE_OFFSET_LEFT_RIGHT_TOP;
 			final float left = ((object.slot % columns) + (1 - (offset * chainLengthFactor) - chainLengthFactor))
@@ -322,7 +334,8 @@ public class GeometryEmitterFuncs {
 		}
 	}
 
-	public static void bindRibbonEmitterShader(final RibbonEmitter emitter, final ShaderProgram shader) {
+	public static void bindRibbonEmitterShader(final RibbonEmitter emitter, final ShaderProgram shader,
+			final EmitterLocations loc) {
 		final TextureMapper textureMapper = emitter.instance.textureMapper;
 		final RibbonEmitterObject emitterObject = emitter.emitterObject;
 		final Layer layer = emitterObject.layer;
@@ -330,7 +343,7 @@ public class GeometryEmitterFuncs {
 		final GL20 gl = model.viewer.gl;
 		final Texture texture = model.getTextures().get(layer.textureId);
 
-		layer.bind(shader);
+		layer.bind(shader, loc.filterMode);
 
 		Texture mappedTexture = textureMapper.get(texture);
 		if (mappedTexture == null) {
@@ -338,21 +351,22 @@ public class GeometryEmitterFuncs {
 		}
 		model.viewer.webGL.bindTexture(mappedTexture, 0);
 
-		shader.setUniformf("u_emitter", EMITTER_RIBBON);
+		shader.setUniformf(loc.emitter, EMITTER_RIBBON);
 
-		shader.setUniformf("u_columns", emitterObject.columns);
-		shader.setUniformf("u_rows", emitterObject.rows);
+		shader.setUniformf(loc.columns, emitterObject.columns);
+		shader.setUniformf(loc.rows, emitterObject.rows);
 	}
 
 	public static void bindEventObjectSplEmitterBuffer(
-			final EventObjectEmitter<EventObjectEmitterObject, EventObjectSpl> emitter, final ClientBuffer buffer) {
+			final EventObjectEmitter<EventObjectEmitterObject, EventObjectSpl> emitter, final ClientBuffer buffer,
+			final int base) {
 		final List<EventObjectSpl> objects = emitter.objects;
 		final ByteBuffer byteView = buffer.byteView;
 		final float[] staging = buffer.staging;
 		int offset = 0;
 
 		for (final EventObjectSpl object : objects) {
-			final int floatOffset = offset * FLOATS_PER_OBJECT;
+			final int floatOffset = (base + offset) * FLOATS_PER_OBJECT;
 
 			// Once one object does not fit, none of the later ones do either.
 			if (staging.length < (floatOffset + FLOATS_PER_OBJECT)) {
@@ -368,12 +382,12 @@ public class GeometryEmitterFuncs {
 			offset += 1;
 		}
 
-		buffer.commitStaging(offset * FLOATS_PER_OBJECT);
+		buffer.commitStaging(base * FLOATS_PER_OBJECT, offset * FLOATS_PER_OBJECT);
 
 		// The normal bytes go in after the float copy, over the zeros it leaves in their slots.
 		for (int i = 0; i < offset; i++) {
 			final IVec3 normal = objects.get(i).normal;
-			final int leftRightTopOffset = (i * BYTES_PER_OBJECT) + BYTE_OFFSET_LEFT_RIGHT_TOP;
+			final int leftRightTopOffset = ((base + i) * BYTES_PER_OBJECT) + BYTE_OFFSET_LEFT_RIGHT_TOP;
 			byteView.put(leftRightTopOffset + 0, (byte) (normal.x));
 			byteView.put(leftRightTopOffset + 1, (byte) (normal.y));
 			byteView.put(leftRightTopOffset + 2, (byte) (normal.z));
@@ -381,7 +395,7 @@ public class GeometryEmitterFuncs {
 	}
 
 	public static void bindEventObjectSplEmitterShader(final EventObjectSplEmitter emitter,
-			final ShaderProgram shader) {
+			final ShaderProgram shader, final EmitterLocations loc) {
 		final MdxComplexInstance instance = emitter.instance;
 		final Scene scene = instance.scene;
 		final TextureMapper textureMapper = instance.textureMapper;
@@ -401,41 +415,42 @@ public class GeometryEmitterFuncs {
 		}
 		model.viewer.webGL.bindTexture(finalTexture, 0);
 
-		shader.setUniformf("u_lifeSpan", emitterObject.lifeSpan);
-		shader.setUniformf("u_columns", emitterObject.columns);
-		shader.setUniformf("u_rows", emitterObject.rows);
-		shader.setUniformi("u_unshaded", emitterObject.emitterUsesMdlOrUnshaded != 0 ? 1 : 0);
+		shader.setUniformf(loc.lifeSpan, emitterObject.lifeSpan);
+		shader.setUniformf(loc.columns, emitterObject.columns);
+		shader.setUniformf(loc.rows, emitterObject.rows);
+		shader.setUniformi(loc.unshaded, emitterObject.emitterUsesMdlOrUnshaded != 0 ? 1 : 0);
 
 		final W3xSceneLightManager lightManager = (W3xSceneLightManager) scene.getLightManager();
 		final DataTexture unitLightsTexture = lightManager.getUnitLightsTexture();
 
 		unitLightsTexture.bind(14);
-		shader.setUniformi("u_lightTexture", 14);
-		shader.setUniformf("u_lightCount", lightManager.getUnitLightCount());
-		shader.setUniformf("u_lightTextureHeight", unitLightsTexture.getHeight());
+		shader.setUniformi(loc.lightTexture, 14);
+		shader.setUniformf(loc.lightCount, lightManager.getUnitLightCount());
+		shader.setUniformf(loc.lightTextureHeight, unitLightsTexture.getHeight());
 
 		// 3 because the uniform is shared with UBR, which has 3 values.
 		vectorTemp[0] = intervalTimes[0];
 		vectorTemp[1] = intervalTimes[1];
 		vectorTemp[2] = 0;
-		shader.setUniform3fv("u_intervalTimes", vectorTemp, 0, 3);
+		shader.setUniform3fv(loc.intervalTimes, vectorTemp, 0, 3);
 
-		shader.setUniform3fv("u_intervals[0]", intervals[0], 0, 3);
-		shader.setUniform3fv("u_intervals[1]", intervals[1], 0, 3);
+		shader.setUniform3fv(loc.intervals[0], intervals[0], 0, 3);
+		shader.setUniform3fv(loc.intervals[1], intervals[1], 0, 3);
 
-		shader.setUniform4fv("u_colors[0]", colors[0], 0, 4);
-		shader.setUniform4fv("u_colors[1]", colors[1], 0, 4);
-		shader.setUniform4fv("u_colors[2]", colors[2], 0, 4);
+		shader.setUniform4fv(loc.colors[0], colors[0], 0, 4);
+		shader.setUniform4fv(loc.colors[1], colors[1], 0, 4);
+		shader.setUniform4fv(loc.colors[2], colors[2], 0, 4);
 	}
 
 	public static void bindEventObjectUbrEmitterBuffer(
-			final EventObjectEmitter<EventObjectEmitterObject, EventObjectUbr> emitter, final ClientBuffer buffer) {
+			final EventObjectEmitter<EventObjectEmitterObject, EventObjectUbr> emitter, final ClientBuffer buffer,
+			final int base) {
 		final List<EventObjectUbr> objects = emitter.objects;
 		final float[] staging = buffer.staging;
 		int offset = 0;
 
 		for (final EventObjectUbr object : objects) {
-			final int floatOffset = offset * FLOATS_PER_OBJECT;
+			final int floatOffset = (base + offset) * FLOATS_PER_OBJECT;
 
 			System.arraycopy(object.vertices, 0, staging, floatOffset + FLOAT_OFFSET_P0, 12);
 
@@ -446,11 +461,11 @@ public class GeometryEmitterFuncs {
 			offset += 1;
 		}
 
-		buffer.commitStaging(offset * FLOATS_PER_OBJECT);
+		buffer.commitStaging(base * FLOATS_PER_OBJECT, offset * FLOATS_PER_OBJECT);
 	}
 
 	public static void bindEventObjectUbrEmitterShader(final EventObjectUbrEmitter emitter,
-			final ShaderProgram shader) {
+			final ShaderProgram shader, final EmitterLocations loc) {
 		final TextureMapper textureMapper = emitter.instance.textureMapper;
 		final EventObjectEmitterObject emitterObject = emitter.emitterObject;
 		final float[] intervalTimes = emitterObject.intervalTimes;
@@ -467,24 +482,29 @@ public class GeometryEmitterFuncs {
 		}
 		model.viewer.webGL.bindTexture(finalTexture, 0);
 
-		shader.setUniformf("u_lifeSpan", emitterObject.lifeSpan);
-		shader.setUniformf("u_columns", emitterObject.columns);
-		shader.setUniformf("u_rows", emitterObject.rows);
+		shader.setUniformf(loc.lifeSpan, emitterObject.lifeSpan);
+		shader.setUniformf(loc.columns, emitterObject.columns);
+		shader.setUniformf(loc.rows, emitterObject.rows);
 
-		shader.setUniform3fv("u_intervalTimes", intervalTimes, 0, 3);
+		shader.setUniform3fv(loc.intervalTimes, intervalTimes, 0, 3);
 
-		shader.setUniform4fv("u_colors[0]", colors[0], 0, 4);
-		shader.setUniform4fv("u_colors[1]", colors[1], 0, 4);
-		shader.setUniform4fv("u_colors[2]", colors[2], 0, 4);
+		shader.setUniform4fv(loc.colors[0], colors[0], 0, 4);
+		shader.setUniform4fv(loc.colors[1], colors[1], 0, 4);
+		shader.setUniform4fv(loc.colors[2], colors[2], 0, 4);
 	}
 
-	public static void renderEmitter(final MdxEmitter<?, ?, ?> emitter, final ShaderProgram shader) {
+	/** How many instances the emitter draws this frame; 0 when it draws nothing. */
+	private static int drawCount(final MdxEmitter<?, ?, ?> emitter) {
 		int alive = emitter.alive;
 		final EmitterObject emitterObject = emitter.emitterObject;
 		final int emitterType = emitterObject.getGeometryEmitterType();
 
 		if (emitterType == EMITTER_PARTICLE2) {
 			final ParticleEmitter2Object emitterObject2 = ((ParticleEmitter2) emitter).emitterObject;
+			// The HD models draw their team glow as particles of the TeamGlow replaceable texture.
+			if (((ParticleEmitter2) emitter).instance.teamGlowHidden && (emitterObject2.replaceableId == 2)) {
+				return 0;
+			}
 			if (emitterObject2.headOrTail.isIncludesHead() && emitterObject2.headOrTail.isIncludesTail()) {
 				alive *= 2;
 			}
@@ -493,52 +513,112 @@ public class GeometryEmitterFuncs {
 			alive -= 1;
 		}
 		else if (emitterType == EMITTER_SPN) {
+			return 0;
+		}
+		return Math.max(alive, 0);
+	}
+
+	/**
+	 * Draws the emitters of one model instance. Their instance data goes into the shared buffer one emitter after the
+	 * other and is uploaded once, instead of giving the buffer fresh storage for every emitter.
+	 */
+	public static void renderEmitters(final SkeletalNode[] nodes, final int[] emitterNodes, final ShaderProgram shader,
+			final EmitterLocations loc) {
+		final int count = emitterNodes.length;
+		if (drawCounts.length < count) {
+			drawCounts = new int[count];
+		}
+		final int[] counts = drawCounts;
+		int total = 0;
+		ModelViewer viewer = null;
+
+		for (int i = 0; i < count; i++) {
+			final MdxEmitter<?, ?, ?> emitter = (MdxEmitter<?, ?, ?>) nodes[emitterNodes[i]].object;
+			final int alive = drawCount(emitter);
+			counts[i] = alive;
+			if (alive > 0) {
+				total += alive;
+				viewer = emitter.instance.model.viewer;
+			}
+		}
+		if (total == 0) {
 			return;
 		}
 
-		if (alive > 0) {
-			final ModelViewer viewer = emitter.instance.model.viewer;
-			final ANGLEInstancedArrays instancedArrays = viewer.webGL.instancedArrays;
-			final ClientBuffer buffer = viewer.buffer;
-			final GL20 gl = viewer.gl;
-			final int size = alive * BYTES_PER_OBJECT;
+		final ANGLEInstancedArrays instancedArrays = viewer.webGL.instancedArrays;
+		final ClientBuffer buffer = viewer.buffer;
 
-			buffer.reserve(size);
+		buffer.reserve(total * BYTES_PER_OBJECT);
 
-			switch (emitterType) {
-			case EMITTER_PARTICLE2:
-				bindParticleEmitter2Buffer((ParticleEmitter2) emitter, buffer);
-				bindParticleEmitter2Shader((ParticleEmitter2) emitter, shader);
-				break;
-			case EMITTER_RIBBON:
-				bindRibbonEmitterBuffer((RibbonEmitter) emitter, buffer);
-				bindRibbonEmitterShader((RibbonEmitter) emitter, shader);
-				break;
-			case EMITTER_SPLAT:
-				bindEventObjectSplEmitterBuffer((EventObjectSplEmitter) emitter, buffer);
-				bindEventObjectSplEmitterShader((EventObjectSplEmitter) emitter, shader);
-				break;
-			default:
-				bindEventObjectUbrEmitterBuffer((EventObjectUbrEmitter) emitter, buffer);
-				bindEventObjectUbrEmitterShader((EventObjectUbrEmitter) emitter, shader);
-				break;
+		int base = 0;
+		for (int i = 0; i < count; i++) {
+			if (counts[i] > 0) {
+				final MdxEmitter<?, ?, ?> emitter = (MdxEmitter<?, ?, ?>) nodes[emitterNodes[i]].object;
+				switch (emitter.emitterObject.getGeometryEmitterType()) {
+				case EMITTER_PARTICLE2:
+					bindParticleEmitter2Buffer((ParticleEmitter2) emitter, buffer, base);
+					break;
+				case EMITTER_RIBBON:
+					bindRibbonEmitterBuffer((RibbonEmitter) emitter, buffer, base);
+					break;
+				case EMITTER_SPLAT:
+					bindEventObjectSplEmitterBuffer((EventObjectSplEmitter) emitter, buffer, base);
+					break;
+				default:
+					bindEventObjectUbrEmitterBuffer((EventObjectUbrEmitter) emitter, buffer, base);
+					break;
+				}
+				base += counts[i];
 			}
+		}
 
-			buffer.bindAndReplace(size);
+		buffer.bindAndReplace(total * BYTES_PER_OBJECT);
 
-			shader.setUniformf("u_emitter", emitterType);
+		base = 0;
+		for (int i = 0; i < count; i++) {
+			final int alive = counts[i];
+			if (alive > 0) {
+				final MdxEmitter<?, ?, ?> emitter = (MdxEmitter<?, ?, ?>) nodes[emitterNodes[i]].object;
+				final int emitterType = emitter.emitterObject.getGeometryEmitterType();
+				final int byteBase = base * BYTES_PER_OBJECT;
 
-			shader.setVertexAttribute("a_p0", 3, GL20.GL_FLOAT, false, BYTES_PER_OBJECT, BYTE_OFFSET_P0);
-			shader.setVertexAttribute("a_p1", 3, GL20.GL_FLOAT, false, BYTES_PER_OBJECT, BYTE_OFFSET_P1);
-			shader.setVertexAttribute("a_p2", 3, GL20.GL_FLOAT, false, BYTES_PER_OBJECT, BYTE_OFFSET_P2);
-			shader.setVertexAttribute("a_p3", 3, GL20.GL_FLOAT, false, BYTES_PER_OBJECT, BYTE_OFFSET_P3);
-			shader.setVertexAttribute("a_health", 1, GL20.GL_FLOAT, false, BYTES_PER_OBJECT, BYTE_OFFSET_HEALTH);
-			shader.setVertexAttribute("a_color", 4, GL20.GL_UNSIGNED_BYTE, true, BYTES_PER_OBJECT, BYTE_OFFSET_COLOR);
-			shader.setVertexAttribute("a_tail", 1, GL20.GL_UNSIGNED_BYTE, false, BYTES_PER_OBJECT, BYTE_OFFSET_TAIL);
-			shader.setVertexAttribute("a_leftRightTop", 3, GL20.GL_UNSIGNED_BYTE, false, BYTES_PER_OBJECT,
-					BYTE_OFFSET_LEFT_RIGHT_TOP);
+				switch (emitterType) {
+				case EMITTER_PARTICLE2:
+					bindParticleEmitter2Shader((ParticleEmitter2) emitter, shader, loc);
+					break;
+				case EMITTER_RIBBON:
+					bindRibbonEmitterShader((RibbonEmitter) emitter, shader, loc);
+					break;
+				case EMITTER_SPLAT:
+					bindEventObjectSplEmitterShader((EventObjectSplEmitter) emitter, shader, loc);
+					break;
+				default:
+					bindEventObjectUbrEmitterShader((EventObjectUbrEmitter) emitter, shader, loc);
+					break;
+				}
 
-			instancedArrays.glDrawArraysInstancedANGLE(GL20.GL_TRIANGLES, 0, 6, alive);
+				// Binding the textures and layers above may have changed the bound array buffer.
+				buffer.bind();
+
+				shader.setUniformf(loc.emitter, emitterType);
+
+				setAttribute(shader, loc.p0, 3, GL20.GL_FLOAT, false, BYTES_PER_OBJECT, byteBase + BYTE_OFFSET_P0);
+				setAttribute(shader, loc.p1, 3, GL20.GL_FLOAT, false, BYTES_PER_OBJECT, byteBase + BYTE_OFFSET_P1);
+				setAttribute(shader, loc.p2, 3, GL20.GL_FLOAT, false, BYTES_PER_OBJECT, byteBase + BYTE_OFFSET_P2);
+				setAttribute(shader, loc.p3, 3, GL20.GL_FLOAT, false, BYTES_PER_OBJECT, byteBase + BYTE_OFFSET_P3);
+				setAttribute(shader, loc.health, 1, GL20.GL_FLOAT, false, BYTES_PER_OBJECT,
+						byteBase + BYTE_OFFSET_HEALTH);
+				setAttribute(shader, loc.color, 4, GL20.GL_UNSIGNED_BYTE, true, BYTES_PER_OBJECT,
+						byteBase + BYTE_OFFSET_COLOR);
+				setAttribute(shader, loc.tail, 1, GL20.GL_UNSIGNED_BYTE, false, BYTES_PER_OBJECT,
+						byteBase + BYTE_OFFSET_TAIL);
+				setAttribute(shader, loc.leftRightTop, 3, GL20.GL_UNSIGNED_BYTE, false, BYTES_PER_OBJECT,
+						byteBase + BYTE_OFFSET_LEFT_RIGHT_TOP);
+
+				PerfStats.draw();
+				instancedArrays.glDrawArraysInstancedANGLE(GL20.GL_TRIANGLES, 0, 6, alive);
+				base += alive;
+			}
 		}
 	}
 

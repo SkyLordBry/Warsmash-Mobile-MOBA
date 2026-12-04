@@ -17,7 +17,7 @@ public class ABConditionIntegerEq extends ABCondition {
 		Integer v1 = ABNumbers.orZero(value1.callback(game, caster, localStore, castId));
 		Integer v2 = ABNumbers.orZero(value2.callback(game, caster, localStore, castId));
 		
-		return v1.equals(v2);
+		return intValue(v1) == intValue(v2);
 	}
 
 }

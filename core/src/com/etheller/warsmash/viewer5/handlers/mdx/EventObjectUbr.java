@@ -6,6 +6,7 @@ import com.etheller.warsmash.viewer5.EmittedObject;
 
 public class EventObjectUbr
 		extends EmittedObject<MdxComplexInstance, EventObjectEmitter<EventObjectEmitterObject, EventObjectUbr>> {
+	private static final Matrix4 worldMatrixHeap = new Matrix4();
 	private static final Vector3 vertexHeap = new Vector3();
 
 	public final float[] vertices = new float[12];
@@ -22,7 +23,7 @@ public class EventObjectUbr
 		final float[] vertices = this.vertices;
 		final float scale = emitterObject.scale;
 		final MdxNode node = instance.nodes[emitterObject.index];
-		final Matrix4 worldMatrix = node.worldMatrix;
+		final Matrix4 worldMatrix = node.getWorldMatrix(worldMatrixHeap);
 		final Vector3 pivot = node.pivot;
 
 		this.health = emitterObject.lifeSpan;

@@ -175,7 +175,7 @@ public class ABActionTransformUnitInstant implements ABAction {
 	private static void removeTransformBackBuffs(final CSimulation game, final CUnit unit, final War3ID alias) {
 		for (final CAbility ability : new ArrayList<>(unit.getAbilities())) {
 			if (((ability instanceof ABTimedTransformationBuff) || (ability instanceof ABTimedInstantTransformationBuff))
-					&& ability.getAlias().equals(alias)) {
+					&& java.util.Objects.equals(ability.getAlias(), alias)) {
 				unit.remove(game, (ABBuff) ability);
 			}
 		}

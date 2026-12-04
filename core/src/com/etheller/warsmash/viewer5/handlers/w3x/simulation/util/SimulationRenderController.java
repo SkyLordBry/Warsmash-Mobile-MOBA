@@ -60,6 +60,8 @@ public interface SimulationRenderController {
 
 	void removeDestructable(CDestructable dest);
 
+	void removeItem(CItem item);
+
 	void spawnUnitConstructionFinishSound(CUnit constructedStructure);
 
 	void spawnUnitUpgradeFinishSound(CUnit constructedStructure);
@@ -107,14 +109,14 @@ public interface SimulationRenderController {
 
 	void unitPreferredSelectionReplacement(CUnit unit, CUnit newUnit);
 
-	void heroRevived(CUnit trainedUnit);
+	void heroRevived(CUnit trainedUnit, boolean doEyecandy);
 
 	/**
 	 * A script revived the hero where it stands (ReviveHero): the model comes back from its dissipated state, with the
 	 * revive effect only when the script asked for it.
 	 */
 	default void heroRevivedAtPoint(final CUnit hero, final boolean eyecandy) {
-		heroRevived(hero);
+		heroRevived(hero, eyecandy);
 	}
 
 	void heroDeathEvent(CUnit cUnit);
@@ -135,6 +137,10 @@ public interface SimulationRenderController {
 	void changeUnitColor(CUnit unit, int playerIndex);
 
 	void changeUnitPlayerColor(CUnit unit, int previousColor, int newColor);
+
+	/** Shows the unit in the team color a script gave it, whatever its owner's color is. */
+	default void setUnitTeamColor(final CUnit unit, final int color) {
+	}
 
 	void changeUnitVertexColor(CUnit unit, Color color);
 

@@ -16,6 +16,7 @@ import com.etheller.interpreter.ast.scope.trigger.Trigger;
 import com.etheller.interpreter.ast.scope.trigger.TriggerBooleanExpression;
 import com.etheller.interpreter.ast.scope.variableevent.CLimitOp;
 import com.etheller.warsmash.parsers.jass.JassAIEnvironment;
+import com.etheller.warsmash.parsers.jass.scope.CDamageEvent;
 import com.etheller.warsmash.parsers.jass.scope.CommonTriggerExecutionScope;
 import com.etheller.warsmash.util.War3ID;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CDestructable;
@@ -40,6 +41,7 @@ import com.etheller.warsmash.viewer5.handlers.w3x.simulation.orders.COrderTarget
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.players.vision.CFogModifier;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.players.vision.CPlayerFogOfWar;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.trigger.JassGameEventsWar3;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.util.CommandStringErrorKeys;
 
 public class CPlayer extends CBasePlayer {
 	private static final War3ID HERO_TECHTREE = War3ID.fromString("HERO");
@@ -68,7 +70,7 @@ public class CPlayer extends CBasePlayer {
 	private boolean givesBounty = false;
 	// Measured: 1.29 keeps any integer here and Blizzard.j's allied victory checks compare it to 1.
 	private int alliedVictory;
-	private int gameResult;
+	private int gameResult = CPlayerGameResult.NEUTRAL.ordinal();
 	private CPlayerGameResult removedResult;
 	private int placed;
 	private int lastCreepOpeningCastTick = Integer.MIN_VALUE / 2;
@@ -183,6 +185,11 @@ public class CPlayer extends CBasePlayer {
 		return this.foodCapCeiling;
 	}
 
+	/** The supply the resource bar shows: what the farms give, never above the ceiling the player may use. */
+	public int getFoodCapShown() {
+		return Math.min(this.foodCap, this.foodCapCeiling);
+	}
+
 	/**
 	 * The food a player may use: the food cap state itself stays above the ceiling, as GetPlayerState shows it.
 	 */
@@ -191,6 +198,17 @@ public class CPlayer extends CBasePlayer {
 			return Integer.MAX_VALUE / 2;
 		}
 		return Math.min(this.foodCap, this.foodCapCeiling);
+	}
+
+	/**
+	 * The error for food that cannot be paid: over the ceiling no farm helps, so the game names the food limit instead
+	 * of asking for farms.
+	 */
+	public String getFoodErrorKey(final int foodNeeded) {
+		if ((this.foodUsed + foodNeeded) > this.foodCapCeiling) {
+			return CommandStringErrorKeys.UNABLE_TO_CREATE_UNIT_DUE_TO_MAXIMUM_FOOD_LIMIT;
+		}
+		return CommandStringErrorKeys.NOT_ENOUGH_FOOD;
 	}
 
 	/** A single player chat cheat in force for this player; see CReleaseCheats for the flags. */
@@ -272,6 +290,11 @@ public class CPlayer extends CBasePlayer {
 		if (raised) {
 			retryFoodWaiters();
 		}
+	}
+
+	/** The ceiling a player starts with, before any state is set or event is registered. */
+	public void initFoodCapCeiling(final int foodCapCeiling) {
+		this.foodCapCeiling = foodCapCeiling;
 	}
 
 	public void setFoodCapCeiling(final int foodCapCeiling) {
@@ -588,8 +611,6 @@ public class CPlayer extends CBasePlayer {
 
 	public void onHeroDeath(final CUnit hero) {
 		this.stateNotifier.heroDeath();
-		firePlayerUnitEvents(hero, CommonTriggerExecutionScope::playerHeroRevivableScope,
-				JassGameEventsWar3.EVENT_PLAYER_HERO_REVIVABLE);
 	}
 
 	public void firePlayerUnitEvents(final CUnit hero,
@@ -609,6 +630,43 @@ public class CPlayer extends CBasePlayer {
 		if (eventList != null) {
 			for (final CPlayerEvent event : new ArrayList<>(eventList)) {
 				event.fire(this, eventScopeBuilder.create(eventType, event.getTrigger(), this));
+			}
+		}
+	}
+
+	public RemovableTriggerEvent addSyncEvent(final GlobalScope globalScope, final Trigger whichTrigger,
+			final String prefix) {
+		final CPlayerEvent playerEvent = new CPlayerSyncEvent(globalScope, this, whichTrigger, prefix);
+		getOrCreateEventList(JassGameEventsWar3.EVENT_PLAYER_SYNC_DATA).add(playerEvent);
+		return playerEvent;
+	}
+
+	public RemovableTriggerEvent addKeyEvent(final GlobalScope globalScope, final Trigger whichTrigger, final int key,
+			final int metaKey, final boolean keyDown) {
+		final CPlayerEvent playerEvent = new CPlayerKeyEvent(globalScope, this, whichTrigger, key, metaKey, keyDown);
+		getOrCreateEventList(playerEvent.getEventType()).add(playerEvent);
+		return playerEvent;
+	}
+
+	public void fireSyncEvents(final String prefix, final String data) {
+		final List<CPlayerEvent> eventList = getEventList(JassGameEventsWar3.EVENT_PLAYER_SYNC_DATA);
+		if (eventList != null) {
+			for (final CPlayerEvent event : new ArrayList<>(eventList)) {
+				if (event instanceof CPlayerSyncEvent) {
+					((CPlayerSyncEvent) event).fireSync(prefix, data);
+				}
+			}
+		}
+	}
+
+	public void fireKeyEvents(final int key, final int metaKey, final boolean down) {
+		final List<CPlayerEvent> eventList = getEventList(
+				down ? JassGameEventsWar3.EVENT_PLAYER_KEY_DOWN : JassGameEventsWar3.EVENT_PLAYER_KEY_UP);
+		if (eventList != null) {
+			for (final CPlayerEvent event : new ArrayList<>(eventList)) {
+				if (event instanceof CPlayerKeyEvent) {
+					((CPlayerKeyEvent) event).fireKey(key, metaKey, down);
+				}
 			}
 		}
 	}
@@ -710,8 +768,8 @@ public class CPlayer extends CBasePlayer {
 	}
 
 	public void fireHeroLevelEvents(final CUnit hero) {
-		firePlayerUnitEvents(hero, CommonTriggerExecutionScope::playerHeroRevivableScope,
-				JassGameEventsWar3.EVENT_PLAYER_HERO_LEVEL);
+		firePlayerUnitEvents(hero, (eventType, trigger, unit) -> CommonTriggerExecutionScope.heroLevelScope(eventType,
+				trigger, unit, this), JassGameEventsWar3.EVENT_PLAYER_HERO_LEVEL);
 	}
 
 	public void fireUnitDeathEvents(final CUnit dyingUnit, final CUnit killingUnit) {
@@ -730,6 +788,17 @@ public class CPlayer extends CBasePlayer {
 			for (final CPlayerEvent event : new ArrayList<>(eventList)) {
 				event.fire(decayingUnit, CommonTriggerExecutionScope.unitDecayScope(
 						JassGameEventsWar3.EVENT_PLAYER_UNIT_DECAY, event.getTrigger(), decayingUnit, this));
+			}
+		}
+	}
+
+	/** The damaging and damaged events of a unit this player owns; both of them take the unit's hit. */
+	public void fireUnitDamageEvents(final CDamageEvent damageEvent, final JassGameEventsWar3 type) {
+		final List<CPlayerEvent> eventList = getEventList(type);
+		if (eventList != null) {
+			for (final CPlayerEvent event : new ArrayList<>(eventList)) {
+				event.fire(damageEvent.getTarget(),
+						CommonTriggerExecutionScope.unitDamageScope(type, event.getTrigger(), damageEvent, this));
 			}
 		}
 	}
@@ -825,11 +894,29 @@ public class CPlayer extends CBasePlayer {
 	}
 
 	public void firePickUpItemEvents(final CUnit unit, final CItem item, final CSimulation game) {
+		firePickUpItemEvents(unit, item, game, null);
+	}
+
+	public void firePickUpItemEvents(final CUnit unit, final CItem item, final CSimulation game,
+			final CItem absorbingItem) {
 		final List<CPlayerEvent> eventList = getEventList(JassGameEventsWar3.EVENT_PLAYER_UNIT_PICKUP_ITEM);
 		if (eventList != null) {
 			for (final CPlayerEvent event : new ArrayList<>(eventList)) {
 				event.fire(unit, CommonTriggerExecutionScope.unitPickupItemScope(
-						JassGameEventsWar3.EVENT_PLAYER_UNIT_PICKUP_ITEM, event.getTrigger(), unit, item));
+						JassGameEventsWar3.EVENT_PLAYER_UNIT_PICKUP_ITEM, event.getTrigger(), unit, item,
+						absorbingItem));
+			}
+		}
+	}
+
+	public void fireStackItemEvents(final CUnit unit, final CItem source, final CItem target,
+			final int targetPreviousCharges) {
+		final List<CPlayerEvent> eventList = getEventList(JassGameEventsWar3.EVENT_PLAYER_UNIT_STACK_ITEM);
+		if (eventList != null) {
+			for (final CPlayerEvent event : eventList) {
+				event.fire(unit, CommonTriggerExecutionScope.unitStackItemScope(
+						JassGameEventsWar3.EVENT_PLAYER_UNIT_STACK_ITEM, event.getTrigger(), unit, source, target,
+						targetPreviousCharges));
 			}
 		}
 	}

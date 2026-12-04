@@ -32,7 +32,8 @@ public abstract class MdlxTimeline<TYPE> {
 	public void readMdx(final BinaryReader reader, final War3ID name) {
 		this.name = name;
 
-		final long keyFrameCount = reader.readUInt32();
+		// a key frame is its time and at least one 4 byte value
+		final int keyFrameCount = reader.readCount(8);
 
 		this.interpolationType = InterpolationType.getType(reader.readInt32());
 		this.globalSequenceId = reader.readInt32();

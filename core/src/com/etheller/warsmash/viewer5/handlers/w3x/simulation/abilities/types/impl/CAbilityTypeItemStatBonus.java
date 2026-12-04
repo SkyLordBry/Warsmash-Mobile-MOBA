@@ -18,6 +18,11 @@ public class CAbilityTypeItemStatBonus extends CAbilityType<CAbilityTypeItemStat
 	}
 
 	@Override
+	public CAbilityTypeItemStatBonusLevelData getItemStatBonus() {
+		return getLevelCount() > 0 ? getLevelData(0) : null;
+	}
+
+	@Override
 	public CAbility createAbility(final int handleId) {
 		final CAbilityTypeItemStatBonusLevelData levelData = getLevelData(0);
 		return new CAbilityItemStatBonus(handleId, getCode(), getAlias(), levelData.getStrength(), levelData.getAgility(),
@@ -26,7 +31,7 @@ public class CAbilityTypeItemStatBonus extends CAbilityType<CAbilityTypeItemStat
 
 	@Override
 	public void setLevel(final CSimulation game, final CUnit unit, final CLevelingAbility existingAbility, final int level) {
-		final CAbilityTypeItemStatBonusLevelData levelData = getLevelData(level - 1);
+		final CAbilityTypeItemStatBonusLevelData levelData = getLevelData(existingAbility, level - 1);
 		if (existingAbility instanceof CAbilityItemStatBonus) {
 			((CAbilityItemStatBonus) existingAbility).setStats(game, unit, levelData.getStrength(), levelData.getAgility(), levelData.getIntelligence());
 		}

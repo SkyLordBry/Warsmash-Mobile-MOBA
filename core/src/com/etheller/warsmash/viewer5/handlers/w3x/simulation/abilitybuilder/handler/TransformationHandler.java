@@ -221,7 +221,7 @@ public class TransformationHandler {
 			final float transformationTime, final float duration, final boolean permanent) {
 		if (addAlternateTagAfter && (duration > 0)) {
 			final ABBuff thebuff = ability.visit(
-					GetInstantTransformationBuffVisitor.getInstance().reset(game, sourceUnit, localStore, newType, keepRatios,
+					new GetInstantTransformationBuffVisitor().reset(game, sourceUnit, localStore, newType, keepRatios,
 							actions, buffId, addAlternateTagAfter, transformationTime, duration, permanent));
 			if (thebuff != null) {
 				unit.add(game, thebuff);
@@ -255,10 +255,6 @@ public class TransformationHandler {
 		public OnTransformationActions createUntransformActions() {
 			return new OnTransformationActions(-this.goldCost, -this.lumberCost,
 					this.foodCost != null ? -this.foodCost : null, null, this.onUntransformActions, this.castId);
-		}
-
-		public void setOnUntransformActions(final List<ABAction> onUntransformActions) {
-			this.onUntransformActions = onUntransformActions;
 		}
 
 		public int getCastId() {

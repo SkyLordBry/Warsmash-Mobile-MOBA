@@ -4,6 +4,8 @@ import java.io.EOFException;
 import java.io.FileNotFoundException;
 import java.io.IOException;
 import java.io.InputStream;
+import java.io.InterruptedIOException;
+import java.lang.ref.SoftReference;
 import java.nio.ByteBuffer;
 import java.nio.MappedByteBuffer;
 import java.nio.channels.ClosedChannelException;
@@ -19,6 +21,10 @@ import java.util.Comparator;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
 
 import com.hiveworkshop.blizzard.casc.Key;
 import com.hiveworkshop.blizzard.casc.nio.MalformedCASCStructureException;
@@ -32,6 +38,8 @@ public class Storage implements AutoCloseable {
 	 * The name of the data folder containing the configuration files.
 	 */
 	public static final String DATA_FOLDER_NAME = "data";
+
+	private static final int INDEX_LOAD_THREADS = 4;
 
 	/**
 	 * Number of index files used by a data store.
@@ -56,6 +64,11 @@ public class Storage implements AutoCloseable {
 	private static final int BLTE_PREAMBLE_SIZE = 8;
 
 	private static final int READ_CHUNK = 1 << 16;
+	private static final int SCRATCH_MIN_BYTES = 1 << 14;
+	/** Somewhat more than the files that are read whole rather than streamed can take stored. */
+	private static final int SCRATCH_MAX_BYTES = (1 << 20) + (1 << 18);
+	/** Soft, so the buffer of every thread that ever read a file does not stay when the heap is short. */
+	private static final ThreadLocal<SoftReference<byte[]>> SCRATCH = new ThreadLocal<>();
 
 	/**
 	 * File extension used by storage index files.
@@ -178,6 +191,7 @@ public class Storage implements AutoCloseable {
 			bucketOrder = Collections.reverseOrder(bucketOrder);
 		}
 
+		final Path[] currentPaths = new Path[indicies.length];
 		for (int index = 0; index < indicies.length; index += 1) {
 			final ArrayList<IndexFileNameMeta> bucketList = metaMap.get(index);
 			if (bucketList == null) {
@@ -193,8 +207,9 @@ public class Storage implements AutoCloseable {
 			}
 			olderIndexPaths.add(older);
 			idxVersions[index] = fileMeta.version;
-			indicies[index] = new IndexFile(loadFileFully(fileMeta.filePath));
+			currentPaths[index] = fileMeta.filePath;
 		}
+		loadIndexFiles(currentPaths);
 
 		// resolve index key length being used
 		int index = 0;
@@ -203,6 +218,53 @@ public class Storage implements AutoCloseable {
 			if (encodingKeyLength != indicies[index].getEncodingKeyLength()) {
 				throw new MalformedCASCStructureException("inconsistent encoding key length between index files");
 			}
+		}
+	}
+
+	/**
+	 * Reads and decodes the current index of every bucket. They are independent files, and decoding them one after
+	 * the other was most of the time it took to open the storage; a few at a time keep the buffers held at once small.
+	 */
+	private void loadIndexFiles(final Path[] paths) throws IOException {
+		final int workers = Math.min(INDEX_LOAD_THREADS, Runtime.getRuntime().availableProcessors());
+		if (workers < 2) {
+			for (int index = 0; index < paths.length; index += 1) {
+				indicies[index] = new IndexFile(loadFileFully(paths[index]));
+			}
+			return;
+		}
+		final ExecutorService executor = Executors.newFixedThreadPool(workers, runnable -> {
+			final Thread thread = new Thread(runnable, "casc-index");
+			thread.setDaemon(true);
+			return thread;
+		});
+		try {
+			final List<Future<IndexFile>> loading = new ArrayList<>(paths.length);
+			for (final Path path : paths) {
+				loading.add(executor.submit(() -> new IndexFile(loadFileFully(path))));
+			}
+			for (int index = 0; index < paths.length; index += 1) {
+				try {
+					indicies[index] = loading.get(index).get();
+				}
+				catch (final InterruptedException e) {
+					Thread.currentThread().interrupt();
+					throw new InterruptedIOException("interrupted while reading the storage index");
+				}
+				catch (final ExecutionException e) {
+					final Throwable cause = e.getCause();
+					if (cause instanceof IOException) {
+						throw new IOException(cause.getMessage(), cause);
+					}
+					if (cause instanceof RuntimeException) {
+						throw (RuntimeException) cause;
+					}
+					throw new IOException(cause);
+				}
+			}
+		}
+		finally {
+			executor.shutdownNow();
 		}
 	}
 
@@ -241,6 +303,17 @@ public class Storage implements AutoCloseable {
 	}
 
 	public BankStream getBanks(final Key encodingKey) throws IOException {
+		return getBanks(encodingKey, false);
+	}
+
+	/**
+	 * Like {@link #getBanks(Key)}, but the stored data of a small file may be read into an array this thread keeps
+	 * for the purpose: the returned stream must then be read to its end before this thread reads from the storage
+	 * again.
+	 *
+	 * @param scratch whether the stored data may be read into the array of this thread
+	 */
+	public BankStream getBanks(final Key encodingKey, final boolean scratch) throws IOException {
 		final int bucketIndex = getBucketIndex(encodingKey.getKey(), encodingKeyLength);
 		final IndexFile index = indicies[bucketIndex];
 		final IndexEntry indexEntry = index.getEntry(encodingKey);
@@ -250,7 +323,7 @@ public class Storage implements AutoCloseable {
 		}
 
 		try {
-			return openBanks(index, indexEntry);
+			return openBanks(index, indexEntry, scratch);
 		} catch (final MalformedCASCStructureException e) {
 			// Some installs keep a key in more than one index entry, or in an older index, with only one of them
 			// pointing at the file.
@@ -260,7 +333,7 @@ public class Storage implements AutoCloseable {
 						continue;
 					}
 					try {
-						return openBanks(candidate, entry);
+						return openBanks(candidate, entry, scratch);
 					} catch (final MalformedCASCStructureException | EOFException again) {
 						continue;
 					}
@@ -342,12 +415,16 @@ public class Storage implements AutoCloseable {
 	 * BLTE data without a header counts when its header hashes to the key. Data
 	 * found either way has its banks checked against their hashes.
 	 */
-	private BankStream openBanks(final IndexFile index, final IndexEntry indexEntry) throws IOException {
+	private BankStream openBanks(final IndexFile index, final IndexEntry indexEntry, final boolean scratch)
+			throws IOException {
 		final long dataOffset = indexEntry.getDataOffset();
 		final int storeIndex = index.getStoreIndex(dataOffset);
 		final long storeOffset = index.getStoreOffset(dataOffset);
 
-		final ByteBuffer storageBuffer = getStorageBuffer(storeIndex, storeOffset, indexEntry.getFileSize());
+		// withEarlierHeader reads into an array of its own: these data are still used when it finds nothing.
+		final ByteBuffer storageBuffer = scratch
+				? getScratchStorageBuffer(storeIndex, storeOffset, indexEntry.getFileSize())
+				: getStorageBuffer(storeIndex, storeOffset, indexEntry.getFileSize());
 		final boolean blte = BLTEContent.hasIdentifier(storageBuffer);
 		if (!blte) {
 			try {
@@ -440,6 +517,33 @@ public class Storage implements AutoCloseable {
 		}
 		while (buffer.hasRemaining() && (channel.read(buffer, offset + buffer.position()) != -1));
 		buffer.limit(capacity);
+	}
+
+	/**
+	 * Fetches a buffer from storage into the array this thread keeps for small files, when the data fit it: the stored
+	 * data of a small file are only decoded into the file's own buffer, and a new array for each was a large part of
+	 * what a map load left to collect.
+	 */
+	private ByteBuffer getScratchStorageBuffer(final int index, final long offset, final long length)
+			throws IOException {
+		if (useMemoryMapping || (length > SCRATCH_MAX_BYTES)) {
+			return getStorageBuffer(index, offset, length);
+		}
+		final SoftReference<byte[]> kept = SCRATCH.get();
+		byte[] scratch = kept == null ? null : kept.get();
+		if ((scratch == null) || (scratch.length < length)) {
+			scratch = new byte[Math.min(SCRATCH_MAX_BYTES,
+					Math.max(SCRATCH_MIN_BYTES, Integer.highestOneBit((int) length - 1) << 1))];
+			SCRATCH.set(new SoftReference<>(scratch));
+		}
+		final FileChannel fileChannel = getDataFileChannel(index);
+		final ByteBuffer storageBuffer = ByteBuffer.wrap(scratch, 0, (int) length).slice();
+		readFully(fileChannel, storageBuffer, offset);
+		if (storageBuffer.hasRemaining()) {
+			throw new EOFException("unexpected end of file");
+		}
+		storageBuffer.clear();
+		return storageBuffer;
 	}
 
 	/**

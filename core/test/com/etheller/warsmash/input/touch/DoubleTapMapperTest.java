@@ -287,6 +287,18 @@ class DoubleTapMapperTest {
 	}
 
 	@Test
+	void doubleTapOnAnOrderTargetUnitOrdersAndSingleTapSelectsLater() {
+		this.target.kindAt(300, PointKind.OTHER);
+		tap(300, 200, 0);
+		assertEquals(List.of(), this.recorder.calls);
+		tap(300, 200, 150);
+		assertEquals(List.of("order 300,200"), this.recorder.calls);
+		tap(300, 200, 2000);
+		idle(2000 + 60 + 260);
+		assertEquals(List.of("order 300,200", "tap 300,200"), this.recorder.calls);
+	}
+
+	@Test
 	void tapOnEnemyWithoutSelectionIsAPlainClick() {
 		this.target.kindAt(300, PointKind.ENEMY);
 		this.target.orderable = false;

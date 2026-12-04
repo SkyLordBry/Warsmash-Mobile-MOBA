@@ -8,17 +8,14 @@ import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CUnit;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CWidget;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.CAbility;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.CAbilityCategory;
-import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.targeting.AbilityPointTarget;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.targeting.AbilityTarget;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.types.definitions.impl.AbilityFields;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.types.definitions.impl.AbstractCAbilityTypeDefinition;
-import com.etheller.warsmash.viewer5.handlers.w3x.simulation.behaviors.CBehavior;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.combat.CAreaTargetVisibility;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.trigger.enumtypes.CEffectType;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.unit.NonStackingStatBuff;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.unit.NonStackingStatBuffType;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.util.AbilityActivationReceiver;
-import com.etheller.warsmash.viewer5.handlers.w3x.simulation.util.AbilityTargetCheckReceiver;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.util.BooleanAbilityTargetCheckReceiver;
 
 /**
@@ -66,12 +63,12 @@ public class CAbilityItemAreaBuff extends AbstractCAbilityItemInstantUse {
 		if (this.areaOfEffect <= 0) {
 			applyBuff(game, caster);
 			game.unitSoundEffectEvent(caster, getAlias());
-			caster.beginCooldown(game, getCode(), getCooldown());
+			caster.beginCooldown(game, getCooldownKey(), getCooldown());
 			return false;
 		}
 		game.getWorldCollision().enumUnitsInRange(caster.getX(), caster.getY(), this.areaOfEffect, (enumUnit) -> {
 			if (enumUnit.canBeAreaTargetedBy(game, caster, CAreaTargetVisibility.ANY, getTargetsAllowed(),
-					BooleanAbilityTargetCheckReceiver.<CWidget>getInstance().reset())) {
+					new BooleanAbilityTargetCheckReceiver<CWidget>())) {
 				applyBuff(game, enumUnit);
 				if (this.life > 0) {
 					enumUnit.heal(game, this.life);
@@ -86,7 +83,7 @@ public class CAbilityItemAreaBuff extends AbstractCAbilityItemInstantUse {
 			return false;
 		});
 		game.unitSoundEffectEvent(caster, getAlias());
-		caster.beginCooldown(game, getCode(), getCooldown());
+		caster.beginCooldown(game, getCooldownKey(), getCooldown());
 		return false;
 	}
 
@@ -108,7 +105,7 @@ public class CAbilityItemAreaBuff extends AbstractCAbilityItemInstantUse {
 		final float cooldownRemaining = getCooldownRemaining(game, unit);
 		if (cooldownRemaining > 0) {
 			receiver.cooldownNotYetReady(cooldownRemaining,
-					unit.getCooldownLengthDisplayTicks(game, getCode()) * WarsmashConstants.SIMULATION_STEP_TIME);
+					unit.getCooldownLengthDisplayTicks(game, getCooldownKey()) * WarsmashConstants.SIMULATION_STEP_TIME);
 		}
 		else {
 			receiver.useOk();

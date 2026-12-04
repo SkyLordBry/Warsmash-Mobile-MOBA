@@ -9,6 +9,7 @@ import com.etheller.warsmash.datasources.DataSource;
 import com.etheller.warsmash.parsers.w3x.War3Map;
 import com.etheller.warsmash.viewer5.handlers.w3x.War3MapViewer;
 import com.etheller.warsmash.viewer5.handlers.w3x.replay.GameReplays;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CGameStartTime;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.ai.AIDifficulty;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.config.CBasePlayer;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.config.War3MapConfig;
@@ -47,6 +48,9 @@ public final class LanGameStart {
 	private Runnable restarter;
 	private boolean loadedSent;
 	private int reportedPercent = -5;
+	/** When the last progress went to the host; a long step still repeats its percent so the host sees it alive. */
+	private long reportedNanos = System.nanoTime();
+	private static final long PROGRESS_REPEAT_NANOS = 10_000_000_000L;
 	private LanCommandSender sender;
 	private LockstepTurnManager turns;
 	private LanPlay play;
@@ -104,9 +108,32 @@ public final class LanGameStart {
 				: System.currentTimeMillis();
 	}
 
+	/** When the game started by the host's wall clock: every player's scripts see the same dates. */
+	public CGameStartTime startTime() {
+		return startTime(this.setup.header);
+	}
+
+	static CGameStartTime startTime(final byte[] header) {
+		if (header.length >= HEADER_LENGTH) {
+			final ByteBuffer buffer = ByteBuffer.wrap(header);
+			buffer.getLong();
+			return new CGameStartTime(buffer.getLong(), buffer.getInt());
+		}
+		return header.length >= 8 ? new CGameStartTime(Math.floorDiv(ByteBuffer.wrap(header).getLong(), 1000L), 0)
+				: CGameStartTime.BEFORE_KEPT;
+	}
+
+	private static final int HEADER_LENGTH = 8 + 8 + 4;
+
+	/** The setup header a host of a game that starts now sends. */
+	public static byte[] header() {
+		return header(System.currentTimeMillis(), CGameStartTime.chosen());
+	}
+
 	/** The setup header a host sends: what every player's replay records the same. */
-	public static byte[] header(final long recordedAt) {
-		return ByteBuffer.allocate(8).putLong(recordedAt).array();
+	public static byte[] header(final long recordedAt, final CGameStartTime startTime) {
+		return ByteBuffer.allocate(HEADER_LENGTH).putLong(recordedAt).putLong(startTime.getSeconds())
+				.putInt(startTime.getZoneOffsetSeconds()).array();
 	}
 
 	public int checksumInterval() {
@@ -133,6 +160,13 @@ public final class LanGameStart {
 	/** A player reported how far it has loaded; for the loading screen's list. */
 	public void onLoadProgress(final int participant, final int percent) {
 		this.loadPercents.put(participant, percent);
+		final LanPlay current;
+		synchronized (this) {
+			current = this.play;
+		}
+		if (current != null) {
+			current.onLoadProgress(participant, percent);
+		}
 	}
 
 	/**
@@ -183,9 +217,11 @@ public final class LanGameStart {
 			this.loadPercents.put(this.client.participantId(), percent);
 			return;
 		}
-		if (percent >= (this.reportedPercent + 5)) {
-			this.reportedPercent = percent;
-			this.client.loadProgress(percent);
+		final long now = System.nanoTime();
+		if ((percent >= (this.reportedPercent + 5)) || ((now - this.reportedNanos) >= PROGRESS_REPEAT_NANOS)) {
+			this.reportedPercent = Math.max(this.reportedPercent, percent);
+			this.reportedNanos = now;
+			this.client.loadProgress(this.reportedPercent);
 		}
 	}
 
@@ -227,6 +263,10 @@ public final class LanGameStart {
 			this.play = new LanPlay(this.setup, this.client.participantId(),
 					session == null ? new net.warsmash.lan.protocol.LanTimings() : session.timings(), this.client::vote,
 					System::currentTimeMillis);
+			// What the others reported while the game loaded, so that a player still loading is known from the start.
+			for (final java.util.Map.Entry<Integer, Integer> e : this.loadPercents.entrySet()) {
+				this.play.onLoadProgress(e.getKey(), e.getValue());
+			}
 			if (this.resyncKind == LanProtocol.RESYNC_DESYNC) {
 				this.play.notice(com.etheller.warsmash.launcher.lan.LanText.outOfSync(this.resyncTick));
 			}
@@ -336,7 +376,7 @@ public final class LanGameStart {
 	}
 
 	public static String localCommit() {
-		return BuildInfo.current().getCommit() + (BuildInfo.current().isDirty() ? "+" : "");
+		return BuildInfo.current().getBuildId();
 	}
 
 	public static boolean localOfficial() {

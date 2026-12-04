@@ -122,10 +122,14 @@ final class MeleeUIInfoPanel {
 	private final StringBuilder recycleStringBuilder = new StringBuilder();
 	private MultiSelectionIconListener multiSelectClickListener;
 	private MultiSelectionIconListener cargoClickListener;
+	private CAbilityCargoHold shownCargo;
+	private int shownCargoVersion;
 	private float frontQueueIconWidth;
 	private float selectedUnitIconScale = 1.0f;
 	private ClickablePortrait clickablePortrait;
 	private StringFrame smashBuffStatusBar;
+	/** The "Status:" label is only drawn in front of buff icons, and only for a single non-building unit. */
+	private boolean buffStatusAllowed;
 	private final CommandCardActivationReceiverPreviewCallback activationReceiverPreviewCallback = new CommandCardActivationReceiverPreviewCallback();
 
 	final MeleeUI ui;
@@ -207,7 +211,7 @@ final class MeleeUIInfoPanel {
 		this.ui.simpleInfoPanelUnitDetail.add(this.smashBuffStatusBar);
 		this.smashBuffStatusBar.setHeight(GameUI.convertY(this.ui.uiViewport, 0.01f));
 		this.smashBuffStatusBar.addAnchor(new AnchorDefinition(FramePoint.BOTTOMLEFT,
-				GameUI.convertX(this.ui.uiViewport, 0.03f), GameUI.convertY(this.ui.uiViewport, 0.003f)));
+				GameUI.convertX(this.ui.uiViewport, 0.03f), GameUI.convertY(this.ui.uiViewport, 0.012f)));
 		this.smashBuffStatusBar.setWidth(GameUI.convertX(this.ui.uiViewport, 0.035f));
 		this.ui.rootFrame.setDecoratedText(this.smashBuffStatusBar, "COLON_STATUS");
 		UIFrame buffBarPreviousFrame = this.smashBuffStatusBar;
@@ -370,8 +374,8 @@ final class MeleeUIInfoPanel {
 					final CUnit simulationUnit = MeleeUIInfoPanel.this.ui.selectedUnit.getSimulationUnit();
 					final CAbilityCargoHold cargoData = simulationUnit.getCargoData();
 					if (cargoData != null) {
-						final CUnit unitInside = cargoData.getUnit(index);
 						if ((index >= 0) && (index < cargoData.getCargoCount())) {
+							final CUnit unitInside = cargoData.getUnit(index);
 							final BooleanAbilityActivationReceiver activationReceiver = BooleanAbilityActivationReceiver.INSTANCE.reset();
 							final CSimulation simulation = MeleeUIInfoPanel.this.ui.war3MapViewer.simulation;
 							cargoData.checkCanUse(simulation, simulationUnit,
@@ -401,6 +405,9 @@ final class MeleeUIInfoPanel {
 					final RenderUnit clickUnit = MeleeUIInfoPanel.this.ui.selectedUnits.get(index);
 					if (MeleeUIInfoPanel.this.ui.activeCommand != null) {
 						MeleeUIInfoPanel.this.ui.commands.useActiveCommandOnUnit(MeleeUIInput.isShiftDown(), clickUnit);
+					}
+					else if (!MeleeUIInfoPanel.this.ui.war3MapViewer.scriptUiState.isSelectionEnabled()) {
+						return;
 					}
 					else if (clickUnit == MeleeUIInfoPanel.this.ui.selectedUnit) {
 						final List<RenderWidget> newSelection = Arrays.asList(MeleeUIInfoPanel.this.ui.selectedUnit);
@@ -619,7 +626,9 @@ final class MeleeUIInfoPanel {
 		if (this.ui.simpleBuildTimeIndicator.isVisible()) {
 			this.ui.simpleBuildTimeIndicator
 					.setValue(Math.min(this.ui.selectedUnit.getSimulationUnit().getConstructionProgress()
-							/ this.ui.selectedUnit.getSimulationUnit().getUnitType().getBuildTime(), 0.99f));
+							/ this.ui.selectedUnit.getSimulationUnit()
+									.getConstructionDuration(this.ui.war3MapViewer.simulation),
+							0.99f));
 		}
 		if (this.ui.simpleBuildingBuildTimeIndicator.isVisible()) {
 			this.ui.simpleBuildingBuildTimeIndicator
@@ -631,7 +640,11 @@ final class MeleeUIInfoPanel {
 	}
 
 	public void portraitTalk(final UnitSound us) {
+		final boolean spoken = !this.ui.portrait.isFaceLocked();
 		this.ui.portrait.talk(us, 0);
+		if (spoken && (us != null)) {
+			this.ui.lipSync().unitSpoke(this.ui.portrait.modelInstance, us.getLastPlayedPath());
+		}
 	}
 
 	static final class Portrait {
@@ -665,7 +678,6 @@ final class MeleeUIInfoPanel {
 		}
 
 		public void update(final float dt) {
-			this.portraitCameraManager.updateCamera();
 			this.portraitCurrentDuration += (dt * 1000);
 			if (this.modelInstance != null) {
 				if (this.portraitTargetDuration != 0) {
@@ -688,10 +700,16 @@ final class MeleeUIInfoPanel {
 					}
 				}
 			}
+			this.portraitCameraManager.updateCamera();
 		}
 
 		public boolean isResetNeeded() {
 			return (this.faceLockTime != 0) && (this.portraitCurrentDuration > this.faceLockTime);
+		}
+
+		/** @return whether a scene's talking head holds the portrait */
+		boolean isFaceLocked() {
+			return (this.faceLockTime > 0) && (this.portraitCurrentDuration <= this.faceLockTime);
 		}
 
 		public void talk(final UnitSound us, final float extraDuration) {
@@ -739,7 +757,7 @@ final class MeleeUIInfoPanel {
 				}
 				else {
 					this.secondaryTags = unit.getSecondaryAnimationTags();
-					final MdxModel portraitModel = unit.portraitModel;
+					final MdxModel portraitModel = unit.getPortraitModel();
 					if (portraitModel != null) {
 						if (this.modelInstance != null) {
 							this.portraitScene.removeInstance(this.modelInstance);
@@ -751,6 +769,7 @@ final class MeleeUIInfoPanel {
 						this.modelInstance.setScene(this.portraitScene);
 						this.modelInstance.setVertexColor(unit.instance.vertexColor);
 						this.modelInstance.setTeamColor(unit.playerIndex);
+						showNewModel();
 					}
 				}
 			}
@@ -782,6 +801,7 @@ final class MeleeUIInfoPanel {
 						this.modelInstance.setSequenceLoopMode(SequenceLoopMode.NEVER_LOOP);
 						this.modelInstance.setScene(this.portraitScene);
 						this.modelInstance.setVertexColor(unit.instance.vertexColor);
+						showNewModel();
 					}
 				}
 			}
@@ -812,6 +832,7 @@ final class MeleeUIInfoPanel {
 						this.modelInstance.setBlendTime(portraitModel.blendTime);
 						this.modelInstance.setSequenceLoopMode(SequenceLoopMode.NEVER_LOOP);
 						this.modelInstance.setScene(this.portraitScene);
+						showNewModel();
 					}
 				}
 			}
@@ -835,6 +856,16 @@ final class MeleeUIInfoPanel {
 			}
 			this.lastUnit = null;
 			innerTalk(us, extraDuration);
+			showNewModel();
+		}
+
+		/**
+		 * The model and its portrait camera have to change in the same frame: the interface updates the portrait
+		 * before it switches it, so the new model would be drawn once with the camera of the old one and, with no
+		 * sequence yet, without the camera's animation.
+		 */
+		private void showNewModel() {
+			update(0);
 		}
 	}
 
@@ -857,6 +888,14 @@ final class MeleeUIInfoPanel {
 			highlight.addSetPoint(new SetPoint(FramePoint.TOPLEFT, this.ui.smashSimpleInfoPanel, FramePoint.TOPLEFT,
 					x - ((iconWidth * .37f) / 2), y + ((iconWidth * .37f) / 2)));
 			highlight.setWidth(iconWidth * 1.37f);
+		}
+	}
+
+	/** Rebuilds the info panel when the shown transport's cargo list has changed since the last build. */
+	void refreshCargoIfChanged() {
+		final CAbilityCargoHold cargo = this.shownCargo;
+		if ((cargo != null) && (cargo.getCargoVersion() != this.shownCargoVersion)) {
+			reloadSelectedUnitUI(this.ui.selectedUnit);
 		}
 	}
 
@@ -892,6 +931,7 @@ final class MeleeUIInfoPanel {
 			this.cargoUnitFrames[i].setVisible(false);
 			this.cargoBackdrop[i].setVisible(false);
 		}
+		this.shownCargo = null;
 		this.ui.simpleProgressIndicator.setVisible(false);
 		this.ui.rankIcon.setVisible(false);
 		this.ui.foodIcon.setVisible(false);
@@ -1037,8 +1077,13 @@ final class MeleeUIInfoPanel {
 			this.ui.simpleInfoPanelDestructableDetail.setVisible(false);
 			this.ui.simpleInfoPanelUnitDetail.setVisible(!multiSelect);
 			final boolean constructing = simulationUnit.isConstructingOrUpgrading();
-			this.smashBuffStatusBar.setVisible(!multiSelect && !simulationUnit.isBuilding() && !constructing);
+			this.buffStatusAllowed = !multiSelect && !simulationUnit.isBuilding() && !constructing;
+			this.smashBuffStatusBar.setVisible(false);
 			final CAbilityCargoHold cargoData = simulationUnit.getCargoData();
+			if ((cargoData != null) && !multiSelect) {
+				this.shownCargo = cargoData;
+				this.shownCargoVersion = cargoData.getCargoVersion();
+			}
 			if ((cargoData != null) && !cargoData.isEmpty() && !multiSelect && !constructing) {
 				final String unitTypeName = simulationUnit.getName();
 				this.ui.attack1Icon.setVisible(false);
@@ -1182,7 +1227,7 @@ final class MeleeUIInfoPanel {
 					final int heroLevel = heroData.getHeroLevel();
 					this.ui.simpleClassValue.setVisible(true);
 					this.ui.rootFrame.setText(this.ui.simpleClassValue,
-							String.format(infopanelLevelClass, heroLevel, unitTypeName));
+							String.format(Locale.ROOT, infopanelLevelClass, heroLevel, unitTypeName));
 					this.ui.rootFrame.setText(this.ui.simpleNameValue, heroData.getProperName());
 					// An illusion hero shows its timed life bar in place of the experience bar.
 					this.ui.simpleHeroLevelBar.setVisible(!simulationUnit.isIllusion());
@@ -1267,6 +1312,11 @@ final class MeleeUIInfoPanel {
 		if ((inventory != null) && !inventory.isRequirementsMet(this.ui.war3MapViewer.simulation, simulationUnit)) {
 			inventory = null;
 		}
+		if ((inventory != null) && !this.ui.war3MapViewer.simulation.getGameplayConstants().isDisplayEnemyInventory()
+				&& !simulationUnit.isUnitAlly(
+						this.ui.war3MapViewer.simulation.getPlayer(this.ui.war3MapViewer.getLocalPlayerIndex()))) {
+			inventory = null;
+		}
 		boolean inventoryEnabled = simulationUnit.getPlayerIndex() == this.ui.war3MapViewer.getLocalPlayerIndex();
 		if (inventory == null) {
 			final CAbilityNeutralBuilding neutralBuildingData = simulationUnit.getNeutralBuildingData();
@@ -1294,19 +1344,19 @@ final class MeleeUIInfoPanel {
 						final IconUI iconUI = itemUI.getIconUI();
 						final CItemType itemType = item.getItemType();
 						// TODO: below we set menu=false, this is bad, item should be based on item abil
-						final boolean activelyUsed = itemType.isActivelyUsed() && inventoryEnabled;
+						final boolean activelyUsed = item.isActivelyUsed() && inventoryEnabled;
 						final boolean pawnable = item.isPawnable();
 						final String uberTip = iconUI.getUberTip();
 						this.recycleStringBuilder.setLength(0);
 						if (pawnable) {
 							this.recycleStringBuilder.append(
-									MeleeUICommands.touchItemHint(
+									MeleeUICommands.touchItemHint(this.ui.rootFrame,
 									this.ui.rootFrame.getTemplates().getDecoratedString("ITEM_PAWN_TOOLTIP")));
 							this.recycleStringBuilder.append("|n");
 						}
 						if (activelyUsed) {
 							this.recycleStringBuilder.append(
-									MeleeUICommands.touchItemHint(
+									MeleeUICommands.touchItemHint(this.ui.rootFrame,
 									this.ui.rootFrame.getTemplates().getDecoratedString("ITEM_USE_TOOLTIP")));
 							this.recycleStringBuilder.append("|n");
 						}
@@ -1350,12 +1400,17 @@ final class MeleeUIInfoPanel {
 		updateBuildTimeIndicators();
 	}
 
+	void hideBuffStatus() {
+		this.smashBuffStatusBar.setVisible(false);
+	}
+
 	public void buff(final Texture icon, final int level, final String tip, final String uberTip,
 			final boolean positive, final boolean leveled) {
 		if ((this.ui.selectedUnit == null) || !this.ui.selectedUnit.getSimulationUnit().isBuilding()) {
 			if (this.ui.currentBuffBarIconIndex < this.ui.buffBarIcons.length) {
 				this.ui.buffBarIcons[this.ui.currentBuffBarIconIndex++].set(icon, tip, uberTip, positive, leveled,
 						level);
+				this.smashBuffStatusBar.setVisible(this.buffStatusAllowed);
 			}
 		}
 	}
@@ -1372,6 +1427,11 @@ final class MeleeUIInfoPanel {
 
 	/** The unit portrait's place in the console, in interface coordinates. */
 	Rectangle portraitBounds(final Rectangle out) {
+		final Rectangle moved = this.ui.originFrames.scriptPortraitBounds();
+		return moved != null ? out.set(moved) : defaultPortraitBounds(out);
+	}
+
+	Rectangle defaultPortraitBounds(final Rectangle out) {
 		return out.set(422 * this.ui.widthRatioCorrection, 57 * this.ui.heightRatioCorrection,
 				167 * this.ui.widthRatioCorrection, 170 * this.ui.heightRatioCorrection);
 	}
@@ -1390,7 +1450,7 @@ final class MeleeUIInfoPanel {
 			return;
 		}
 		else {
-			this.ui.portrait.portraitScene.show = true;
+			this.ui.portrait.portraitScene.show = this.ui.originFrames.isPortraitScriptVisible();
 			final Rectangle bounds = portraitBounds(this.portraitBoundsTemp);
 			this.projectionTemp1.x = bounds.x;
 			this.projectionTemp1.y = bounds.y;
@@ -1421,7 +1481,8 @@ final class MeleeUIInfoPanel {
 				if (!gameUI.hasSkinField(skinLookupKey) && (attackType == CAttackType.SPELLS)) {
 					skinLookupKey = "InfoPanelIcon" + prefix + CAttackType.MAGIC.getCodeKey() + suffix;
 				}
-				final Texture suffixTexture = gameUI.loadTexture(gameUI.getSkinField(skinLookupKey));
+				final Texture suffixTexture = gameUI.loadTexture(gameUI.getSkinField(skinLookupKey),
+						suffix.isEmpty());
 				if (suffixTexture != null) {
 					this.damageBackdropTextures[index] = suffixTexture;
 				}

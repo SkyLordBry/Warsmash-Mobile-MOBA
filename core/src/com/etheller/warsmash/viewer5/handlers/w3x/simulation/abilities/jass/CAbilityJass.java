@@ -169,8 +169,7 @@ public class CAbilityJass extends AbstractGenericAliasedAbility implements CExte
 	@Override
 	public void checkCanTarget(final CSimulation game, final CUnit unit, final int playerIndex, final int orderId,
 			final boolean autoOrder, final CWidget target, final AbilityTargetCheckReceiver<CWidget> receiver) {
-		final RecordingAbilityTargetCheckReceiver<CWidget> delegateReceiver = RecordingAbilityTargetCheckReceiver
-				.getInstance();
+		final RecordingAbilityTargetCheckReceiver<CWidget> delegateReceiver = new RecordingAbilityTargetCheckReceiver<>();
 		String errorMessage = null;
 		for (final CAbilityOrderButtonJass orderButton : this.orderButtons) {
 			if ((orderButton.getType() == JassOrderButtonType.UNIT_TARGET)
@@ -199,8 +198,7 @@ public class CAbilityJass extends AbstractGenericAliasedAbility implements CExte
 	public void checkCanTarget(final CSimulation game, final CUnit unit, final int playerIndex, final int orderId,
 			final boolean autoOrder, final AbilityPointTarget target,
 			final AbilityTargetCheckReceiver<AbilityPointTarget> receiver) {
-		final RecordingAbilityTargetCheckReceiver<AbilityPointTarget> delegateReceiver = RecordingAbilityTargetCheckReceiver
-				.getInstance();
+		final RecordingAbilityTargetCheckReceiver<AbilityPointTarget> delegateReceiver = new RecordingAbilityTargetCheckReceiver<>();
 		String errorMessage = null;
 		for (final CAbilityOrderButtonJass orderButton : this.orderButtons) {
 			if ((orderButton.getType() == JassOrderButtonType.POINT_TARGET)
@@ -229,8 +227,7 @@ public class CAbilityJass extends AbstractGenericAliasedAbility implements CExte
 	@Override
 	public void checkCanTargetNoTarget(final CSimulation game, final CUnit unit, final int playerIndex,
 			final int orderId, final boolean autoOrder, final AbilityTargetCheckReceiver<Void> receiver) {
-		final RecordingAbilityTargetCheckReceiver<Void> delegateReceiver = RecordingAbilityTargetCheckReceiver
-				.getInstance();
+		final RecordingAbilityTargetCheckReceiver<Void> delegateReceiver = new RecordingAbilityTargetCheckReceiver<>();
 		String errorMessage = null;
 		for (final CAbilityOrderButtonJass orderButton : this.orderButtons) {
 			if ((orderButton.getType() == JassOrderButtonType.INSTANT_NO_TARGET)
@@ -264,7 +261,7 @@ public class CAbilityJass extends AbstractGenericAliasedAbility implements CExte
 	protected void innerCheckCanUse(final CSimulation game, final CUnit unit, final int playerIndex, final int orderId,
 			final AbilityActivationReceiver receiver) {
 		CAbilityOrderButtonJass firstFailButton = null;
-		final BooleanAbilityActivationReceiver delegateReceiver = BooleanAbilityActivationReceiver.INSTANCE.reset();
+		final BooleanAbilityActivationReceiver delegateReceiver = new BooleanAbilityActivationReceiver();
 		for (final CAbilityOrderButtonJass orderButton : this.orderButtons) {
 			if (orderButton.getType() != JassOrderButtonType.PASSIVE) {
 				if (orderButton.getOrderId() == orderId) {

@@ -1,6 +1,7 @@
 package com.etheller.warsmash.viewer5.handlers.w3x.rendersim;
 
 import com.etheller.warsmash.units.Element;
+import com.etheller.warsmash.util.ImageUtils;
 import com.etheller.warsmash.util.WarsmashConstants;
 import com.etheller.warsmash.viewer5.handlers.w3x.SplatModel;
 import com.etheller.warsmash.viewer5.handlers.w3x.War3MapViewer;
@@ -41,7 +42,7 @@ public final class RenderUbersplat implements SimulationRenderComponentUbersplat
 			readColor(row, "Start", this.startColor);
 			readColor(row, "Middle", this.middleColor);
 			readColor(row, "End", this.endColor);
-			final String texture = row.getField("Dir") + "\\" + row.getField("file") + ".blp";
+			final String texture = ImageUtils.tableTexturePath(row.getField("Dir"), row.getField("file")) + ".blp";
 			this.model = viewer.terrain.addSingleUberSplat(this.modelKey, texture, state.x, state.y,
 					row.getFieldFloatValue("Scale"));
 		}

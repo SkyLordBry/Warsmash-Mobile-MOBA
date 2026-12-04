@@ -7,7 +7,7 @@ package com.etheller.warsmash.util;
  * leave deletes alone once its context is lost.
  */
 public final class GraphicsContext {
-	private static int generation;
+	private static volatile int generation;
 
 	private GraphicsContext() {
 	}
@@ -15,6 +15,14 @@ public final class GraphicsContext {
 	/** Changes each time the context is lost; GL objects kept across screens are made again when it changed. */
 	public static int generation() {
 		return generation;
+	}
+
+	/**
+	 * On the rendering thread of a new context. Android starts every game in a new activity with a context of its own,
+	 * in the same process, so what was kept from the context of an earlier game would draw from names it never gave.
+	 */
+	public static void contextCreated() {
+		generation++;
 	}
 
 	/** On the rendering thread, once a lost context was replaced: runs the disposal of what the old one held. */

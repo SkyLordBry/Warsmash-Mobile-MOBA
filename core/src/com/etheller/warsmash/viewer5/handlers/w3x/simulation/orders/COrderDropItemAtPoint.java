@@ -7,6 +7,7 @@ import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.CAbility;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.inventory.CAbilityInventory;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.targeting.AbilityPointTarget;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.behaviors.CBehavior;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.util.ExternStringMsgAbilityActivationReceiver;
 
 public class COrderDropItemAtPoint implements COrder {
 	private final int playerIndex;
@@ -64,14 +65,15 @@ public class COrderDropItemAtPoint implements COrder {
 			return caster.pollNextOrderBehavior(game);
 		}
 		final CAbilityInventory ability = (CAbilityInventory) abilityForHandle;
+		final ExternStringMsgAbilityActivationReceiver activation = new ExternStringMsgAbilityActivationReceiver();
 		ability.checkCanUse(game, caster, this.playerIndex, this.orderId, false,
-				this.abilityActivationReceiver.reset());
-		if (this.abilityActivationReceiver.isUseOk()) {
+				activation);
+		if (activation.isUseOk()) {
 			return ability.beginDropItem(game, caster, this.playerIndex, this.orderId, itemToDrop, this.target);
 		}
 		else {
 			game.getCommandErrorListener().showInterfaceError(caster.getPlayerIndex(),
-					this.abilityActivationReceiver.getExternStringKey());
+					activation.getExternStringKey());
 			return caster.pollNextOrderBehavior(game);
 		}
 

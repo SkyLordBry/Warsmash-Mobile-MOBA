@@ -1,5 +1,6 @@
 package com.etheller.warsmash.viewer5.handlers.w3x.rendersim;
 
+import java.util.Locale;
 import com.badlogic.gdx.math.Vector3;
 import com.etheller.warsmash.datasources.DataSource;
 import com.etheller.warsmash.units.DataTable;
@@ -25,14 +26,32 @@ public class RenderItemTypeData extends RenderWidgetTypeData<RenderItemType> {
 		this.miscData = miscData;
 	}
 
+	/**
+	 * While the game goes on, the model of a type first needed is read in the background and its items wait for it
+	 * (see {@link com.etheller.warsmash.viewer5.ModelViewer#setDeferModelLoads}).
+	 */
 	@Override
 	protected RenderItemType createTypeData(War3ID key, GameObject row) {
+		final boolean deferBefore = this.mapViewer.setDeferModelLoadsInGame(true);
+		try {
+			return createTypeDataNow(row);
+		}
+		finally {
+			this.mapViewer.setDeferModelLoadsInGame(deferBefore);
+		}
+	}
+
+	private RenderItemType createTypeDataNow(final GameObject row) {
 		String path = row.getFieldAsString(ITEM_FILE, 0);
 
-		if (path.toLowerCase().endsWith(".mdl") || path.toLowerCase().endsWith(".mdx")) {
+		if (path.toLowerCase(Locale.ROOT).endsWith(".mdl") || path.toLowerCase(Locale.ROOT).endsWith(".mdx")) {
 			path = path.substring(0, path.length() - 4);
 		}
-		final MdxModel model = this.mapViewer.loadModelMdx(path);
+		MdxModel model = this.mapViewer.loadModelMdx(path);
+		if (model == null) {
+			// The item still exists and can be picked up, it is just not seen.
+			model = this.mapViewer.emptyModel();
+		}
 		final MdxModel portraitModel = getPortraitModel(path, model);
 
 		final Element misc = this.miscData.get("Misc");
@@ -48,8 +67,8 @@ public class RenderItemTypeData extends RenderWidgetTypeData<RenderItemType> {
 			final float shadowY = itemShadowY;
 			final float shadowWidth = itemShadowWidth;
 			final float shadowHeight = itemShadowHeight;
-			final String shadowTexture = getShadowTexture(itemShadowFile);
-			if (this.dataSource.has(shadowTexture)) {
+			final String shadowTexture = findShadowTexture(itemShadowFile);
+			if (shadowTexture != null) {
 				renderShadowType = new RenderShadowType(shadowTexture, shadowX, shadowY, shadowWidth, shadowHeight);
 			}
 		}

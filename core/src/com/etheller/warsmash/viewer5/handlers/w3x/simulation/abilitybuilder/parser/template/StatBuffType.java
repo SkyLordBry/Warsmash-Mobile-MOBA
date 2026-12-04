@@ -126,7 +126,7 @@ public enum StatBuffType {
 					return NonStackingStatBuffType.RNGDATK;
 				}
 			}
-			Log.error("ERROR: Tried to convert Attack buff with both melee and range set to false");
+			// Neither melee nor ranged attackers are named: the bonus applies to nothing.
 			return null;
 		default:
 			Log.error("ERROR: Tried to convert non-Attack buff type with wrong function");

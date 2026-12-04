@@ -58,6 +58,24 @@ public final class SessionResources {
 		return resource;
 	}
 
+	/** Disposes a tracked resource before its scope ends, so that the scope neither keeps it nor disposes it again. */
+	public static synchronized void release(final Disposable resource) {
+		if (resource == null) {
+			return;
+		}
+		for (final Scope scope : OPEN) {
+			scope.resources.remove(resource);
+		}
+		resource.dispose();
+	}
+
+	/** Tracks into this scope again, after {@link #end(Scope)}, over the ones open. */
+	public static synchronized void resume(final Scope scope) {
+		if ((scope != null) && !OPEN.contains(scope)) {
+			OPEN.add(scope);
+		}
+	}
+
 	/** Stops tracking into this scope; what it has is kept for its dispose. */
 	public static synchronized void end(final Scope scope) {
 		OPEN.remove(scope);

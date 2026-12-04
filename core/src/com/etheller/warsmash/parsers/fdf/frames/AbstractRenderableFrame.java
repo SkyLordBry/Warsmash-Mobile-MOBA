@@ -5,6 +5,7 @@ import java.util.EnumMap;
 import com.badlogic.gdx.graphics.g2d.BitmapFont;
 import com.badlogic.gdx.graphics.g2d.GlyphLayout;
 import com.badlogic.gdx.graphics.g2d.SpriteBatch;
+import com.badlogic.gdx.math.Matrix4;
 import com.badlogic.gdx.math.Rectangle;
 import com.badlogic.gdx.utils.viewport.Viewport;
 import com.etheller.warsmash.parsers.fdf.GameUI;
@@ -28,6 +29,9 @@ public abstract class AbstractRenderableFrame implements UIFrame {
 	protected String name;
 	protected UIFrame parent;
 	protected boolean visible = true;
+	/** A map script hid the frame: the game keeps showing and hiding it as it likes, and it stays out of sight. */
+	private boolean scriptHidden;
+	private float renderScale = 1f;
 	protected int level;
 	private float renderAlpha = 1f;
 	protected final Rectangle renderBounds = new Rectangle(0, 0, 0, 0); // in libgdx rendering space
@@ -105,6 +109,27 @@ public abstract class AbstractRenderableFrame implements UIFrame {
 
 	public void clearFramePointAssignments() {
 		this.framePointToAssignment.clear();
+	}
+
+	/** Opposite anchors decide the size of a frame; a size given before them does not apply. */
+	public void anchorsDecideSize() {
+		if ((getLeftAnchor() != null) && (getRightAnchor() != null)) {
+			this.assignedWidth = 0;
+		}
+		if ((getTopAnchor() != null) && (getBottomAnchor() != null)) {
+			this.assignedHeight = 0;
+		}
+	}
+
+	/** The width the frame has: its own, else what its left and right points leave between them; 0 when neither. */
+	protected float anchoredWidth(final GameUI gameUI, final Viewport viewport) {
+		if (this.assignedWidth != 0) {
+			return this.assignedWidth;
+		}
+		final FramePointAssignment left = getLeftAnchor();
+		final FramePointAssignment right = getRightAnchor();
+		return (left != null) && (right != null) ? Math.max(0, right.getX(gameUI, viewport) - left.getX(gameUI, viewport))
+				: 0;
 	}
 
 	private FramePointAssignment getLeftAnchor() {
@@ -332,7 +357,197 @@ public abstract class AbstractRenderableFrame implements UIFrame {
 
 	@Override
 	public boolean isVisible() {
-		return this.visible;
+		return this.visible && !this.scriptHidden;
+	}
+
+	public void setScriptHidden(final boolean scriptHidden) {
+		this.scriptHidden = scriptHidden;
+	}
+
+	/**
+	 * A frame made under an owner that keeps no children of its own is held by the root, so the owner's hiding does not
+	 * reach it by the usual way of the owner not drawing its children.
+	 */
+	public boolean isHiddenByAncestor() {
+		for (UIFrame ancestor = this.parent; ancestor != null; ancestor = ancestor.getParent()) {
+			if (!ancestor.isVisible()) {
+				return true;
+			}
+		}
+		return false;
+	}
+
+	public boolean isScriptHidden() {
+		return this.scriptHidden;
+	}
+
+	/**
+	 * Draws the frame and what it holds enlarged about the point it is placed by, or about its center when more points
+	 * place it; input finds it where it is drawn.
+	 */
+	public void setRenderScale(final float renderScale) {
+		this.renderScale = renderScale;
+	}
+
+	public float getRenderScale() {
+		return this.renderScale;
+	}
+
+	/**
+	 * The point a scale leaves in place: a frame placed by a single point keeps that point where it was put (a text
+	 * hung by its top from an icon stays under the icon), any other frame keeps its center.
+	 */
+	public float getScalePivotX() {
+		return this.renderBounds.x + (this.renderBounds.width * pivotFraction(true));
+	}
+
+	public float getScalePivotY() {
+		return this.renderBounds.y + (this.renderBounds.height * pivotFraction(false));
+	}
+
+	private float pivotFraction(final boolean horizontal) {
+		if (this.framePointToAssignment.size() != 1) {
+			return 0.5f;
+		}
+		switch (this.framePointToAssignment.keySet().iterator().next()) {
+		case TOPLEFT:
+			return horizontal ? 0 : 1;
+		case TOP:
+			return horizontal ? 0.5f : 1;
+		case TOPRIGHT:
+			return 1;
+		case LEFT:
+			return horizontal ? 0 : 0.5f;
+		case RIGHT:
+			return horizontal ? 1 : 0.5f;
+		case BOTTOMLEFT:
+			return 0;
+		case BOTTOM:
+			return horizontal ? 0.5f : 0;
+		case BOTTOMRIGHT:
+			return horizontal ? 1 : 0;
+		default:
+			return 0.5f;
+		}
+	}
+
+	/** The point of the frame's parent that lands on a point of the screen once this frame's scale is undone. */
+	public static float localX(final UIFrame frame, final float x) {
+		if ((frame instanceof AbstractRenderableFrame) && (((AbstractRenderableFrame) frame).renderScale != 1f)) {
+			final AbstractRenderableFrame scaled = (AbstractRenderableFrame) frame;
+			final float center = scaled.getScalePivotX();
+			return center + ((x - center) / scaled.renderScale);
+		}
+		return x;
+	}
+
+	public static float localY(final UIFrame frame, final float y) {
+		if ((frame instanceof AbstractRenderableFrame) && (((AbstractRenderableFrame) frame).renderScale != 1f)) {
+			final AbstractRenderableFrame scaled = (AbstractRenderableFrame) frame;
+			final float center = scaled.getScalePivotY();
+			return center + ((y - center) / scaled.renderScale);
+		}
+		return y;
+	}
+
+	/**
+	 * A frame that has a scale of its own and sits on the screen, or on frames that do, is drawn at that scale alone:
+	 * the scale of the frames it is a child of does not shrink it again.
+	 */
+	boolean ignoresAncestorScale() {
+		return ignoresAncestorScale(0);
+	}
+
+	private boolean ignoresAncestorScale(final int depth) {
+		if ((this.renderScale == 1f) || (depth > 8) || this.framePointToAssignment.isEmpty()) {
+			return false;
+		}
+		for (final FramePointAssignment assignment : this.framePointToAssignment.values()) {
+			if (!(assignment instanceof SetPoint)) {
+				return false;
+			}
+			final UIFrame other = ((SetPoint) assignment).getOther();
+			if ((other == null) || (other.getParent() == null)) {
+				continue;
+			}
+			if (!((other instanceof AbstractRenderableFrame)
+					&& ((AbstractRenderableFrame) other).ignoresAncestorScale(depth + 1))) {
+				return false;
+			}
+		}
+		return true;
+	}
+
+	/** The frames above one that is drawn at its own scale alone are already off the matrix its children get. */
+	private static boolean stopsScaleChain(final UIFrame frame) {
+		return (frame instanceof AbstractRenderableFrame) && ((AbstractRenderableFrame) frame).ignoresAncestorScale();
+	}
+
+	private boolean hasScaledAncestor() {
+		for (UIFrame ancestor = this.parent; ancestor != null; ancestor = ancestor.getParent()) {
+			if ((ancestor instanceof AbstractRenderableFrame)
+					&& (((AbstractRenderableFrame) ancestor).renderScale != 1f)) {
+				return true;
+			}
+			if (stopsScaleChain(ancestor)) {
+				break;
+			}
+		}
+		return false;
+	}
+
+	/** The batch's matrix once the scales of the frames this one sits in are taken off again. */
+	private void undoAncestorScales(final Matrix4 matrix) {
+		for (UIFrame ancestor = this.parent; ancestor != null; ancestor = ancestor.getParent()) {
+			if ((ancestor instanceof AbstractRenderableFrame)
+					&& (((AbstractRenderableFrame) ancestor).renderScale != 1f)) {
+				final AbstractRenderableFrame scaled = (AbstractRenderableFrame) ancestor;
+				final float centerX = scaled.getScalePivotX();
+				final float centerY = scaled.getScalePivotY();
+				matrix.translate(centerX, centerY, 0).scale(1f / scaled.renderScale, 1f / scaled.renderScale, 1f)
+						.translate(-centerX, -centerY, 0);
+			}
+			if (stopsScaleChain(ancestor)) {
+				break;
+			}
+		}
+	}
+
+	/** A point the parent received, as the child takes it; inverse of what the drawing does to the child. */
+	public static float childX(final UIFrame parent, final UIFrame child, final float x) {
+		float result = x;
+		if ((child instanceof AbstractRenderableFrame) && ((AbstractRenderableFrame) child).ignoresAncestorScale()) {
+			for (UIFrame frame = parent; frame != null; frame = frame.getParent()) {
+				if ((frame instanceof AbstractRenderableFrame)
+						&& (((AbstractRenderableFrame) frame).renderScale != 1f)) {
+					final AbstractRenderableFrame scaled = (AbstractRenderableFrame) frame;
+					final float center = scaled.getScalePivotX();
+					result = center + ((result - center) * scaled.renderScale);
+				}
+				if (stopsScaleChain(frame)) {
+					break;
+				}
+			}
+		}
+		return localX(child, result);
+	}
+
+	public static float childY(final UIFrame parent, final UIFrame child, final float y) {
+		float result = y;
+		if ((child instanceof AbstractRenderableFrame) && ((AbstractRenderableFrame) child).ignoresAncestorScale()) {
+			for (UIFrame frame = parent; frame != null; frame = frame.getParent()) {
+				if ((frame instanceof AbstractRenderableFrame)
+						&& (((AbstractRenderableFrame) frame).renderScale != 1f)) {
+					final AbstractRenderableFrame scaled = (AbstractRenderableFrame) frame;
+					final float center = scaled.getScalePivotY();
+					result = center + ((result - center) * scaled.renderScale);
+				}
+				if (stopsScaleChain(frame)) {
+					break;
+				}
+			}
+		}
+		return localY(child, result);
 	}
 
 	public int getLevel() {
@@ -350,20 +565,50 @@ public abstract class AbstractRenderableFrame implements UIFrame {
 
 	@Override
 	public final void render(final SpriteBatch batch, final BitmapFont font20, final GlyphLayout glyphLayout) {
-		if (this.visible) {
-			if ((this.renderAlpha < 1f) && (batch instanceof FadingSpriteBatch)) {
-				if (this.renderAlpha <= 0f) {
-					return;
-				}
-				final FadingSpriteBatch fadingBatch = (FadingSpriteBatch) batch;
-				final float outerAlpha = fadingBatch.getAlphaScale();
-				fadingBatch.setAlphaScale(outerAlpha * this.renderAlpha);
-				internalRender(batch, font20, glyphLayout);
-				fadingBatch.setAlphaScale(outerAlpha);
+		if (this.visible && !this.scriptHidden && !isHiddenByAncestor()) {
+			final boolean detached = ignoresAncestorScale() && hasScaledAncestor();
+			final Matrix4 attached = detached ? new Matrix4(batch.getTransformMatrix()) : null;
+			if (detached) {
+				final Matrix4 own = new Matrix4(attached);
+				undoAncestorScales(own);
+				batch.setTransformMatrix(own);
+			}
+			if (this.renderScale != 1f) {
+				renderScaled(batch, font20, glyphLayout);
 			}
 			else {
-				internalRender(batch, font20, glyphLayout);
+				renderFaded(batch, font20, glyphLayout);
 			}
+			if (detached) {
+				batch.setTransformMatrix(attached);
+			}
+		}
+	}
+
+	private void renderScaled(final SpriteBatch batch, final BitmapFont font20, final GlyphLayout glyphLayout) {
+		final float centerX = getScalePivotX();
+		final float centerY = getScalePivotY();
+		final Matrix4 outer = new Matrix4(batch.getTransformMatrix());
+		final Matrix4 scaled = new Matrix4(outer).translate(centerX, centerY, 0).scale(this.renderScale,
+				this.renderScale, 1f).translate(-centerX, -centerY, 0);
+		batch.setTransformMatrix(scaled);
+		renderFaded(batch, font20, glyphLayout);
+		batch.setTransformMatrix(outer);
+	}
+
+	private void renderFaded(final SpriteBatch batch, final BitmapFont font20, final GlyphLayout glyphLayout) {
+		if ((this.renderAlpha < 1f) && (batch instanceof FadingSpriteBatch)) {
+			if (this.renderAlpha <= 0f) {
+				return;
+			}
+			final FadingSpriteBatch fadingBatch = (FadingSpriteBatch) batch;
+			final float outerAlpha = fadingBatch.getAlphaScale();
+			fadingBatch.setAlphaScale(outerAlpha * this.renderAlpha);
+			internalRender(batch, font20, glyphLayout);
+			fadingBatch.setAlphaScale(outerAlpha);
+		}
+		else {
+			internalRender(batch, font20, glyphLayout);
 		}
 	}
 
@@ -390,7 +635,7 @@ public abstract class AbstractRenderableFrame implements UIFrame {
 
 	@Override
 	public boolean isVisibleOnScreen() {
-		boolean visibleOnScreen = this.visible;
+		boolean visibleOnScreen = isVisible();
 		UIFrame ancestor = this.parent;
 		while (visibleOnScreen && (ancestor != null)) {
 			visibleOnScreen &= ancestor.isVisible();

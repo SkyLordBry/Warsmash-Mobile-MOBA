@@ -5,6 +5,7 @@ import java.io.InputStream;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.nio.IntBuffer;
+import java.util.Locale;
 
 import com.badlogic.gdx.Gdx;
 import com.badlogic.gdx.InputProcessor;
@@ -242,45 +243,11 @@ public class WarsmashGdxFDFTestRenderScreen implements InputProcessor, Screen, S
 		this.uiScene.camera.ortho(uiSceneX, uiSceneWidth + uiSceneX, uiSceneY, uiSceneHeight + uiSceneY, -1024f, 1024);
 	}
 
-	private void makeDruidSquare(final Scene scene) {
-		final MdxModel model2 = (MdxModel) this.viewer.load("units\\nightelf\\druidoftheclaw\\druidoftheclaw.mdx",
-				new PathSolver() {
-					@Override
-					public SolvedPath solve(final String src, final Object solverParams) {
-						return new SolvedPath(src, src.substring(src.lastIndexOf('.')), true);
-					}
-				}, null);
-		makePerfectSquare(scene, model2, 15);
-	}
-
-	private void singleAcolyteScene(final Scene scene) {
-		final MdxModel model2 = (MdxModel) this.viewer.load("units\\undead\\acolyte\\acolyte.mdx", new PathSolver() {
-			@Override
-			public SolvedPath solve(final String src, final Object solverParams) {
-				return new SolvedPath(src, src.substring(src.lastIndexOf('.')), true);
-			}
-		}, null);
-
-		final MdxComplexInstance instance3 = (MdxComplexInstance) model2.addInstance(0);
-
-		instance3.setScene(scene);
-
-		int animIndex = 0;
-		for (final Sequence s : model2.getSequences()) {
-			if (s.getName().toLowerCase().startsWith("stand work")) {
-				animIndex = model2.getSequences().indexOf(s);
-			}
-		}
-		instance3.setSequence(animIndex);
-
-		instance3.setSequenceLoopMode(SequenceLoopMode.ALWAYS_LOOP);
-	}
-
 	private void singleModelScene(final Scene scene, final String path, final String animName) {
 		final MdxModel model2 = War3MapViewer.loadModelMdx(this.viewer.dataSource, this.viewer, path, new PathSolver() {
 			@Override
 			public SolvedPath solve(final String src, final Object solverParams) {
-				return new SolvedPath(src, src.substring(src.lastIndexOf('.')), true);
+				return new SolvedPath(src, src.substring(src.lastIndexOf('.')));
 			}
 		}, null);
 
@@ -290,7 +257,7 @@ public class WarsmashGdxFDFTestRenderScreen implements InputProcessor, Screen, S
 
 		int animIndex = 0;
 		for (final Sequence s : model2.getSequences()) {
-			if (s.getName().toLowerCase().startsWith(animName)) {
+			if (s.getName().toLowerCase(Locale.ROOT).startsWith(animName)) {
 				animIndex = model2.getSequences().indexOf(s);
 				break;
 			}
@@ -331,166 +298,6 @@ public class WarsmashGdxFDFTestRenderScreen implements InputProcessor, Screen, S
 			this.scene.fogSettings.end = fogSettings.end;
 		}
 
-	}
-
-	private void acolytesHarvestingScene(final Scene scene) {
-
-		final MdxModel acolyteModel = (MdxModel) this.viewer.load("units\\undead\\acolyte\\acolyte.mdx",
-				new PathSolver() {
-					@Override
-					public SolvedPath solve(final String src, final Object solverParams) {
-						return new SolvedPath(src, src.substring(src.lastIndexOf('.')), true);
-					}
-				}, null);
-		final MdxModel mineEffectModel = (MdxModel) this.viewer
-				.load("abilities\\spells\\undead\\undeadmine\\undeadminecircle.mdx", new PathSolver() {
-					@Override
-					public SolvedPath solve(final String src, final Object solverParams) {
-						return new SolvedPath(src, src.substring(src.lastIndexOf('.')), true);
-					}
-				}, null);
-		for (int i = 0; i < 5; i++) {
-			final MdxComplexInstance acolyteInstance = (MdxComplexInstance) acolyteModel.addInstance(0);
-
-			acolyteInstance.setScene(scene);
-
-			int animIndex = i % acolyteModel.getSequences().size();
-			for (final Sequence s : acolyteModel.getSequences()) {
-				if (s.getName().toLowerCase().startsWith("stand work")) {
-					animIndex = acolyteModel.getSequences().indexOf(s);
-				}
-			}
-			acolyteInstance.setSequence(animIndex);
-
-			acolyteInstance.setSequenceLoopMode(SequenceLoopMode.ALWAYS_LOOP);
-
-			final double angle = ((Math.PI * 2) / 5) * i;
-			acolyteInstance.localLocation.x = (float) Math.cos(angle) * 256;
-			acolyteInstance.localLocation.y = (float) Math.sin(angle) * 256;
-			acolyteInstance.localRotation.setFromAxisRad(0, 0, 1, (float) (angle + Math.PI));
-
-			final MdxComplexInstance effectInstance = (MdxComplexInstance) mineEffectModel.addInstance(0);
-
-			effectInstance.setScene(scene);
-
-			effectInstance.setSequence(1);
-
-			effectInstance.setSequenceLoopMode(SequenceLoopMode.ALWAYS_LOOP);
-			effectInstance.localLocation.x = (float) Math.cos(angle) * 256;
-			effectInstance.localLocation.y = (float) Math.sin(angle) * 256;
-			effectInstance.localRotation.setFromAxisRad(0, 0, 1, (float) angle);
-
-		}
-		final MdxModel mineModel = (MdxModel) this.viewer.load("buildings\\undead\\hauntedmine\\hauntedmine.mdx",
-				new PathSolver() {
-					@Override
-					public SolvedPath solve(final String src, final Object solverParams) {
-						return new SolvedPath(src, src.substring(src.lastIndexOf('.')), true);
-					}
-				}, null);
-		final MdxComplexInstance mineInstance = (MdxComplexInstance) mineModel.addInstance(0);
-
-		mineInstance.setScene(scene);
-
-		mineInstance.setSequence(2);
-
-		mineInstance.setSequenceLoopMode(SequenceLoopMode.ALWAYS_LOOP);
-	}
-
-	private void acolytesHarvestingSceneJoke2(final Scene scene) {
-
-		final MdxModel acolyteModel = (MdxModel) this.viewer.load("units\\undead\\acolyte\\acolyte.mdx",
-				new PathSolver() {
-					@Override
-					public SolvedPath solve(final String src, final Object solverParams) {
-						return new SolvedPath(src, src.substring(src.lastIndexOf('.')), true);
-					}
-				}, null);
-		final MdxModel mineEffectModel = (MdxModel) this.viewer
-				.load("abilities\\spells\\undead\\undeadmine\\undeadminecircle.mdx", new PathSolver() {
-					@Override
-					public SolvedPath solve(final String src, final Object solverParams) {
-						return new SolvedPath(src, src.substring(src.lastIndexOf('.')), true);
-					}
-				}, null);
-		for (int i = 0; i < 5; i++) {
-			final MdxComplexInstance acolyteInstance = (MdxComplexInstance) acolyteModel.addInstance(0);
-
-			acolyteInstance.setScene(scene);
-
-			int animIndex = i % acolyteModel.getSequences().size();
-			for (final Sequence s : acolyteModel.getSequences()) {
-				if (s.getName().toLowerCase().startsWith("stand work")) {
-					animIndex = acolyteModel.getSequences().indexOf(s);
-				}
-			}
-			acolyteInstance.setSequence(animIndex);
-
-			acolyteInstance.setSequenceLoopMode(SequenceLoopMode.ALWAYS_LOOP);
-
-			final double angle = ((Math.PI * 2) / 5) * i;
-			acolyteInstance.localLocation.x = (float) Math.cos(angle) * 256;
-			acolyteInstance.localLocation.y = (float) Math.sin(angle) * 256;
-			acolyteInstance.localRotation.setFromAxisRad(0, 0, 1, (float) (angle + Math.PI));
-
-			final MdxComplexInstance effectInstance = (MdxComplexInstance) mineEffectModel.addInstance(0);
-
-			effectInstance.setScene(scene);
-
-			effectInstance.setSequence(1);
-
-			effectInstance.setSequenceLoopMode(SequenceLoopMode.ALWAYS_LOOP);
-			effectInstance.localLocation.x = (float) Math.cos(angle) * 256;
-			effectInstance.localLocation.y = (float) Math.sin(angle) * 256;
-			effectInstance.localRotation.setFromAxisRad(0, 0, 1, (float) angle);
-
-		}
-		final MdxModel mineModel = (MdxModel) this.viewer.load("units\\orc\\spiritwolf\\spiritwolf.mdx",
-				new PathSolver() {
-					@Override
-					public SolvedPath solve(final String src, final Object solverParams) {
-						return new SolvedPath(src, src.substring(src.lastIndexOf('.')), true);
-					}
-				}, null);
-		final MdxComplexInstance mineInstance = (MdxComplexInstance) mineModel.addInstance(0);
-
-		mineInstance.setScene(scene);
-
-		mineInstance.setSequence(0);
-		mineInstance.localScale.x = 2;
-		mineInstance.localScale.y = 2;
-		mineInstance.localScale.z = 2;
-
-		mineInstance.setSequenceLoopMode(SequenceLoopMode.ALWAYS_LOOP);
-		final MdxModel mineModel2 = (MdxModel) this.viewer
-				.load("abilities\\spells\\undead\\unsummon\\unsummontarget.mdx", new PathSolver() {
-					@Override
-					public SolvedPath solve(final String src, final Object solverParams) {
-						return new SolvedPath(src, src.substring(src.lastIndexOf('.')), true);
-					}
-				}, null);
-		final MdxComplexInstance mineInstance2 = (MdxComplexInstance) mineModel2.addInstance(0);
-
-		mineInstance2.setScene(scene);
-
-		mineInstance2.setSequence(0);
-
-		mineInstance2.setSequenceLoopMode(SequenceLoopMode.ALWAYS_LOOP);
-	}
-
-	private void makeFourHundred(final Scene scene, final MdxModel model2) {
-		for (int i = 0; i < 400; i++) {
-			final MdxComplexInstance instance3 = (MdxComplexInstance) model2.addInstance(0);
-			instance3.localLocation.x = ((i % 20) - 10) * 128;
-			instance3.localLocation.y = ((i / 20) - 10) * 128;
-
-			instance3.setScene(scene);
-
-			final int animIndex = i % model2.getSequences().size();
-			instance3.setSequence(animIndex);
-
-			instance3.setSequenceLoopMode(SequenceLoopMode.ALWAYS_LOOP);
-		}
 	}
 
 	private void makePerfectSquare(final Scene scene, final MdxModel model2, final int n) {

@@ -49,6 +49,18 @@ public class FrameDefinitionVisitor extends FDFBaseVisitor<FrameDefinition> {
 		return null;
 	}
 
+	// A frame that inherits a template the loaded files do not define is built from its own fields alone.
+	private void inheritFromTemplate(final FrameDefinition frameDefinition, final String parent,
+			final boolean withChildren) {
+		final FrameDefinition inheritParent = this.templates.getFrame(parent);
+		if (inheritParent == null) {
+			System.err.println("FDF: \"" + frameDefinition.getName() + "\" inherits \"" + parent
+					+ "\", which is not defined; its own fields only");
+			return;
+		}
+		frameDefinition.inheritFrom(inheritParent, withChildren);
+	}
+
 	private String unquote(String includeFilePath) {
 		includeFilePath = includeFilePath.substring(1, includeFilePath.length() - 1);
 		return includeFilePath;
@@ -74,12 +86,7 @@ public class FrameDefinitionVisitor extends FDFBaseVisitor<FrameDefinition> {
 		final String parent = unquote(ctx.STRING_LITERAL(2).getText());
 		final FrameDefinition frameDefinition = new FrameDefinition(FrameClass.Frame, type, name);
 		// INHERITS
-		final FrameDefinition inheritParent = this.templates.getFrame(parent);
-		if (inheritParent == null) {
-			throw new IllegalStateException(
-					"\"" + name + "\" cannot inherit from \"" + parent + "\" because it does not exist!");
-		}
-		frameDefinition.inheritFrom(inheritParent, false);
+		inheritFromTemplate(frameDefinition, parent, false);
 
 		final FrameDefinitionFieldVisitor fieldVisitor = new FrameDefinitionFieldVisitor(frameDefinition, this);
 		for (final Frame_elementContext element : ctx.frame_element()) {
@@ -97,12 +104,7 @@ public class FrameDefinitionVisitor extends FDFBaseVisitor<FrameDefinition> {
 		final String parent = unquote(ctx.STRING_LITERAL(2).getText());
 		final FrameDefinition frameDefinition = new FrameDefinition(FrameClass.Frame, type, name);
 		// INHERITS
-		final FrameDefinition inheritParent = this.templates.getFrame(parent);
-		if (inheritParent == null) {
-			throw new IllegalStateException(
-					"\"" + name + "\" cannot inherit from \"" + parent + "\" because it does not exist!");
-		}
-		frameDefinition.inheritFrom(inheritParent, true);
+		inheritFromTemplate(frameDefinition, parent, true);
 
 		final FrameDefinitionFieldVisitor fieldVisitor = new FrameDefinitionFieldVisitor(frameDefinition, this);
 		for (final Frame_elementContext element : ctx.frame_element()) {
@@ -129,12 +131,7 @@ public class FrameDefinitionVisitor extends FDFBaseVisitor<FrameDefinition> {
 		final FrameClass frameClass = FrameClass.valueOf(ctx.frame_type_qualifier().getText());
 		final FrameDefinition frameDefinition = new FrameDefinition(frameClass, null, null);
 		// INHERITS
-		final FrameDefinition inheritParent = this.templates.getFrame(parent);
-		if (inheritParent == null) {
-			throw new IllegalStateException(
-					"" + frameClass + " cannot inherit from \"" + parent + "\" because it does not exist!");
-		}
-		frameDefinition.inheritFrom(inheritParent, false);
+		inheritFromTemplate(frameDefinition, parent, false);
 
 		final FrameDefinitionFieldVisitor fieldVisitor = new FrameDefinitionFieldVisitor(frameDefinition, this);
 		for (final Frame_elementContext element : ctx.frame_element()) {
@@ -150,12 +147,7 @@ public class FrameDefinitionVisitor extends FDFBaseVisitor<FrameDefinition> {
 		final FrameClass frameClass = FrameClass.valueOf(ctx.frame_type_qualifier().getText());
 		final FrameDefinition frameDefinition = new FrameDefinition(frameClass, null, null);
 		// INHERITS
-		final FrameDefinition inheritParent = this.templates.getFrame(parent);
-		if (inheritParent == null) {
-			throw new IllegalStateException(
-					"" + frameClass + " cannot inherit from \"" + parent + "\" because it does not exist!");
-		}
-		frameDefinition.inheritFrom(inheritParent, true);
+		inheritFromTemplate(frameDefinition, parent, true);
 
 		final FrameDefinitionFieldVisitor fieldVisitor = new FrameDefinitionFieldVisitor(frameDefinition, this);
 		for (final Frame_elementContext element : ctx.frame_element()) {
@@ -184,12 +176,7 @@ public class FrameDefinitionVisitor extends FDFBaseVisitor<FrameDefinition> {
 		final FrameDefinition frameDefinition = new FrameDefinition(
 				FrameClass.valueOf(ctx.frame_type_qualifier().getText()), null, name);
 		// INHERITS
-		final FrameDefinition inheritParent = this.templates.getFrame(parent);
-		if (inheritParent == null) {
-			throw new IllegalStateException(
-					"\"" + name + "\" cannot inherit from \"" + parent + "\" because it does not exist!");
-		}
-		frameDefinition.inheritFrom(inheritParent, false);
+		inheritFromTemplate(frameDefinition, parent, false);
 
 		final FrameDefinitionFieldVisitor fieldVisitor = new FrameDefinitionFieldVisitor(frameDefinition, this);
 		for (final Frame_elementContext element : ctx.frame_element()) {
@@ -206,12 +193,7 @@ public class FrameDefinitionVisitor extends FDFBaseVisitor<FrameDefinition> {
 		final FrameDefinition frameDefinition = new FrameDefinition(
 				FrameClass.valueOf(ctx.frame_type_qualifier().getText()), null, name);
 		// INHERITS
-		final FrameDefinition inheritParent = this.templates.getFrame(parent);
-		if (inheritParent == null) {
-			throw new IllegalStateException(
-					"\"" + name + "\" cannot inherit from \"" + parent + "\" because it does not exist!");
-		}
-		frameDefinition.inheritFrom(inheritParent, true);
+		inheritFromTemplate(frameDefinition, parent, true);
 
 		final FrameDefinitionFieldVisitor fieldVisitor = new FrameDefinitionFieldVisitor(frameDefinition, this);
 		for (final Frame_elementContext element : ctx.frame_element()) {

@@ -4,6 +4,7 @@ import java.io.File;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Set;
 
 import com.badlogic.gdx.graphics.Color;
@@ -91,10 +92,7 @@ public class MapListContainer {
 
 	private List<AbstractListItemProperty> openedMaps() {
 		final List<AbstractListItemProperty> items = new ArrayList<>();
-		for (final String file : this.dataSource.getListfile()) {
-			if (!isListedMap(file)) {
-				continue;
-			}
+		for (final String file : this.dataSource.getListfile(LISTED_MAPS)) {
 			try {
 				items.add(AbstractListItemProperty.createFromType(file, ListItemEnum.ITEM_MAP, this.rootFrame,
 						this.dataSource));
@@ -132,8 +130,10 @@ public class MapListContainer {
 		}
 	}
 
-	private static String reasonText(final MapListCache.Problem problem) {
-		return problem == MapListCache.Problem.UNREADABLE ? "not a map file or damaged" : "no map information";
+	private String reasonText(final MapListCache.Problem problem) {
+		return problem == MapListCache.Problem.UNREADABLE
+				? this.rootFrame.smashString("SMASH_MAP_UNREADABLE", "not a map file or damaged")
+				: this.rootFrame.smashString("SMASH_MAP_NO_INFORMATION", "no map information");
 	}
 
 	/** Whether the list shows the map only to say it cannot be read, so that it cannot be started. */
@@ -152,14 +152,28 @@ public class MapListContainer {
 	 * maps.
 	 */
 	public static boolean isListedMap(final String file) {
-		final String lower = file.toLowerCase().replace('/', '\\');
+		if (!hasMapExtension(file)) {
+			return false;
+		}
+		final String lower = file.toLowerCase(Locale.ROOT).replace('/', '\\');
 		return (lower.endsWith(".w3x") || lower.endsWith(".w3m"))
 				&& ((!lower.contains("\\")) || lower.startsWith("maps\\")) && !isTestMap(lower);
 	}
 
+	/** {@link #isListedMap} as a filter of listed paths. */
+	public static final DataSource.PathFilter LISTED_MAPS = (path, from) -> ((path.length() - from) >= 4)
+			&& hasMapExtension(path) && isListedMap(from == 0 ? path : path.substring(from));
+
+	/** The cheap part of {@link #isListedMap}, which every path of the game data goes through. */
+	private static boolean hasMapExtension(final String file) {
+		final int length = file.length();
+		return (length >= 4) && (file.charAt(length - 4) == '.')
+				&& (file.regionMatches(true, length - 3, "w3x", 0, 3) || file.regionMatches(true, length - 3, "w3m", 0, 3));
+	}
+
 	/** Whether a file lies in a folder of test maps, at any depth. */
 	public static boolean isTestMap(final String file) {
-		final String[] parts = file.toLowerCase().replace('/', '\\').split("\\\\");
+		final String[] parts = file.toLowerCase(Locale.ROOT).replace('/', '\\').split("\\\\");
 		for (int i = 0; i < (parts.length - 1); i++) {
 			for (final String folder : TEST_MAP_FOLDERS) {
 				if (parts[i].equals(folder)) {

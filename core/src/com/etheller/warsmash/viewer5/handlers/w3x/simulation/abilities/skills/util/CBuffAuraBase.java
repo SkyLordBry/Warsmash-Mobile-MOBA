@@ -20,6 +20,7 @@ public abstract class CBuffAuraBase extends AbstractCBuff {
 	private CUnit auraSourceUnit;
 	private CAbilityAuraBase auraSourceAbility;
 	private int nextCheckTick = 0;
+	private int checksSinceSourceGone = 0;
 
 	public CBuffAuraBase(final int handleId, final War3ID code, final War3ID alias) {
 		super(handleId, code, alias);
@@ -53,8 +54,21 @@ public abstract class CBuffAuraBase extends AbstractCBuff {
 	public void onTick(final CSimulation game, final CUnit unit) {
 		final int gameTurnTick = game.getGameTurnTick();
 		if (gameTurnTick >= this.nextCheckTick) {
-			if (!this.auraSourceUnit.canReach(unit, this.auraSourceAbility.getAreaOfEffect())) {
+			// Measured on 1.29 (auras of the ability templates): after the source's death or removal the units around
+			// it keep the buff until the second check after it. A source that lost the aura, or a unit out of range,
+			// no longer renews it at once.
+			if (this.auraSourceUnit.isDead() || this.auraSourceUnit.isRemovedFromGame()) {
+				this.checksSinceSourceGone++;
+				if (this.checksSinceSourceGone >= 2) {
+					unit.remove(game, this);
+				}
+			}
+			else if (!this.auraSourceUnit.getAbilities().contains(this.auraSourceAbility)
+					|| !this.auraSourceUnit.canReach(unit, this.auraSourceAbility.getAreaOfEffect())) {
 				unit.remove(game, this);
+			}
+			else {
+				this.checksSinceSourceGone = 0;
 			}
 			this.nextCheckTick = gameTurnTick + AURA_BUFF_DECAY_TIME_TICKS;
 		}

@@ -23,11 +23,11 @@ public class MdlxEventObject extends MdlxGenericObject {
 
 		reader.readInt32(); // KEVT skipped
 
-		final long count = reader.readUInt32();
+		final int count = reader.readCount(4);
 
 		this.globalSequenceId = reader.readInt32();
 
-		this.keyFrames = new long[(int) count];
+		this.keyFrames = new long[count];
 
 		for (int i = 0; i < count; i++) {
 			this.keyFrames[i] = reader.readInt32();

@@ -41,7 +41,13 @@ public final class CrashReport {
 		public String renderer;
 		public String graphics;
 		public String map;
+		/** What the system and the process held at the last moments before, one line each; see the Android app's memory notes. */
+		public String memory;
 		public List<String> log;
+		/** Set when the system ended the process without an exception: what Android recorded about that exit. */
+		public String exit;
+		/** The system's trace of that exit (a native crash or an application-not-responding), if it kept one. */
+		public String exitTrace;
 	}
 
 	private CrashReport() {
@@ -53,8 +59,17 @@ public final class CrashReport {
 	}
 
 	public static boolean isCrashLog(final String name) {
-		return (name != null) && name.startsWith(PREFIX) && name.endsWith(SUFFIX) && (name.indexOf('/') < 0)
-				&& (name.indexOf('\\') < 0) && (name.length() > (PREFIX.length() + SUFFIX.length()));
+		return isPlainName(name, PREFIX);
+	}
+
+	/** Every file the share provider may serve as a text file. */
+	public static boolean isShareable(final String name) {
+		return isCrashLog(name);
+	}
+
+	private static boolean isPlainName(final String name, final String prefix) {
+		return (name != null) && name.startsWith(prefix) && name.endsWith(SUFFIX) && (name.indexOf('/') < 0)
+				&& (name.indexOf('\\') < 0) && (name.length() > (prefix.length() + SUFFIX.length()));
 	}
 
 	/** The names that go once only the newest {@code keep} crash logs may stay; other files are never listed. */
@@ -109,6 +124,17 @@ public final class CrashReport {
 		line(out, "Graphics", details.graphics);
 		line(out, "Map", details.map);
 		line(out, "Thread", details.thread);
+		if ((details.memory != null) && !details.memory.isEmpty()) {
+			out.append("\nMemory (newest last)\n").append(details.memory).append('\n');
+		}
+		if (details.exit != null) {
+			out.append("\nProcess exit (no exception was caught; the system ended the process)\n");
+			out.append(details.exit).append('\n');
+			if ((details.exitTrace != null) && !details.exitTrace.isEmpty()) {
+				out.append("\nSystem trace of the exit\n").append(details.exitTrace).append('\n');
+			}
+			return out.toString();
+		}
 		out.append("\nError\n");
 		out.append(trace(details.error)).append('\n');
 		if ((details.lastLogged != null) || (details.lastLoggedMessage != null)) {
@@ -130,11 +156,47 @@ public final class CrashReport {
 		return out.toString();
 	}
 
+	/**
+	 * The text of a system trace: plain text as it is, a binary one (a native crash from Android 12 on is a protocol
+	 * buffer) as the runs of readable characters in it.
+	 */
+	public static String traceText(final byte[] bytes, final int length) {
+		boolean binary = false;
+		for (int i = 0; i < Math.min(length, 512); i++) {
+			if (bytes[i] == 0) {
+				binary = true;
+				break;
+			}
+		}
+		if (!binary) {
+			return new String(bytes, 0, length, java.nio.charset.StandardCharsets.UTF_8);
+		}
+		final StringBuilder out = new StringBuilder();
+		int start = -1;
+		for (int i = 0; i <= length; i++) {
+			final boolean readable = (i < length) && (((bytes[i] >= 32) && (bytes[i] < 127)) || (bytes[i] == '\t'));
+			if (readable) {
+				if (start < 0) {
+					start = i;
+				}
+			}
+			else if (start >= 0) {
+				if ((i - start) >= 4) {
+					out.append(new String(bytes, start, i - start, java.nio.charset.StandardCharsets.US_ASCII))
+							.append('\n');
+				}
+				start = -1;
+			}
+		}
+		return out.toString();
+	}
+
 	private static void line(final StringBuilder out, final String name, final String value) {
 		out.append(name).append(": ").append((value == null) || value.isEmpty() ? "unknown" : value).append('\n');
 	}
 
-	private static String trace(final Throwable error) {
+	/** The exception with its causes and stack, as Java prints it. */
+	public static String trace(final Throwable error) {
 		if (error == null) {
 			return "none";
 		}

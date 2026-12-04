@@ -1,18 +1,25 @@
 package com.etheller.warsmash.viewer5;
 
-import java.util.ArrayList;
-import java.util.List;
-
 import com.badlogic.gdx.math.Matrix4;
 import com.badlogic.gdx.math.Quaternion;
 import com.badlogic.gdx.math.Vector3;
-import com.etheller.warsmash.util.Descriptor;
 import com.etheller.warsmash.util.RenderMathUtils;
 
 public abstract class Node extends GenericNode {
 	protected static final Vector3 locationHeap = new Vector3();
 	protected static final Quaternion rotationHeap = new Quaternion();
 	protected static final Vector3 scalingHeap = new Vector3();
+	protected static final Quaternion inverseRotationHeap = new Quaternion();
+	protected static final Vector3 inverseScaleHeap = new Vector3();
+	private static final float[] previousWorldHeap = new float[16 + 4 + 3];
+	// The local matrix is only a step to the world matrix, made and used in one call: tens of thousands of model
+	// instances kept one each.
+	private static final Matrix4 localMatrixHeap = new Matrix4();
+
+	public Vector3 worldLocation;
+	public Quaternion worldRotation;
+	public Vector3 worldScale;
+	public Matrix4 worldMatrix;
 
 	public Node() {
 		this.pivot = new Vector3();
@@ -22,13 +29,8 @@ public abstract class Node extends GenericNode {
 		this.worldLocation = new Vector3();
 		this.worldRotation = new Quaternion();
 		this.worldScale = new Vector3(1, 1, 1);
-		this.inverseWorldLocation = new Vector3();
-		this.inverseWorldRotation = new Quaternion();
-		this.inverseWorldScale = new Vector3();
-		this.localMatrix = new Matrix4();
 		this.worldMatrix = new Matrix4();
 		this.parent = null;
-		this.children = new ArrayList<>();
 		this.dontInheritTranslation = false;
 		this.dontInheritRotation = false;
 		this.dontInheritScaling = false;
@@ -36,6 +38,74 @@ public abstract class Node extends GenericNode {
 		this.visible = true;
 		this.wasDirty = false;
 		this.dirty = true;
+	}
+
+	@Override
+	public final Matrix4 getWorldMatrix(final Matrix4 out) {
+		System.arraycopy(this.worldMatrix.val, 0, out.val, 0, 16);
+		return out;
+	}
+
+	@Override
+	public final void getWorld(final float[] out) {
+		System.arraycopy(this.worldMatrix.val, 0, out, SkeletalNode.WORLD_MATRIX, 16);
+		out[SkeletalNode.WORLD_ROTATION] = this.worldRotation.x;
+		out[SkeletalNode.WORLD_ROTATION + 1] = this.worldRotation.y;
+		out[SkeletalNode.WORLD_ROTATION + 2] = this.worldRotation.z;
+		out[SkeletalNode.WORLD_ROTATION + 3] = this.worldRotation.w;
+		out[SkeletalNode.WORLD_SCALE] = this.worldScale.x;
+		out[SkeletalNode.WORLD_SCALE + 1] = this.worldScale.y;
+		out[SkeletalNode.WORLD_SCALE + 2] = this.worldScale.z;
+	}
+
+	@Override
+	public final float worldRotationX() {
+		return this.worldRotation.x;
+	}
+
+	@Override
+	public final float worldRotationY() {
+		return this.worldRotation.y;
+	}
+
+	@Override
+	public final float worldRotationZ() {
+		return this.worldRotation.z;
+	}
+
+	@Override
+	public final float worldRotationW() {
+		return this.worldRotation.w;
+	}
+
+	@Override
+	public final float worldScaleX() {
+		return this.worldScale.x;
+	}
+
+	@Override
+	public final float worldScaleY() {
+		return this.worldScale.y;
+	}
+
+	@Override
+	public final float worldScaleZ() {
+		return this.worldScale.z;
+	}
+
+	@Override
+	public final float worldLocationX() {
+		return this.worldLocation.x;
+	}
+
+	@Override
+	public final float worldLocationY() {
+		return this.worldLocation.y;
+	}
+
+	@Override
+	public final float worldLocationZ() {
+		return this.worldLocation.z;
 	}
 
 	public Node setLocation(final float x, final float y, final float z) {
@@ -138,13 +208,13 @@ public abstract class Node extends GenericNode {
 
 	public Node setParent(final GenericNode parent) {
 		if (this.parent != null) {
-			this.parent.children.remove(this);
+			this.parent.removeChild(this);
 		}
 
 		this.parent = parent;
 
 		if (parent != null) {
-			parent.children.add(this);
+			parent.addChild(this);
 		}
 
 		this.dirty = true;
@@ -166,6 +236,15 @@ public abstract class Node extends GenericNode {
 
 		if (dirty) {
 			this.dirty = false;
+			final float[] previous = previousWorldHeap;
+			System.arraycopy(this.worldMatrix.val, 0, previous, 0, 16);
+			previous[16] = this.worldRotation.x;
+			previous[17] = this.worldRotation.y;
+			previous[18] = this.worldRotation.z;
+			previous[19] = this.worldRotation.w;
+			previous[20] = this.worldScale.x;
+			previous[21] = this.worldScale.y;
+			previous[22] = this.worldScale.z;
 
 			if (parent != null) {
 				Vector3 computedLocation;
@@ -183,7 +262,7 @@ public abstract class Node extends GenericNode {
 					computedRotation = rotationHeap;
 
 					computedRotation.set(this.localRotation);
-					computedRotation.mul(parent.inverseWorldRotation);
+					computedRotation.mul(parent.getInverseWorldRotation(inverseRotationHeap));
 				}
 				else {
 					computedRotation = this.localRotation;
@@ -192,7 +271,7 @@ public abstract class Node extends GenericNode {
 				if (this.dontInheritScaling) {
 					computedScaling = scalingHeap;
 
-					final Vector3 parentInverseScale = parent.inverseWorldScale;
+					final Vector3 parentInverseScale = parent.getInverseWorldScale(inverseScaleHeap);
 					computedScaling.x = parentInverseScale.x * this.localScale.x;
 					computedScaling.y = parentInverseScale.y * this.localScale.y;
 					computedScaling.z = parentInverseScale.z * this.localScale.z;
@@ -204,52 +283,54 @@ public abstract class Node extends GenericNode {
 				else {
 					computedScaling = this.localScale;
 
-					final Vector3 parentScale = parent.worldScale;
-					this.worldScale.x = parentScale.x * this.localScale.x;
-					this.worldScale.y = parentScale.y * this.localScale.y;
-					this.worldScale.z = parentScale.z * this.localScale.z;
+					this.worldScale.x = parent.worldScaleX() * this.localScale.x;
+					this.worldScale.y = parent.worldScaleY() * this.localScale.y;
+					this.worldScale.z = parent.worldScaleZ() * this.localScale.z;
 				}
 
 				RenderMathUtils.fromRotationTranslationScale(computedRotation, computedLocation, computedScaling,
-						this.localMatrix);
+						localMatrixHeap);
 
-				RenderMathUtils.mul(this.worldMatrix, parent.worldMatrix, this.localMatrix);
+				parent.getWorldMatrix(this.worldMatrix).mul(localMatrixHeap);
 
-				RenderMathUtils.mul(this.worldRotation, parent.worldRotation, computedRotation);
+				parent.getWorldRotation(this.worldRotation).mul(computedRotation);
 			}
 			else {
 				RenderMathUtils.fromRotationTranslationScale(this.localRotation, this.localLocation, this.localScale,
-						this.localMatrix);
+						localMatrixHeap);
 
-				this.worldMatrix.set(this.localMatrix);
+				this.worldMatrix.set(localMatrixHeap);
 
 				this.worldRotation.set(this.localRotation);
 
 				this.worldScale.set(this.localScale);
 			}
+
+			// Units are placed and turned every frame even while they stand still; a transform that came out the same
+			// leaves the nodes below it as they are, so a standing unit's skeleton is not worked out again.
+			if (sameWorldTransform(previous)) {
+				this.wasDirty = false;
+			}
 		}
-
-		// Inverse world rotation
-		this.inverseWorldRotation.x = -this.worldRotation.x;
-		this.inverseWorldRotation.y = -this.worldRotation.y;
-		this.inverseWorldRotation.z = -this.worldRotation.z;
-		this.inverseWorldRotation.w = this.worldRotation.w;
-
-		// Inverse world scale
-		this.inverseWorldScale.x = 1 / this.worldScale.x;
-		this.inverseWorldScale.y = 1 / this.worldScale.y;
-		this.inverseWorldScale.z = 1 / this.worldScale.z;
 
 		// World location
 		this.worldLocation.x = this.worldMatrix.val[Matrix4.M03];
 		this.worldLocation.y = this.worldMatrix.val[Matrix4.M13];
 		this.worldLocation.z = this.worldMatrix.val[Matrix4.M23];
 
-		// Inverse world location
-		this.inverseWorldLocation.x = -this.worldLocation.x;
-		this.inverseWorldLocation.y = -this.worldLocation.y;
-		this.inverseWorldLocation.z = -this.worldLocation.z;
+	}
 
+	private boolean sameWorldTransform(final float[] previous) {
+		final float[] val = this.worldMatrix.val;
+		for (int i = 0; i < 16; i++) {
+			if (val[i] != previous[i]) {
+				return false;
+			}
+		}
+		return (this.worldRotation.x == previous[16]) && (this.worldRotation.y == previous[17])
+				&& (this.worldRotation.z == previous[18]) && (this.worldRotation.w == previous[19])
+				&& (this.worldScale.x == previous[20]) && (this.worldScale.y == previous[21])
+				&& (this.worldScale.z == previous[22]);
 	}
 
 	@Override
@@ -270,22 +351,12 @@ public abstract class Node extends GenericNode {
 	protected abstract void updateObject(float dt, Scene scene);
 
 	private void updateChildren(final float dt, final Scene scene) {
+		if (this.children == null) {
+			return;
+		}
 		final int childrenSize = this.children.size();
 		for (int i = 0; i < childrenSize; i++) {
 			this.children.get(i).update(dt, scene);
 		}
-	}
-
-	public static <NODE extends SkeletalNode> Object[] createSkeletalNodes(final int count,
-			final Descriptor<NODE> nodeDescriptor) {
-		final List<NODE> nodes = new ArrayList<>();
-		final List<Matrix4> worldMatrices = new ArrayList<>();
-		for (int i = 0; i < count; i++) {
-			final NODE node = nodeDescriptor.create();
-			nodes.add(node);
-			worldMatrices.add(node.worldMatrix);
-		}
-		final Object[] data = { nodes, worldMatrices };
-		return data;
 	}
 }

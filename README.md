@@ -8,7 +8,7 @@
 
 <p align="center">
   <img alt="Platform: Android 8.0+ and Windows" src="https://img.shields.io/badge/platform-Android%208.0%2B%20%7C%20Windows-3DDC84?logo=android&logoColor=white">
-  <img alt="Base Version: 0.3.90" src="https://img.shields.io/badge/base-v0.3.90-blue">
+  <img alt="Base Version: 0.5.132" src="https://img.shields.io/badge/base-v0.5.132-blue">
   <img alt="Licence: AGPL-3.0" src="https://img.shields.io/badge/licence-AGPL--3.0-orange">
   <img alt="Focus: Mobile DotA & AoS Controls" src="https://img.shields.io/badge/focus-Mobile%20MOBA%20Controls-8a2be2">
   <img alt="Game data: not included" src="https://img.shields.io/badge/game%20data-not%20included-critical">
@@ -156,7 +156,7 @@ This project is open source and community-driven — if you enjoy playing DotA o
 
 - **[nikoltu](https://github.com/nikoltu)** — [W3AndroidEngine](https://github.com/nikoltu/W3AndroidEngine) (Android port, mobile HUD & MOBA shop foundation, launcher, LAN support).
 - **[Retera](https://github.com/Retera)** and contributors — [WarsmashModEngine](https://github.com/Retera/WarsmashModEngine) (the original open-source W3 engine).
-- **Libraries:** [libGDX](https://libgdx.com/) (`gdx-freetype`), LWJGL 2, ANTLR 4, Gson, Guava, Apache Commons Compress/IO, and FFmpeg (JavaCPP).
+- **Libraries:** [libGDX](https://libgdx.com/) (`gdx-freetype`), LWJGL 2, ANTLR 4, Gson, Guava, Apache Commons Compress/IO, and FFmpeg (JavaCPP), [Lua](https://www.lua.org/) 5.3.6, [Eris](https://github.com/fnuecke/eris), and [musl](https://musl.libc.org/).
 
 Licensed under the **GNU Affero General Public License v3.0 (AGPL-3.0)**, matching upstream; see [`LICENSE`](LICENSE). Third-party libraries retain their respective licences.
 

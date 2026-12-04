@@ -1,19 +1,33 @@
 package com.etheller.warsmash.viewer5.handlers.w3x.ui;
 
+import java.nio.FloatBuffer;
+import java.nio.IntBuffer;
 import java.util.Locale;
 import java.util.regex.Pattern;
 
 import com.badlogic.gdx.Gdx;
+import com.badlogic.gdx.graphics.Color;
+import com.badlogic.gdx.graphics.GL20;
+import com.badlogic.gdx.graphics.g2d.BitmapFont;
+import com.badlogic.gdx.graphics.g2d.GlyphLayout;
+import com.badlogic.gdx.graphics.g2d.SpriteBatch;
+import com.badlogic.gdx.scenes.scene2d.utils.ScissorStack;
+import com.badlogic.gdx.utils.BufferUtils;
+import com.badlogic.gdx.utils.viewport.Viewport;
 import com.badlogic.gdx.math.Rectangle;
 import com.badlogic.gdx.math.Vector2;
-import com.badlogic.gdx.math.collision.BoundingBox;
+import com.badlogic.gdx.math.Vector3;
 import com.etheller.warsmash.input.touch.TouchInputRouter;
+import com.etheller.warsmash.input.touch.VirtualCursor;
 import com.etheller.warsmash.parsers.fdf.GameUI;
 import com.etheller.warsmash.parsers.fdf.datamodel.AnchorDefinition;
 import com.etheller.warsmash.parsers.fdf.datamodel.FramePoint;
+import com.etheller.warsmash.parsers.fdf.datamodel.TextJustify;
 import com.etheller.warsmash.parsers.fdf.frames.AbstractRenderableFrame;
 import com.etheller.warsmash.parsers.fdf.frames.AbstractUIFrame;
 import com.etheller.warsmash.parsers.fdf.frames.SetPoint;
+import com.etheller.warsmash.parsers.fdf.frames.SimpleFrame;
+import com.etheller.warsmash.parsers.fdf.frames.SingleStringFrame;
 import com.etheller.warsmash.parsers.fdf.frames.SimpleStatusBarFrame;
 import com.etheller.warsmash.parsers.fdf.frames.StringFrame;
 import com.etheller.warsmash.parsers.fdf.frames.TextureFrame;
@@ -21,6 +35,11 @@ import com.etheller.warsmash.parsers.fdf.frames.UIFrame;
 import com.etheller.warsmash.units.Element;
 import com.etheller.warsmash.util.War3ID;
 import com.etheller.warsmash.viewer5.Bounds;
+import com.etheller.warsmash.viewer5.Camera;
+import com.etheller.warsmash.viewer5.handlers.mdx.Geoset;
+import com.etheller.warsmash.viewer5.handlers.mdx.MdxComplexInstance;
+import com.etheller.warsmash.viewer5.handlers.mdx.MdxModel;
+import com.etheller.warsmash.viewer5.handlers.mdx.ModelTop;
 import com.etheller.warsmash.viewer5.handlers.w3x.rendersim.RenderDestructable;
 import com.etheller.warsmash.viewer5.handlers.w3x.rendersim.RenderItem;
 import com.etheller.warsmash.viewer5.handlers.w3x.rendersim.RenderUnit;
@@ -58,6 +77,16 @@ final class MeleeUITooltips {
 	private StringFrame[] tooltipResourceTextFrames;
 	private SetPoint uberTipNoResourcesSetPoint;
 	private SetPoint uberTipWithResourcesSetPoint;
+	private static final float BAR_HEIGHT = 16;
+	private static final float HERO_FRAME_PAD = 3;
+	private static final float HERO_FRAME_HEIGHT_RATIO = 0.156f;
+	private static final float BAR_GAP = 4;
+	private final java.util.Map<MdxModel, Float> modelTops = new java.util.WeakHashMap<>();
+	private final Vector3 topPoint = new Vector3();
+	private final Vector2 topScreen = new Vector2();
+	private final java.util.List<HeroBar> heroBars = new java.util.ArrayList<>();
+	private BitmapFont levelFont;
+	private WorldBarLayer worldBarLayer;
 	private final java.util.Map<UIFrame, String[]> frameTooltips = new java.util.HashMap<>();
 
 	private static final int RESOURCE_GOLD = 0;
@@ -236,7 +265,8 @@ final class MeleeUITooltips {
 			final RenderItem renderItem = (RenderItem) whichUnit;
 			final ItemUI itemUI = this.ui.war3MapViewer.getAbilityDataUI()
 					.getItemUI(renderItem.getSimulationItem().getTypeId());
-			return itemUI.getName();
+			final String nameOverride = renderItem.getSimulationItem().getNameOverride();
+			return nameOverride != null ? nameOverride : itemUI.getName();
 		}
 		else if (whichUnit instanceof RenderDestructable) {
 			final RenderDestructable renderDest = (RenderDestructable) whichUnit;
@@ -246,16 +276,21 @@ final class MeleeUITooltips {
 		return null;
 	}
 
-	void showAllStatusBars() {
+	/**
+	 * Draws the bars of the units in view: every unit when {@code all}, otherwise only the heroes, whose health, mana and
+	 * level are always shown. What the mouse is over or a drag selection previews is drawn by its own code.
+	 */
+	void showStatusBars(final boolean all) {
 		final CSimulation simulation = this.ui.war3MapViewer.simulation;
 		final int localPlayerIndex = this.ui.war3MapViewer.getLocalPlayerIndex();
 		final int width = Gdx.graphics.getWidth();
 		final int height = Gdx.graphics.getHeight();
 		for (final RenderUnit unit : this.ui.war3MapViewer.units) {
 			final CUnit simulationUnit = unit.getSimulationUnit();
-			if ((unit == this.ui.mouseOverUnit) || this.ui.dragSelectPreviewUnits.contains(unit)
-					|| simulationUnit.isDead() || simulationUnit.isInvulnerable()
-					|| !unit.isSelectable(simulation, localPlayerIndex)) {
+			final boolean hero = composedHero(simulationUnit);
+			if ((!all && !hero) || ((unit == this.ui.mouseOverUnit) && (this.ui.mouseOverBarsShown || !hero))
+					|| this.ui.dragSelectPreviewUnits.contains(unit) || simulationUnit.isDead()
+					|| simulationUnit.isInvulnerable() || !unit.isSelectable(simulation, localPlayerIndex)) {
 				continue;
 			}
 			MeleeUI.clickLocationTemp.set(unit.getX(), unit.getY(), unit.getZ());
@@ -265,11 +300,160 @@ final class MeleeUITooltips {
 					|| (MeleeUI.screenCoordsVector.y < 0) || (MeleeUI.screenCoordsVector.y > height)) {
 				continue;
 			}
-			positionHealthBar(getHpBar(), unit, 1.0f);
-			if (simulationUnit.getMaximumMana() > 0) {
-				positionManaBar(getHpBar(), unit, 1.0f);
+			positionUnitBars(unit);
+		}
+	}
+
+	static boolean isHero(final CUnit unit) {
+		return unit.isHero() && !unit.isIllusion() && (unit.getHeroData() != null);
+	}
+
+	/** A hero shown with the composed bar; with the option off a hero has the plain bars every unit has. */
+	private static boolean composedHero(final CUnit unit) {
+		return isHero(unit) && GameOptions.get().isNewHeroBars();
+	}
+
+	/**
+	 * Shows the bars of a unit: a hero's single composed bar, or a unit's health bar and its mana bar if it has any.
+	 * Returns the health bar.
+	 */
+	SimpleStatusBarFrame positionUnitBars(final RenderUnit unit) {
+		if (composedHero(unit.getSimulationUnit())) {
+			return positionHeroBar(unit);
+		}
+		final SimpleStatusBarFrame healthBar = getHpBar();
+		positionHealthBar(healthBar, unit, 1.0f);
+		if (unit.getSimulationUnit().getMaximumMana() > 0) {
+			positionManaBar(getHpBar(), unit, 1.0f);
+		}
+		return healthBar;
+	}
+
+	/**
+	 * One hero's bar: the level in a dark box, the health and mana bars and a gold frame around them, as a single frame
+	 * with its own bars, so that nothing of it can be left bound to another unit. Every point is given by the health
+	 * bar, which is placed first.
+	 */
+	SimpleStatusBarFrame positionHeroBar(final RenderUnit unit) {
+		final GameUI root = this.ui.rootFrame;
+		if (this.ui.heroBarIndex >= this.heroBars.size()) {
+			this.heroBars.add(new HeroBar(this.heroBars.size()));
+		}
+		final HeroBar bar = this.heroBars.get(this.ui.heroBarIndex++);
+		final CUnit simulationUnit = unit.getSimulationUnit();
+		final boolean mana = simulationUnit.getMaximumMana() > 0;
+		final float side = BAR_HEIGHT * (mana ? 2 : 1);
+		bar.frame.setVisible(true);
+		positionHealthBar(bar.health, unit, 1.0f);
+		bar.mana.setVisible(mana);
+		if (mana) {
+			positionManaBar(bar.mana, unit, 1.0f);
+		}
+		bar.back.setWidth(side);
+		bar.back.setHeight(side);
+		bar.back.clearFramePointAssignments();
+		bar.back.addSetPoint(new SetPoint(FramePoint.TOPRIGHT, bar.health, FramePoint.TOPLEFT, 0, 0));
+		bar.gold.clearFramePointAssignments();
+		bar.gold.addSetPoint(new SetPoint(FramePoint.TOPLEFT, bar.health, FramePoint.TOPLEFT, -side - HERO_FRAME_PAD,
+				HERO_FRAME_PAD));
+		bar.gold.addSetPoint(new SetPoint(FramePoint.BOTTOMRIGHT, bar.health, FramePoint.BOTTOMRIGHT, HERO_FRAME_PAD,
+				-(mana ? BAR_HEIGHT : 0) - HERO_FRAME_PAD));
+		bar.text.setText(Integer.toString(simulationUnit.getHeroData().getHeroLevel()));
+		bar.frame.positionBounds(root, this.ui.uiViewport);
+		return bar.health;
+	}
+
+	/** Hides the hero bars no hero took this frame. */
+	void hideUnusedHeroBars() {
+		for (int i = this.ui.heroBarIndex; i < this.heroBars.size(); i++) {
+			this.heroBars.get(i).frame.setVisible(false);
+		}
+	}
+
+	private final class HeroBar {
+		final SimpleFrame frame;
+		final TextureFrame gold;
+		final TextureFrame back;
+		final SimpleStatusBarFrame health;
+		final SimpleStatusBarFrame mana;
+		final SingleStringFrame text;
+
+		HeroBar(final int n) {
+			final GameUI root = MeleeUITooltips.this.ui.rootFrame;
+			this.frame = new SimpleFrame("SmashHeroBar" + n, worldBarLayer());
+			this.gold = new TextureFrame("SmashHeroBarFrame" + n, this.frame, true, null);
+			this.gold.setTexture("HeroFrameBackground", root);
+			this.back = new TextureFrame("SmashHeroBarLevelBack" + n, this.frame, true, null);
+			this.back.setTexture("HeroFrameLevelBackground", root);
+			this.health = new SimpleStatusBarFrame("SmashHeroHp" + n, this.frame, true, true, 3.0f);
+			this.mana = new SimpleStatusBarFrame("SmashHeroMana" + n, this.frame, true, true, 3.0f);
+			if (MeleeUITooltips.this.levelFont == null) {
+				MeleeUITooltips.this.levelFont = root.generateFont(0.011f);
+			}
+			this.text = new SingleStringFrame("SmashHeroLevelText" + n, this.frame, Color.WHITE, TextJustify.CENTER,
+					TextJustify.MIDDLE, MeleeUITooltips.this.levelFont);
+			this.text.addSetPoint(new SetPoint(FramePoint.TOPLEFT, this.back, FramePoint.TOPLEFT, 0, 0));
+			this.text.addSetPoint(new SetPoint(FramePoint.BOTTOMRIGHT, this.back, FramePoint.BOTTOMRIGHT, 0, 0));
+			this.frame.add(this.gold);
+			this.frame.add(this.back);
+			this.frame.add(this.health);
+			this.frame.add(this.mana);
+			this.frame.add(this.text);
+			worldBarLayer().add(this.frame);
+		}
+	}
+
+	/**
+	 * The layer holding every world bar. It lies under the interface and clips its bars to the strip of the screen
+	 * the world is seen in, so that no bar covers the console, the top bar or the clock.
+	 */
+	private final class WorldBarLayer extends SimpleFrame {
+		private final Rectangle clip = new Rectangle();
+		private final Rectangle scissor = new Rectangle();
+		private final IntBuffer sceneScissor = BufferUtils.newIntBuffer(16);
+
+		WorldBarLayer(final GameUI root) {
+			super("SmashWorldBars", root);
+		}
+
+		@Override
+		protected void internalRender(final SpriteBatch batch, final BitmapFont baseFont,
+				final GlyphLayout glyphLayout) {
+			if (!MeleeUITooltips.this.ui.worldBarClip(this.clip)) {
+				super.internalRender(batch, baseFont, glyphLayout);
+				return;
+			}
+			batch.flush();
+			// Popping the last scissor only switches the test off and leaves the box at the bars' strip, which the
+			// interface's models drawn after this layer (the autocast sparkles of the command card) would then be cut by.
+			Gdx.gl.glGetIntegerv(GL20.GL_SCISSOR_BOX, this.sceneScissor);
+			final Viewport viewport = MeleeUITooltips.this.ui.uiViewport;
+			ScissorStack.calculateScissors(viewport.getCamera(), viewport.getScreenX(), viewport.getScreenY(),
+					viewport.getScreenWidth(), viewport.getScreenHeight(), batch.getTransformMatrix(), this.clip,
+					this.scissor);
+			if (ScissorStack.pushScissors(this.scissor)) {
+				super.internalRender(batch, baseFont, glyphLayout);
+				batch.flush();
+				ScissorStack.popScissors();
+			}
+			Gdx.gl.glScissor(this.sceneScissor.get(0), this.sceneScissor.get(1), this.sceneScissor.get(2),
+					this.sceneScissor.get(3));
+		}
+	}
+
+	private WorldBarLayer worldBarLayer() {
+		if (this.worldBarLayer == null) {
+			final GameUI root = this.ui.rootFrame;
+			this.worldBarLayer = new WorldBarLayer(root);
+			final int console = root.getChildFrames().indexOf(this.ui.consoleUI);
+			if (console >= 0) {
+				root.add(console, this.worldBarLayer);
+			}
+			else {
+				root.add(this.worldBarLayer);
 			}
 		}
+		return this.worldBarLayer;
 	}
 
 	void positionHealthBar(final SimpleStatusBarFrame simpleStatusBarFrame, final RenderWidget unit,
@@ -282,7 +466,8 @@ final class MeleeUITooltips {
 	void positionManaBar(final SimpleStatusBarFrame simpleStatusBarFrame, final RenderUnit unit,
 			final float alpha) {
 		positionStatusBar(simpleStatusBarFrame, unit, alpha,
-				unit.getSimulationUnit().getMana() / unit.getSimulationUnit().getMaximumMana(), 0, 0, 1, 16f);
+				unit.getSimulationUnit().getMana() / unit.getSimulationUnit().getMaximumMana(), 0,
+				olderHeroBar(unit) ? 0 : 0.68f, 1, BAR_HEIGHT);
 	}
 
 	private void positionStatusBar(final SimpleStatusBarFrame simpleStatusBarFrame, final RenderWidget unit,
@@ -292,33 +477,107 @@ final class MeleeUITooltips {
 		MeleeUI.clickLocationTemp.x = unit.getX();
 		MeleeUI.clickLocationTemp.y = unit.getY();
 		MeleeUI.clickLocationTemp.z = unit.getZ();
-		final Bounds unitBounds = unit.getInstance().getBounds();
-		if (unitBounds != null) {
-			final BoundingBox unitBoundsBox = unitBounds.getBoundingBox();
-			if (unitBoundsBox != null) {
-				MeleeUI.clickLocationTemp.z += unitBoundsBox.max.z;
-			}
-		}
 		this.ui.war3MapViewer.worldScene.camera.worldToScreen(MeleeUI.screenCoordsVector, MeleeUI.clickLocationTemp);
+		final boolean older = olderHeroBar(unit);
+		// The bar hangs above the middle of the unit, over the top of the model on the screen. Perspective leans the top
+		// of a tall building away from the screen's centre, so only the height is taken from the top.
+		MeleeUI.screenCoordsVector.y = screenTop(unit);
 		simpleStatusBarFrame.getBarFrame().setTexture("SimpleHpBarConsole", this.ui.rootFrame);
 		simpleStatusBarFrame.getBorderFrame().setTexture("Textures\\Black32.blp", this.ui.rootFrame);
 		simpleStatusBarFrame.getBorderFrame().setColor(0f, 0f, 0f, alpha);
 		simpleStatusBarFrame.getBarFrame().setColor(red, green, blue, alpha);
 		final Vector2 unprojected = this.ui.uiViewport.unproject(MeleeUI.screenCoordsVector);
-		simpleStatusBarFrame.setWidth((unit.getSelectionScale() * 1.5f * Gdx.graphics.getWidth()) / 2560);
-		simpleStatusBarFrame.setHeight(16);
+		// A building's bar is as wide as its selection circle; a unit's is wider than its circle.
+		final boolean building = (unit instanceof RenderUnit) && ((RenderUnit) unit).getSimulationUnit().isBuilding();
+		final float widthPerSelectionScale = building ? 1.2f : 1.5f;
+		final boolean heroBar = (unit instanceof RenderUnit) && isHero(((RenderUnit) unit).getSimulationUnit())
+				&& !older;
+		simpleStatusBarFrame.setWidth(heroBar ? heroBarWidth() : older ? olderHeroBarWidth()
+				: (unit.getSelectionScale() * widthPerSelectionScale * Gdx.graphics.getWidth()) / 2560);
+		simpleStatusBarFrame.setHeight(BAR_HEIGHT);
+		// The bars stand on the top of the model with a small gap, the mana bar under the health bar; a hero's gold
+		// frame reaches a pad further down.
+		final boolean mana = (unit instanceof RenderUnit)
+				&& (((RenderUnit) unit).getSimulationUnit().getMaximumMana() > 0);
+		final float lift = BAR_GAP + (BAR_HEIGHT / 2) + (heroBar ? HERO_FRAME_PAD : 0) + (mana ? BAR_HEIGHT : 0);
 		simpleStatusBarFrame.addSetPoint(new SetPoint(FramePoint.CENTER, this.ui.rootFrame, FramePoint.BOTTOMLEFT,
-				unprojected.x, unprojected.y - offsetY));
+				unprojected.x, unprojected.y - offsetY + lift));
 		simpleStatusBarFrame.setValue(ratio);
 		simpleStatusBarFrame.positionBounds(this.ui.rootFrame, this.ui.uiViewport);
+	}
+
+	/** With the new hero bars off, a hero gets the plain health and mana bars, as wide as a Footman's, above its model. */
+	private static boolean olderHeroBar(final RenderWidget unit) {
+		return (unit instanceof RenderUnit) && isHero(((RenderUnit) unit).getSimulationUnit())
+				&& !GameOptions.get().isNewHeroBars();
+	}
+
+	/**
+	 * The screen height of the top of the unit's model: of the points that bound its standing pose, placed like the
+	 * model, or else of its highest bind-pose vertex or its extent over the unit's position.
+	 */
+	private float screenTop(final RenderWidget unit) {
+		final MdxComplexInstance instance = unit.getInstance();
+		final MdxModel model = (MdxModel) instance.model;
+		final Camera camera = this.ui.war3MapViewer.worldScene.camera;
+		final float[] points = ModelTop.standingPoints(model, instance.sequence);
+		if (points != null) {
+			float top = Float.POSITIVE_INFINITY;
+			for (int i = 0; i < points.length; i += 3) {
+				this.topPoint.set(points[i], points[i + 1], points[i + 2]).mul(instance.worldMatrix);
+				camera.worldToScreen(this.topScreen, this.topPoint);
+				top = Math.min(top, this.topScreen.y);
+			}
+			return top;
+		}
+		this.topPoint.set(unit.getX(), unit.getY(), unit.getZ() + (bindTop(instance) * instance.worldScale.z));
+		return camera.worldToScreen(this.topScreen, this.topPoint).y;
+	}
+
+	private float bindTop(final MdxComplexInstance instance) {
+		final MdxModel model = (MdxModel) instance.model;
+		Float top = this.modelTops.get(model);
+		if (top == null) {
+			float max = Float.NaN;
+			for (final Geoset geoset : model.geosets) {
+				final FloatBuffer vertices = geoset.pickVertices;
+				if (vertices != null) {
+					for (int i = 2; i < vertices.limit(); i += 3) {
+						if (!(vertices.get(i) <= max)) {
+							max = vertices.get(i);
+						}
+					}
+				}
+			}
+			if (Float.isNaN(max)) {
+				final Bounds bounds = instance.getBounds();
+				if ((bounds == null) || (bounds.getBoundingBox() == null)) {
+					return 0;
+				}
+				return bounds.getBoundingBox().max.z;
+			}
+			top = max;
+			this.modelTops.put(model, top);
+		}
+		return top;
+	}
+
+	/** The plain hero bar is as wide as a Footman's bar, which is its selection circle scaled once, not by the hero's. */
+	private float olderHeroBarWidth() {
+		return (this.ui.war3MapViewer.getSelectionCircleScaleFactor() * 1.5f * Gdx.graphics.getWidth()) / 2560;
+	}
+
+	/** Every hero's bar is the same size: its whole frame, level box included, is a fixed share of the screen height. */
+	private static float heroBarWidth() {
+		return (Gdx.graphics.getHeight() * HERO_FRAME_HEIGHT_RATIO) - (2 * BAR_HEIGHT) - (2 * HERO_FRAME_PAD);
 	}
 
 	SimpleStatusBarFrame getHpBar() {
 		final SimpleStatusBarFrame simpleStatusBarFrame;
 		if (this.ui.hpBarFrameIndex >= this.ui.hpBarFrames.size()) {
-			simpleStatusBarFrame = new SimpleStatusBarFrame("SmashHpBar" + this.ui.hpBarFrameIndex, this.ui.rootFrame,
+			simpleStatusBarFrame = new SimpleStatusBarFrame("SmashHpBar" + this.ui.hpBarFrameIndex, worldBarLayer(),
 					true, true, 3.0f);
-			this.ui.rootFrame.add(simpleStatusBarFrame);
+			worldBarLayer().add(simpleStatusBarFrame);
 			this.ui.hpBarFrames.add(simpleStatusBarFrame);
 		}
 		else {
@@ -431,7 +690,7 @@ final class MeleeUITooltips {
 					decorated("RESOURCE_UBERTIP_LUMBER"));
 			return true;
 		case RESOURCE_SUPPLY: {
-			final int foodCap = player.getFoodCap();
+			final int foodCap = player.getFoodCapShown();
 			final String food = foodCap == 0 ? Integer.toString(player.getFoodUsed())
 					: ((player.getFoodUsed() > foodCap ? RED : "") + player.getFoodUsed() + "/" + foodCap);
 			showTooltip(decorated("COLON_FOOD") + " " + food, null, decorated("RESOURCE_UBERTIP_SUPPLY"));
@@ -443,7 +702,7 @@ final class MeleeUITooltips {
 		case TIME_OF_DAY: {
 			final int minutes = (int) (simulation.getGameTimeOfDay() * 60);
 			final String time = String.format(Locale.ROOT, "%d:%02d", (minutes / 60) % 24, minutes % 60);
-			showTooltip(String.format(decorated("TIME_OF_DAY_TOOLTIP"), time), null,
+			showTooltip(String.format(Locale.ROOT, decorated("TIME_OF_DAY_TOOLTIP"), time), null,
 					decorated("TIME_OF_DAY_UBERTIP"));
 			return true;
 		}
@@ -474,11 +733,11 @@ final class MeleeUITooltips {
 			final String name = decorated(names[Math.min(level, names.length - 1)]);
 			final int goldKept = Math.round(100 * (1 - tax(goldTax, level)));
 			if (taxesLumber) {
-				text.append(String.format(decorated("RESOURCE_UBERTIP_UPKEEP_INFO_WOOD"), low, high, name, goldKept,
+				text.append(String.format(Locale.ROOT, decorated("RESOURCE_UBERTIP_UPKEEP_INFO_WOOD"), low, high, name, goldKept,
 						Math.round(100 * (1 - tax(lumberTax, level)))));
 			}
 			else {
-				text.append(String.format(decorated("RESOURCE_UBERTIP_UPKEEP_INFO"), low, high, name, goldKept));
+				text.append(String.format(Locale.ROOT, decorated("RESOURCE_UBERTIP_UPKEEP_INFO"), low, high, name, goldKept));
 			}
 			low = high + 1;
 		}
@@ -620,7 +879,7 @@ final class MeleeUITooltips {
 				continue;
 			}
 			return "|n" + decorated("COLON_UPGRADE") + " "
-					+ String.format(decorated("UPGRADE_TOOLTIP"), named.getName(), level);
+					+ String.format(Locale.ROOT, decorated("UPGRADE_TOOLTIP"), named.getName(), level);
 		}
 		return "";
 	}
@@ -647,7 +906,7 @@ final class MeleeUITooltips {
 		final StringBuilder text = new StringBuilder();
 		attribute(text, "COLON_STRENGTH", primary == CPrimaryAttribute.STRENGTH, constants);
 		text.append("|n")
-				.append(String.format(decorated("BONUS_HITPOINTS"), Math.round(constants.getStrHitPointBonus())));
+				.append(String.format(Locale.ROOT, decorated("BONUS_HITPOINTS"), Math.round(constants.getStrHitPointBonus())));
 		text.append("|n").append(decorated("BONUS_HPREGEN"));
 		text.append("|n");
 		attribute(text, "COLON_AGILITY", primary == CPrimaryAttribute.AGILITY, constants);
@@ -655,16 +914,16 @@ final class MeleeUITooltips {
 		if (agilityDefense > 0) {
 			text.append("|n");
 			if (agilityDefense < 1) {
-				text.append(String.format(decorated("BONUS_DEFENSE_FIXED"), Math.round(1 / agilityDefense)));
+				text.append(String.format(Locale.ROOT, decorated("BONUS_DEFENSE_FIXED"), Math.round(1 / agilityDefense)));
 			}
 			else {
-				text.append(String.format(decorated("BONUS_DEFENSE"), 1, Math.round(agilityDefense)));
+				text.append(String.format(Locale.ROOT, decorated("BONUS_DEFENSE"), 1, Math.round(agilityDefense)));
 			}
 		}
 		text.append("|n").append(decorated("BONUS_ATTACK_SPEED"));
 		text.append("|n");
 		attribute(text, "COLON_INTELLECT", primary == CPrimaryAttribute.INTELLIGENCE, constants);
-		text.append("|n").append(String.format(decorated("BONUS_MANA"), Math.round(constants.getIntManaBonus())));
+		text.append("|n").append(String.format(Locale.ROOT, decorated("BONUS_MANA"), Math.round(constants.getIntManaBonus())));
 		text.append("|n").append(decorated("BONUS_MANAREGEN"));
 		showTooltip(decorated("COLON_HERO_ATTRIBUTES"), null, text.toString(), frame);
 	}
@@ -676,7 +935,7 @@ final class MeleeUITooltips {
 		if (primary) {
 			text.append("|n - ").append(decorated("PRIMARY_ATTRIBUTE"));
 			text.append("|n")
-					.append(String.format(decorated("BONUS_DAMAGE"), Math.round(constants.getStrAttackBonus())));
+					.append(String.format(Locale.ROOT, decorated("BONUS_DAMAGE"), Math.round(constants.getStrAttackBonus())));
 		}
 	}
 
@@ -744,7 +1003,10 @@ final class MeleeUITooltips {
 	private void showTooltip(final String toolTip, final String info, final String uberTip, final int goldCost,
 			final int lumberCost, final int foodCost, final int manaCost, final UIFrame frame) {
 		final boolean enhanced = GameOptions.get().isEnhancedTooltips();
-		if ((toolTip == null) || (uberTip == null) || (!enhanced && !(frame instanceof AbstractRenderableFrame))) {
+		// A finger carrying an item passes over buttons on its way; their tips would only cover the drop point.
+		final boolean fingerCarriesItem = VirtualCursor.isFingerInput() && (this.ui.draggingItem != null);
+		if ((toolTip == null) || (uberTip == null) || (!enhanced && !(frame instanceof AbstractRenderableFrame))
+				|| fingerCarriesItem) {
 			this.ui.tooltipFrame.setVisible(false);
 			return;
 		}

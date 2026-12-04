@@ -37,11 +37,32 @@ public abstract class CAbilityAuraBase extends CAbilityPassiveSpellBase {
 
 	@Override
 	public void onRemove(final CSimulation game, final CUnit unit) {
-		this.fx.remove();
+		releaseFx();
+	}
+
+	@Override
+	public void onDeath(final CSimulation game, final CUnit unit) {
+		releaseFx();
+	}
+
+	@Override
+	public void onUnitRemovedFromGame(final CSimulation game, final CUnit unit) {
+		releaseFx();
+	}
+
+	private void releaseFx() {
+		if (this.fx != null) {
+			this.fx.remove();
+			this.fx = null;
+		}
 	}
 
 	@Override
 	public void onTick(final CSimulation game, final CUnit source) {
+		if ((this.fx == null) && !isDisabled() && !source.isDead() && !source.isRemovedFromGame()) {
+			// Raised again after its art ended with its death.
+			this.fx = game.createPersistentSpellEffectOnUnit(source, getAlias(), CEffectType.TARGET, 0);
+		}
 		if (isDisabled() || source.isIllusion()) {
 			// Disabled abilities still tick; an aura waiting for its research must not hand out buffs meanwhile.
 			return;

@@ -32,6 +32,8 @@ import com.badlogic.gdx.backends.lwjgl.LwjglApplication;
 import com.badlogic.gdx.backends.lwjgl.LwjglApplicationConfiguration;
 import com.badlogic.gdx.backends.lwjgl.LwjglNativesLoader;
 import com.badlogic.gdx.utils.TimeUtils;
+import com.etheller.warsmash.parsers.w3x.War3Campaign;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.campaign.CCampaignProgress;
 import com.etheller.warsmash.WarsmashGdxFDFTestRenderScreen;
 import com.etheller.warsmash.WarsmashGdxMenuScreen;
 import com.etheller.warsmash.WarsmashGdxMultiScreenGame;
@@ -48,6 +50,7 @@ import com.etheller.warsmash.launcher.CustomContent;
 import com.etheller.warsmash.launcher.CustomFolderChooser;
 import com.etheller.warsmash.launcher.LauncherKeys;
 import com.etheller.warsmash.launcher.MapListCache;
+import com.etheller.warsmash.launcher.RenderScaleStore;
 import com.etheller.warsmash.launcher.SkinArt;
 import com.etheller.warsmash.movie.GdxMoviePlayer;
 import com.etheller.warsmash.units.DataTable;
@@ -78,8 +81,11 @@ public class DesktopLauncher {
 
 	public static void main(final String[] arg) {
 		Log.info("Warsmash engine is starting...");
+		CCampaignProgress.setAllMissionsOpen(Boolean.getBoolean("warsmash.allMissions"));
 		final LwjglApplicationConfiguration config = new LwjglApplicationConfiguration();
 		config.useGL30 = true;
+		// Looping ambience and the sounds of a battle share the sources; a device that gives fewer keeps what it gives.
+		config.audioDeviceSimultaneousSources = 32;
 		config.gles30ContextMajorVersion = 3;
 		config.gles30ContextMinorVersion = 3;
 //		config.samples = 16;
@@ -106,6 +112,7 @@ public class DesktopLauncher {
 		String replayToPlay = null;
 		String iniPath = null;
 		String computerSlots = null;
+		int mission = 0;
 		boolean noLogs = false;
 		String skin = null;
 		boolean waitForTap = false;
@@ -126,6 +133,11 @@ public class DesktopLauncher {
 			else if ((arg.length > (argIndex + 1)) && "-loadfile".equals(arg[argIndex])) {
 				argIndex++;
 				fileToLoad = arg[argIndex];
+			}
+			else if ((arg.length > (argIndex + 1)) && "-mission".equals(arg[argIndex])) {
+				// The mission button a custom campaign (.w3n) given to -loadfile starts on, from 0.
+				argIndex++;
+				mission = Integer.parseInt(arg[argIndex]);
 			}
 			else if ((arg.length > (argIndex + 1)) && "-replay".equals(arg[argIndex])) {
 				argIndex++;
@@ -171,6 +183,10 @@ public class DesktopLauncher {
 				Log.error(e);
 			}
 		}
+		if (!noLogs) {
+			DesktopSessionLog.startCopying();
+		}
+		com.etheller.warsmash.viewer5.handlers.w3x.replay.BugShot.setEncoder(DesktopSessionLog::jpeg);
 		loadExtensions();
 		com.etheller.warsmash.lan.LanSessions.setNetwork(new DesktopLanNetwork());
 		final DataTable warsmashIni = loadWarsmashIni(iniPath);
@@ -196,6 +212,8 @@ public class DesktopLauncher {
 		final String finalFileToLoad = fileToLoad;
 		final String finalReplayToPlay = replayToPlay;
 		final String finalComputerSlots = computerSlots;
+		final int finalMission = mission;
+		final boolean campaignFile = (fileToLoad != null) && War3Campaign.isCampaignFile(fileToLoad);
 		final String finalSkin = skin;
 		final boolean finalWaitForTap = waitForTap;
 		final boolean finalLauncherMode = launcherMode;
@@ -223,14 +241,17 @@ public class DesktopLauncher {
 						final Preferences launcher = Gdx.app.getPreferences(LauncherScreen.PREFERENCES);
 						GraphicsSettings.apply(warsmashIni,
 								GraphicsSet.fromIniName(launcher.getString(LauncherKeys.KEY_GRAPHICS, null)),
-								launcher.getInteger(LauncherKeys.KEY_TEXTURE_SIZE, 0));
+								launcher.contains(LauncherKeys.KEY_TEXTURE_SIZE)
+										? launcher.getInteger(LauncherKeys.KEY_TEXTURE_SIZE, 0)
+										: -1);
 					}
+					menuScreen.setLauncherPreferences(LauncherScreen.PREFERENCES);
 					menuScreen.setWaitForTap(finalWaitForTap);
 					if (finalLauncherMode) {
 						// As the Android launcher starts a game: no menu around it, and the end of the game closes the
 						// program instead of showing the menu.
 						menuScreen.setLauncherMode(true);
-						menuScreen.setStartupMap(finalFileToLoad);
+						menuScreen.setStartupMap(campaignFile ? null : finalFileToLoad);
 						menuScreen.setGameEndListener(result -> {
 							Log.error("Game ended: " + result.result + " " + result.map + " " + result.loadFailure);
 							Gdx.app.exit();
@@ -239,6 +260,14 @@ public class DesktopLauncher {
 					warsmashGdxMultiScreenGame.setScreen(menuScreen);
 					if (finalReplayToPlay != null) {
 						menuScreen.startReplay(Gdx.files.absolute(new File(finalReplayToPlay).getAbsolutePath()));
+					}
+					else if (campaignFile) {
+						menuScreen.whenLoaded(menu -> {
+							if (!menu.startCustomCampaignMission(new File(finalFileToLoad).getAbsoluteFile(),
+									finalMission, null)) {
+								menu.showMapLoadError();
+							}
+						});
 					}
 					else if (finalFileToLoad != null) {
 						menuScreen.startMap(finalFileToLoad, finalComputerSlots);
@@ -257,6 +286,7 @@ public class DesktopLauncher {
 		MapListCache.setShared(new File(MAP_LIST_FILE));
 		CustomFolderChooser.Holder.install(
 				new com.etheller.warsmash.desktop.launcher.DesktopCustomFolder(iniPath != null ? new File(iniPath) : defaultIniFile));
+		RenderScaleStore.Holder.install(new com.etheller.warsmash.desktop.launcher.DesktopRenderScale());
 		CustomContent.apply(warsmashIni);
 		return warsmashIni;
 	}
@@ -393,8 +423,25 @@ public class DesktopLauncher {
 			@Override
 			public void finishLoading(final long maxMillis) {
 				if (Gdx.audio instanceof OpenALAudio) {
-					((OpenALAudio) Gdx.audio).dropPrefetchedWav();
+					((OpenALAudio) Gdx.audio).dropPrefetched();
 				}
+			}
+
+			@Override
+			public java.util.function.Supplier<com.etheller.warsmash.parsers.facefx.SpeechEnvelope> speechEnvelope(
+					final FileHandle file) {
+				return com.etheller.warsmash.audio.SpeechDecoder.prepare(file);
+			}
+
+			@Override
+			public boolean newSoundLater(final FileHandle file, final java.util.function.Consumer<Sound> ready) {
+				return (Gdx.audio instanceof OpenALAudio) && ((OpenALAudio) Gdx.audio).newSoundLater(file, ready);
+			}
+
+			@Override
+			public Sound newSoundIfReady(final FileHandle file) {
+				return (Gdx.audio instanceof OpenALAudio) ? ((OpenALAudio) Gdx.audio).newSoundIfReady(file)
+						: Gdx.audio.newSound(file);
 			}
 
 			@Override
@@ -403,6 +450,26 @@ public class DesktopLauncher {
 					final boolean looping) {
 				return ((OpenALSound) buffer).play(volume, pitch, x, y, z, is3dSound, maxDistance, refDistance,
 						looping);
+			}
+
+			@Override
+			public void setPosition(final Sound buffer, final long id, final float x, final float y, final float z,
+					final float maxDistance, final float refDistance) {
+				if (buffer instanceof OpenALSound) {
+					((OpenALSound) buffer).setPosition(id, x, y, z, true, maxDistance, refDistance);
+				}
+			}
+
+			@Override
+			public float duration(final Sound buffer) {
+				return buffer instanceof OpenALSound ? ((OpenALSound) buffer).duration() : 0;
+			}
+
+			@Override
+			public void seek(final Sound buffer, final long id, final float seconds) {
+				if (buffer instanceof OpenALSound) {
+					((OpenALSound) buffer).setOffset(id, seconds);
+				}
 			}
 
 			@Override

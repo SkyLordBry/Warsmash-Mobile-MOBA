@@ -15,6 +15,7 @@ import java.util.Set;
 import java.util.zip.CRC32;
 
 import com.etheller.warsmash.datasources.DataSource;
+import com.etheller.warsmash.datasources.GameLanguage;
 import com.etheller.warsmash.parsers.w3x.War3Map;
 import com.etheller.warsmash.parsers.w3x.objectdata.Warcraft3MapObjectData;
 import com.etheller.warsmash.parsers.w3x.w3i.War3MapW3i;
@@ -33,7 +34,8 @@ public final class MapListCache {
 	// 2: test maps are no longer listed, so lists kept by format 1 are made again.
 	// 3: the header also holds a fingerprint of the map files, so added, removed and changed maps are noticed.
 	// 4: maps that cannot be read in the player's own folders are kept with their reason.
-	private static final int FORMAT = 4;
+	// 5: every map also holds the issue that keeps it from being played.
+	private static final int FORMAT = 5;
 	private static final int MAP_FOLDER_DEPTH = 8;
 	private static final String SKIPPED = "!";
 
@@ -88,6 +90,7 @@ public final class MapListCache {
 	 */
 	public static Listing load(final File file, final DataTable ini, final DataSource data) {
 		final String header = header(GameCatalog.dataKey(ini), ini);
+		GameLanguage.useInGame(ini);
 		Listing listing = read(file, header);
 		if (listing == null) {
 			listing = scan(data);
@@ -97,13 +100,16 @@ public final class MapListCache {
 	}
 
 	static String header(final String dataKey, final DataTable ini) {
-		return FORMAT + "|" + dataKey + "|" + fingerprint(ini);
+		// The titles are read in the game's language, so a list kept for another language is made again.
+		final String language = GameLanguage.mapFolder(GameLanguage.effective(ini)) == null ? ""
+				: "|" + GameLanguage.effective(ini);
+		return FORMAT + "|" + dataKey + "|" + fingerprint(ini) + language;
 	}
 
 	/**
 	 * Tells when the maps of the game data may have changed without opening the data: the map files of the folder
-	 * sources and the files the other sources are kept in, by name, size and time, and the folders that may hold maps
-	 * by time.
+	 * sources and the files the other sources are kept in, by name, size and time. Folder times are left out: a language or graphics pack
+	 * changes them without touching any map, and an added, removed or renamed map shows in the file names.
 	 */
 	static String fingerprint(final DataTable ini) {
 		final Element sources = ini.get("DataSources");
@@ -124,7 +130,10 @@ public final class MapListCache {
 				addMapFacts(facts, new File(root, "Maps"), "/Maps", 1, true);
 			}
 			else {
-				addFileFacts(facts, root, "");
+				// A directory's own time changes with any file added beside the maps, so only a file source counts.
+				if (root.isFile()) {
+					addFileFacts(facts, root, "");
+				}
 				// A CASC storage is updated through its build information.
 				addFileFacts(facts, new File(root, ".build.info"), ".build.info");
 			}
@@ -149,7 +158,6 @@ public final class MapListCache {
 			return;
 		}
 		Arrays.sort(children);
-		addFileFacts(facts, folder, name + "/");
 		for (final File child : children) {
 			final String childName = name + "/" + child.getName();
 			if (child.isDirectory()) {
@@ -183,9 +191,9 @@ public final class MapListCache {
 				if ((parts.length == 3) && SKIPPED.equals(parts[0])) {
 					skipped.add(new Skipped(parts[1], Problem.valueOf(parts[2])));
 				}
-				else if (parts.length == 4) {
+				else if (parts.length == 5) {
 					entries.add(new GameCatalog.MapEntry(parts[0], Integer.parseInt(parts[1]), parts[2],
-							"1".equals(parts[3])));
+							"1".equals(parts[3]), MapIssue.valueOf(parts[4])));
 				}
 			}
 			return new Listing(entries, skipped);
@@ -203,7 +211,7 @@ public final class MapListCache {
 		for (final GameCatalog.MapEntry entry : listing.maps) {
 			text.append(entry.path).append('\t').append(entry.players).append('\t')
 					.append(entry.name.replace('\t', ' ').replace('\n', ' ')).append('\t')
-					.append(entry.melee ? '1' : '0').append('\n');
+					.append(entry.melee ? '1' : '0').append('\t').append(entry.issue.name()).append('\n');
 		}
 		for (final Skipped skip : listing.skipped) {
 			text.append(SKIPPED).append('\t').append(skip.path).append('\t').append(skip.problem.name()).append('\n');
@@ -233,10 +241,9 @@ public final class MapListCache {
 		final List<GameCatalog.MapEntry> entries = new ArrayList<>();
 		final List<Skipped> skipped = new ArrayList<>();
 		final Set<String> seen = new HashSet<>();
-		for (final String path : data.getListfile()) {
+		for (final String path : data.getListfile(MapListContainer.LISTED_MAPS)) {
 			// Several data sources can list the same file, also spelled with other case or separators.
-			if (!MapListContainer.isListedMap(path)
-					|| !seen.add(path.replace('\\', '/').toLowerCase(Locale.ROOT))) {
+			if (!seen.add(path.replace('\\', '/').toLowerCase(Locale.ROOT))) {
 				continue;
 			}
 			Problem problem = Problem.UNREADABLE;
@@ -246,7 +253,8 @@ public final class MapListCache {
 				final War3MapW3i info = map.readMapInformation();
 				final WTS wts = Warcraft3MapObjectData.loadWTS(map);
 				entries.add(new GameCatalog.MapEntry(path, info.getPlayers().size(),
-						GameCatalog.trigStr(wts, info.getName()), info.hasFlag(War3MapW3iFlags.MELEE_MAP)));
+						GameCatalog.trigStr(wts, info.getName()), info.hasFlag(War3MapW3iFlags.MELEE_MAP),
+						MapIssue.of(map)));
 			}
 			catch (final IOException | RuntimeException e) {
 				// The engine's list leaves out a map it cannot read, too.

@@ -15,6 +15,7 @@ import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.CAbilityA
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.CAbilityCategory;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.CAbilityDisableType;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.generic.CBuff;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.behaviors.CBehavior;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.behaviors.CBehaviorAttack;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.behaviors.CBehaviorStun;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.combat.CTargetType;
@@ -358,10 +359,19 @@ final class CUnitStats {
 				if ((self.orders.currentBehavior != null)
 						&& (self.orders.currentBehavior.getHighlightOrderId() == OrderIds.stunned)) {
 //					this.setAcceptingOrders(true);
+					final CBehavior resumed = self.orders.interruptedBehavior;
+					final boolean orderedDuringStun = (resumed == null) && !self.orders.orderQueue.isEmpty();
 					self.setDefaultBehavior(self.orders.interruptedDefaultBehavior);
-					self.orders.currentBehavior = self.pollNextOrderBehavior(game);
+					final CBehavior next = self.pollNextOrderBehavior(game);
 					self.orders.interruptedBehavior = null;
 					self.orders.interruptedDefaultBehavior = null;
+					if (!orderedDuringStun) {
+						self.orders.currentBehavior = next;
+					}
+					else {
+						// An order given during the stun starts now, like any order does.
+						self.beginBehavior(game, next);
+					}
 					self.stateNotifier.ordersChanged();
 				}
 			}
@@ -735,7 +745,10 @@ final class CUnitStats {
 					self.stats.baseMaximumLife);
 			final int newMaxLife = Math.round((self.stats.baseMaximumLife + totalNSMaxHPBuff) * self.handicap);
 			if (newMaxLife > self.stats.maximumLife) {
-				self.life += newMaxLife - self.stats.maximumLife;
+				// A corpse stays at 0 life; raising it would bring the unit back from the dead and kill it again.
+				if (!self.isDead()) {
+					self.life += newMaxLife - self.stats.maximumLife;
+				}
 				self.stats.maximumLife = newMaxLife;
 			} else {
 				self.stats.maximumLife = newMaxLife;
@@ -839,7 +852,7 @@ final class CUnitStats {
 		if (existingBuffs.isEmpty()) {
 			self.add(game, buff);
 		} else {
-			final CBuff currentBuff = self.getFirstAbilityOfType(buff.getClass());
+			final CBuff currentBuff = firstDisplayBuffOf(self, buff);
 			if (currentBuff == null) {
 				existingBuffs.clear();
 				self.add(game, buff);
@@ -854,11 +867,27 @@ final class CUnitStats {
 		existingBuffs.add(buff);
 	}
 
+	/** The buff of the unit that is of the same kind: auras of different buffs share a class, not a display slot. */
+	private static CBuff firstDisplayBuffOf(final CUnit self, final CBuff buff) {
+		for (int i = 0, n = self.abilities.size(); i < n; i++) {
+			final CAbility ability = self.abilities.get(i);
+			if ((ability instanceof CBuff) && buff.getClass().isAssignableFrom(ability.getClass())
+					&& java.util.Objects.equals(buff.getAlias(), ability.getAlias())) {
+				return (CBuff) ability;
+			}
+		}
+		return null;
+	}
+
 	static void removeNonStackingDisplayBuff(final CUnit self, final CSimulation game, final String stackingKey, final CBuff buff) {
+		if (buff == null) {
+			// A channel that ends before its buff was made has nothing to take off.
+			return;
+		}
 		final List<CBuff> existingBuffs = self.nonStackingDisplayBuffs.get(stackingKey);
 		if (existingBuffs != null) {
 			existingBuffs.remove(buff);
-			CBuff currentBuff = self.getFirstAbilityOfType(buff.getClass());
+			CBuff currentBuff = firstDisplayBuffOf(self, buff);
 			if (currentBuff == buff) {
 				self.remove(game, currentBuff);
 				// Auras leave a removed unit one by one; the next one's buff would go on a unit no longer drawn.

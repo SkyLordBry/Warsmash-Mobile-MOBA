@@ -32,21 +32,91 @@ public class StandardObjectData {
 	private WorldEditStrings worldEditStrings;
 	private DataSource source;
 	private final GraphicsSet graphics;
+	/** The map's own files, or null when the data are not read for a map. */
+	private final DataSource mapFiles;
 
 	public StandardObjectData(final DataSource dataSource) {
 		this(dataSource, GraphicsSet.CLASSIC);
 	}
 
 	public StandardObjectData(final DataSource dataSource, final GraphicsSet graphics) {
+		this(dataSource, graphics, null);
+	}
+
+	/**
+	 * @param mapFiles the files of the map the data source has over the game data, or null
+	 */
+	public StandardObjectData(final DataSource dataSource, final GraphicsSet graphics, final DataSource mapFiles) {
 		this.source = dataSource;
 		this.worldEditStrings = new WorldEditStrings(dataSource);
 		this.graphics = graphics;
+		this.mapFiles = mapFiles;
+	}
+
+	/**
+	 * The skin file of 2.0 and later data repeats fields of the tables (the model, scale and colours of a unit, the
+	 * art of a destructable) and is read over them. A map made for earlier data replaces a table with its own copy
+	 * that still has those fields; the cells in which it differs from the game's skin win, as the changes of its
+	 * object data do. Where it repeats the skin's value, the skin's graphics quality still applies.
+	 *
+	 * @param target the table the skin was read into
+	 * @param tables pairs of the path of a table and the table as read (null to read it again from the data)
+	 */
+	private void keepMapCells(final DataTable target, final String skinPath, final Object... tables)
+			throws IOException {
+		// A map with a skin file of its own made its tables and that file together.
+		if ((this.mapFiles == null) || !this.source.has(skinPath) || this.mapFiles.has(skinPath)) {
+			return;
+		}
+		DataTable skin = null;
+		for (int i = 0; i < tables.length; i += 2) {
+			final String path = (String) tables[i];
+			if (!this.mapFiles.has(path)) {
+				continue;
+			}
+			DataTable mapTable = (DataTable) tables[i + 1];
+			if (mapTable == null) {
+				mapTable = new DataTable(this.worldEditStrings);
+				mapTable.readSLK(this.source.getResourceAsStream(path));
+			}
+			if (skin == null) {
+				skin = new DataTable(this.worldEditStrings);
+				skin.readTXT(this.source.getResourceAsStream(skinPath), true);
+			}
+			for (final String id : mapTable.keySet()) {
+				final Element skinEntry = skin.get(id);
+				final Element entry = target.get(id);
+				if ((skinEntry == null) || (entry == null)) {
+					continue;
+				}
+				final Element row = mapTable.get(id);
+				for (final String field : row.keySet()) {
+					if (skinEntry.hasField(field) && row.hasFieldValue(field)
+							&& !sameValue(row.getField(field), skinEntry.getField(field))) {
+						entry.setField(field, row.getFieldAsList(field));
+					}
+				}
+			}
+		}
 	}
 
 	private void applyQualities(final DataTable table) {
 		table.applyQualitySuffixes(CLASSIC_QUALITIES, CLASSIC_FALLBACK_QUALITIES);
 		if (this.graphics != GraphicsSet.CLASSIC) {
 			table.applyQualityOverrides(this.graphics.getQualities(), GRAPHICS_FIELDS);
+		}
+	}
+
+	/** Whether two cells hold the same value; "1" and "1.0" are the same number. */
+	private static boolean sameValue(final String a, final String b) {
+		if (a.trim().equalsIgnoreCase(b.trim())) {
+			return true;
+		}
+		try {
+			return Double.parseDouble(a.trim()) == Double.parseDouble(b.trim());
+		}
+		catch (final NumberFormatException e) {
+			return false;
 		}
 	}
 
@@ -95,6 +165,9 @@ public class StandardObjectData {
 				profile.readTXT(unitWeaponsSkin, true);
 			}
 			applyQualities(profile);
+			keepMapCells(profile, "Units\\UnitSkin.txt", "Units\\UnitUI.slk", unitUI, "Units\\UnitData.slk", unitData,
+					"Units\\UnitBalance.slk", unitBalance, "Units\\UnitAbilities.slk", unitAbilities);
+			keepMapCells(profile, "Units\\UnitWeaponsSkin.txt", "Units\\UnitWeapons.slk", unitWeapons);
 		}
 		catch (final IOException e) {
 			throw new RuntimeException(e);
@@ -125,6 +198,7 @@ public class StandardObjectData {
 				profile.readTXT(itemSkin, true);
 			}
 			applyQualities(profile);
+			keepMapCells(profile, "Units\\ItemSkin.txt", "Units\\ItemData.slk", itemData);
 		}
 		catch (final IOException e) {
 			throw new RuntimeException(e);
@@ -148,6 +222,7 @@ public class StandardObjectData {
 				destructableData.readTXT(unitSkin, true);
 			}
 			applyQualities(destructableData);
+			keepMapCells(destructableData, "Units\\DestructableSkin.txt", "Units\\DestructableData.slk", null);
 		}
 		catch (final IOException e) {
 			throw new RuntimeException(e);
@@ -171,6 +246,7 @@ public class StandardObjectData {
 				destructableData.readTXT(unitSkin, true);
 			}
 			applyQualities(destructableData);
+			keepMapCells(destructableData, "Doodads\\DoodadSkins.txt", "Doodads\\Doodads.slk", null);
 		}
 		catch (final IOException e) {
 			throw new RuntimeException(e);
@@ -246,6 +322,7 @@ public class StandardObjectData {
 			applyQualities(profile);
 
 			abilityData.readSLK(this.source.getResourceAsStream("Units\\AbilityData.slk"));
+			keepMapCells(profile, "Units\\AbilitySkin.txt", "Units\\AbilityData.slk", abilityData);
 		}
 		catch (final IOException e) {
 			throw new RuntimeException(e);
@@ -449,6 +526,12 @@ public class StandardObjectData {
 			for (final DataTable table : this.tables) {
 				table.cloneUnit(parentId, cloneId);
 			}
+			// Measured: a custom unit's script name (UnitId2String) is not its parent's but custom_ and its own id.
+			final DataTable unitUi = this.tableMap.get(new StringKey("UnitUI"));
+			final Element unitUiClone = unitUi == null ? null : unitUi.get(cloneId);
+			if (unitUiClone != null) {
+				unitUiClone.setField("name", "custom_" + cloneId);
+			}
 			this.units.put(new StringKey(cloneId), new WarcraftObject(cloneId, this));
 		}
 
@@ -500,6 +583,9 @@ public class StandardObjectData {
 				slkTable.put(this.id, element);
 			}
 			element.setField(field, value, index);
+			for (final Element shadowing : shadowing(slkTable, field)) {
+				shadowing.setField(field, value, index);
+			}
 		}
 
 		@Override
@@ -515,6 +601,38 @@ public class StandardObjectData {
 				slkTable.put(this.id, element);
 			}
 			element.clearFieldList(slk, field);
+			for (final Element shadowing : shadowing(slkTable, field)) {
+				shadowing.clearFieldList(slk, field);
+			}
+		}
+
+		/**
+		 * The entries of this object in the tables read before the given one that have the field too, which a read
+		 * of the field finds first: the 2.0 and later skin files (in the Profile table) repeat fields of the unit
+		 * tables, and a change of the map's object data or of its own table must not be hidden by them.
+		 */
+		private List<Element> shadowing(final DataTable slkTable, final String field) {
+			List<Element> found = Collections.emptyList();
+			for (final DataTable table : this.dataSource.getTables()) {
+				if (table == slkTable) {
+					break;
+				}
+				final Element element = table.get(this.id);
+				if ((element != null) && element.hasField(field)) {
+					if (found.isEmpty()) {
+						found = new ArrayList<>(1);
+					}
+					found.add(element);
+				}
+			}
+			return found;
+		}
+
+		@Override
+		public String getFieldOfTable(final String slk, final String field) {
+			final DataTable table = this.dataSource.getTable(slk);
+			final Element element = table == null ? null : table.get(this.id);
+			return (element != null) && element.hasField(field) ? element.getField(field) : null;
 		}
 
 		@Override
@@ -576,6 +694,9 @@ public class StandardObjectData {
 				slkTable.put(this.id, element);
 			}
 			element.setField(field, value);
+			for (final Element shadowing : shadowing(slkTable, field)) {
+				shadowing.setField(field, value);
+			}
 		}
 
 		@Override
@@ -748,5 +869,6 @@ public class StandardObjectData {
 
 	private StandardObjectData() {
 		this.graphics = GraphicsSet.CLASSIC;
+		this.mapFiles = null;
 	}
 }

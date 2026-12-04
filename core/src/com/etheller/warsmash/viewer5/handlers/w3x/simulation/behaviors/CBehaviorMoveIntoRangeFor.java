@@ -6,6 +6,7 @@ import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CSimulation;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CUnit;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CWidget;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.CAbilityRanged;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.cargohold.CAbilityLoad;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.targeting.AbilityTargetStillAliveVisitor;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.targeting.AbilityTargetVisitor;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.orders.COrder;
@@ -40,6 +41,10 @@ public class CBehaviorMoveIntoRangeFor extends CAbstractRangedBehavior {
 			final CAbilityRanged partnerAbility = this.pairAbilityLocator.getPartnerAbility(simulation, this.unit,
 					targetUnit, false, true);
 			if (partnerAbility != null) {
+				if ((partnerAbility instanceof CAbilityLoad) && !((CAbilityLoad) partnerAbility).isMovingTransport()) {
+					// Found with its range checked: a transport that cannot move takes the unit in from where it is.
+					return true;
+				}
 				return this.unit.canReach(this.target, partnerAbility.getCastRange());
 			}
 		}

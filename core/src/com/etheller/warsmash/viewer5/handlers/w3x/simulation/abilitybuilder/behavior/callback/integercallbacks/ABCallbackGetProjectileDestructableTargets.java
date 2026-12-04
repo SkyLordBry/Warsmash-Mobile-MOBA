@@ -10,7 +10,7 @@ public class ABCallbackGetProjectileDestructableTargets extends ABIntegerCallbac
 
 	@Override
 	public Integer callback(CSimulation game, CUnit caster, Map<String, Object> localStore, final int castId) {
-		return (Integer) localStore.get(ABLocalStoreKeys.PROJECTILEDESTTARGETS + castId);
+		return ABLocalStoreKeys.storedInteger(localStore.get(ABLocalStoreKeys.PROJECTILEDESTTARGETS + castId));
 	}
 
 }

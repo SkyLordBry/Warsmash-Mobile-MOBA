@@ -26,6 +26,7 @@ import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CDestructable;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CSimulation;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CUnit;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CWidget;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.HandleIdAllocator;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.players.CAllianceType;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.players.CPlayer;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.players.vision.CFogModifierJass;
@@ -54,8 +55,11 @@ abstract class CommonNatives {
 	final GameUI gameUI;
 	/** One rectangle reused by the natives that enumerate an area. */
 	final Rectangle tempRect;
+	/** The handle numbers of a script that runs without a game, or null while the game's own allocator is used. */
+	private final HandleIdAllocator ownHandleIds;
 
 	CommonNatives(final CommonEnvironment environment) {
+		this.ownHandleIds = null;
 		this.environment = environment;
 		this.jassProgramVisitor = environment.jassProgramVisitor;
 		this.globals = this.jassProgramVisitor.getGlobalScope();
@@ -70,7 +74,28 @@ abstract class CommonNatives {
 		this.tempRect = environment.tempRect;
 	}
 
+	/**
+	 * For the natives that need no running game (a table, a pool): the lobby's script phase has no world, only the
+	 * handle numbers its scripts are given.
+	 */
+	CommonNatives(final JassProgram program, final HandleIdAllocator handleIds) {
+		this.ownHandleIds = handleIds;
+		this.environment = null;
+		this.jassProgramVisitor = program;
+		this.globals = program.getGlobalScope();
+		this.dataSource = null;
+		this.uiViewport = null;
+		this.uiScene = null;
+		this.war3MapViewer = null;
+		this.meleeUI = null;
+		this.originalFiles = null;
+		this.simulation = null;
+		this.gameUI = null;
+		this.tempRect = null;
+	}
+
 	abstract void register();
+
 
 	HandleJassType type(final String name) {
 		return this.globals.getHandleType(name);
@@ -208,6 +233,9 @@ abstract class CommonNatives {
 	}
 
 	HandleJassValue newHandle(final HandleJassType type, final CAllocatedHandle handle) {
+		if (this.ownHandleIds != null) {
+			return new HandleJassValue(type, handle == null ? null : this.ownHandleIds.assign(handle));
+		}
 		return new HandleJassValue(type,
 				handle == null ? null : this.simulation.getHandleIdAllocator().assign(handle));
 	}
@@ -226,7 +254,12 @@ abstract class CommonNatives {
 
 	void release(final Object handle) {
 		if (handle instanceof CAllocatedHandle) {
-			this.simulation.getHandleIdAllocator().release((CAllocatedHandle) handle);
+			if (this.ownHandleIds != null) {
+				this.ownHandleIds.release((CAllocatedHandle) handle);
+			}
+			else {
+				this.simulation.getHandleIdAllocator().release((CAllocatedHandle) handle);
+			}
 		}
 	}
 

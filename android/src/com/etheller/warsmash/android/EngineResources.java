@@ -30,25 +30,51 @@ final class EngineResources {
 	 * noticed.
 	 */
 	private static final String MANIFEST = "resources.manifest";
+	private static final String ASIDE_PREFIX = "resources.replaced-";
 
 	private EngineResources() {
 	}
 
+	/**
+	 * Unpacks after an update on a thread of its own at process start, so the first window does not wait for it; the
+	 * windows that need the resources call ensureCurrent, which waits for this one and finds the work done.
+	 */
+	static void prepareInBackground(final Context context) {
+		final Thread thread = new Thread(() -> {
+			try {
+				ensureCurrent(context);
+			}
+			catch (final IOException | RuntimeException e) {
+				// The window that needs the resources tries again and reports the failure.
+				Log.w(TAG, "Engine resources are not ready yet", e);
+			}
+		}, "EngineResources");
+		thread.setDaemon(true);
+		thread.start();
+	}
+
+	/** The app's folder on the shared storage; the private files when the system gives none (storage not mounted). */
+	static File appFolder(final Context context) {
+		final File external = context.getExternalFilesDir(null);
+		return external != null ? external : context.getFilesDir();
+	}
+
 	static File folder(final Context context) {
-		return new File(context.getExternalFilesDir(null), FOLDER);
+		return new File(appFolder(context), FOLDER);
 	}
 
 	/**
 	 * Unpacks the resources if the installed package differs from the one that last unpacked them, and removes files
 	 * that an earlier package unpacked but this one no longer ships.
 	 */
-	static void ensureCurrent(final Context context) throws IOException {
-		final File appFolder = context.getExternalFilesDir(null);
+	static synchronized void ensureCurrent(final Context context) throws IOException {
+		final File appFolder = appFolder(context);
 		final File target = new File(appFolder, FOLDER);
 		final File manifest = new File(appFolder, MANIFEST);
 		final String stamp = packageStamp(context);
 		final List<String> previous = readManifest(manifest);
-		if ((previous != null) && !previous.isEmpty() && previous.get(0).equals(stamp) && target.isDirectory()) {
+		if ((previous != null) && !previous.isEmpty() && previous.get(0).equals(stamp) && target.isDirectory()
+				&& target.canWrite()) {
 			return;
 		}
 		final Set<String> shipped = new LinkedHashSet<>();
@@ -68,8 +94,20 @@ final class EngineResources {
 		if (manifest.exists() && !manifest.delete()) {
 			throw new IOException("Unable to reset " + manifest);
 		}
-		for (final String path : shipped) {
-			copyAsset(context, ASSET_ROOT + "/" + path, new File(target, path));
+		if (target.exists() && !target.isDirectory()) {
+			// Something that is not a folder stands where the resources go.
+			moveAside(appFolder, target);
+		}
+		try {
+			copyAll(context, shipped, target);
+		}
+		catch (final IOException e) {
+			// Files that adb push (the shell user) left in the folder cannot be written or deleted by the app, but the
+			// folder itself can be moved aside, which gives the app a folder of its own again.
+			Log.w(TAG, "Engine resources could not be written, replacing the folder", e);
+			moveAside(appFolder, target);
+			copyAll(context, shipped, target);
+			stale.clear();
 		}
 		for (final String path : stale) {
 			final File file = new File(target, path);
@@ -87,6 +125,45 @@ final class EngineResources {
 		}
 		Log.i(TAG, "Engine resources unpacked for " + stamp + ": " + shipped.size() + " files, " + stale.size()
 				+ " removed");
+	}
+
+	private static void copyAll(final Context context, final Set<String> shipped, final File target)
+			throws IOException {
+		for (final String path : shipped) {
+			copyAsset(context, ASSET_ROOT + "/" + path, new File(target, path));
+		}
+	}
+
+	/**
+	 * Renames the folder to a name of its own and removes what can be removed; whatever the app may not delete stays
+	 * under the new name, out of the engine's way, and is tried again at the next unpack.
+	 */
+	private static void moveAside(final File appFolder, final File target) throws IOException {
+		final File[] leftovers = appFolder.listFiles((dir, name) -> name.startsWith(ASIDE_PREFIX));
+		if (leftovers != null) {
+			for (final File leftover : leftovers) {
+				deleteTree(leftover);
+			}
+		}
+		if (!target.exists()) {
+			return;
+		}
+		final File aside = new File(appFolder, ASIDE_PREFIX + System.currentTimeMillis());
+		if (!target.renameTo(aside)) {
+			throw new IOException("Unable to replace " + target + ": the folder cannot be renamed");
+		}
+		deleteTree(aside);
+	}
+
+	private static boolean deleteTree(final File file) {
+		final File[] children = file.isDirectory() ? file.listFiles() : null;
+		boolean all = true;
+		if (children != null) {
+			for (final File child : children) {
+				all &= deleteTree(child);
+			}
+		}
+		return file.delete() && all;
 	}
 
 	/**
@@ -152,6 +229,9 @@ final class EngineResources {
 	private static void copyAsset(final Context context, final String assetPath, final File target)
 			throws IOException {
 		target.getParentFile().mkdirs();
+		if (target.exists() && !target.canWrite()) {
+			target.delete();
+		}
 		try (InputStream in = context.getAssets().open(assetPath);
 				OutputStream out = new FileOutputStream(target)) {
 			final byte[] buffer = new byte[8192];

@@ -33,6 +33,7 @@ public class War3MapConfig implements CPlayerAPI {
 	private CMapDensity creatureDensity;
 	private CGameType gameTypeSelected;
 	private boolean lobbyTeams;
+	private boolean legacyPlayerSlots;
 
 	public War3MapConfig(final int maxPlayers) {
 		// TODO should this be WarsmashConstants.MAX_PLAYERS instead of local
@@ -119,6 +120,26 @@ public class War3MapConfig implements CPlayerAPI {
 		}
 	}
 
+	/** Before the map's config function, which already numbers its players the way the map was saved. */
+	public void applyPlayerLayout(final War3MapW3i mapInfo) {
+		this.legacyPlayerSlots = PlayerSlotLayout.isLegacy(mapInfo);
+	}
+
+	/** True for a map numbered for 12 players and 16 slots, see {@link PlayerSlotLayout}. */
+	public boolean isLegacyPlayerSlots() {
+		return this.legacyPlayerSlots;
+	}
+
+	/** The game's slot of a player number of the map's script or placed units. */
+	public int toSlot(final int number) {
+		return PlayerSlotLayout.toSlot(this.legacyPlayerSlots, this.players.length, number);
+	}
+
+	/** The player number the map's script sees for a game slot. */
+	public int toNumber(final int slot) {
+		return PlayerSlotLayout.toNumber(this.legacyPlayerSlots, this.players.length, slot);
+	}
+
 	public void applyMapInformation(final War3MapW3i mapInfo) {
 		this.mapFlagToEnabled.clear();
 		setMapFlag(CMapFlag.MAP_LOCK_ALLIANCE_CHANGES, mapInfo.hasFlag(War3MapW3iFlags.USE_CUSTOM_FORCES));
@@ -190,14 +211,6 @@ public class War3MapConfig implements CPlayerAPI {
 
 	public CMapDensity getCreatureDensity() {
 		return this.creatureDensity;
-	}
-
-	public float getStartLocationX(final int startLocIndex) {
-		return this.startLocations[startLocIndex].getX();
-	}
-
-	public float getStartLocationY(final int startLocIndex) {
-		return this.startLocations[startLocIndex].getY();
 	}
 
 	@Override

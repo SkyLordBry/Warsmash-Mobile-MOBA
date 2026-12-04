@@ -15,7 +15,7 @@ public class ABConditionIntegerIsEven extends ABCondition {
 	public Boolean callback(CSimulation game, CUnit caster, Map<String, Object> localStore, final int castId) {
 		Integer v1 = ABNumbers.orZero(value.callback(game, caster, localStore, castId));
 
-		return (v1 % 2) == 0;
+		return (intValue(v1) % 2) == 0;
 	}
 
 }

@@ -2,7 +2,9 @@ package com.etheller.warsmash.viewer5.handlers.w3x.simulation.campaign;
 
 import java.io.DataInputStream;
 import java.io.DataOutputStream;
+import java.io.EOFException;
 import java.io.IOException;
+import java.util.Collections;
 import java.util.EnumMap;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -35,6 +37,8 @@ public final class CCampaignProgress {
 		private boolean tutorialCleared;
 		private int menuCampaignIndex = -1;
 		private int classicMenuCampaignIndex = -1;
+		/** Which of the two menu choices a script made last: {@link #MENU_CLASSIC}, {@link #MENU_EXPANSION}, else 0. */
+		private int lastMenuChoice;
 		/** SetDefaultDifficulty, or -1 while the game difficulty is the default. */
 		private int defaultDifficulty = -1;
 		private final Set<Integer> customCampaignButtons = new HashSet<>();
@@ -86,7 +90,29 @@ public final class CCampaignProgress {
 	private static CampaignList campaignList = CampaignList.COMBINED;
 	private static final String STORE_FILE = "Campaigns.w3v";
 	private static final int STORE_VERSION = 6;
+	/**
+	 * After the lists a file may hold the menu choice order of each list: builds that know only the version 6 layout stop
+	 * reading after the lists and lose nothing but this order.
+	 */
+	private static final int MENU_ORDER_MARK = 0x4D454E55;
+	private static final int MENU_CLASSIC = 1;
+	private static final int MENU_EXPANSION = 2;
 	private static boolean loaded;
+	/**
+	 * A custom campaign keeps its own progress, apart from the game's campaign lists: its scripts show its mission
+	 * buttons by their place in its own list.
+	 */
+	public static final String CUSTOM_STORE_FILE = "CustomCampaigns.w3v";
+	private static final Map<String, Progress> CUSTOM_PROGRESS = new HashMap<>();
+	/** The custom campaign the scripts' progress goes to, by {@code War3Campaign.keyOf}; null for the game's own. */
+	private static String customCampaign;
+	private static boolean customLoaded;
+	/** Test builds open every mission and campaign in the menus; the saved progress stays as it is. */
+	private static volatile boolean allMissionsOpen;
+
+	public static void setAllMissionsOpen(final boolean open) {
+		allMissionsOpen = open;
+	}
 
 	private CCampaignProgress() {
 	}
@@ -97,8 +123,27 @@ public final class CCampaignProgress {
 	}
 
 	private static Progress current() {
+		if (customCampaign != null) {
+			if (!customLoaded) {
+				customLoaded = true;
+				CSaveStorage.read(CSaveStorage.profileFile(CUSTOM_STORE_FILE), CCampaignProgress::readAllCustom);
+			}
+			return CUSTOM_PROGRESS.computeIfAbsent(customCampaign, key -> new Progress());
+		}
 		loadOnce();
 		return PROGRESS.computeIfAbsent(campaignList, list -> new Progress());
+	}
+
+	/**
+	 * Makes the progress scripts change and the menus read that of a custom campaign, or again that of the game's own
+	 * campaign lists (null).
+	 */
+	public static void setCustomCampaign(final String key) {
+		customCampaign = key;
+	}
+
+	public static String getCustomCampaign() {
+		return customCampaign;
 	}
 
 	private static void loadOnce() {
@@ -109,6 +154,10 @@ public final class CCampaignProgress {
 	}
 
 	private static void save() {
+		if (customCampaign != null) {
+			CSaveStorage.writeAtomically(CSaveStorage.profileFile(CUSTOM_STORE_FILE), CCampaignProgress::writeAllCustom);
+			return;
+		}
 		CSaveStorage.writeAtomically(CSaveStorage.profileFile(STORE_FILE), CCampaignProgress::writeAll);
 	}
 
@@ -116,6 +165,45 @@ public final class CCampaignProgress {
 	static void forgetLoaded() {
 		PROGRESS.clear();
 		loaded = false;
+		CUSTOM_PROGRESS.clear();
+		customLoaded = false;
+	}
+
+	public static void writeAllCustom(final DataOutputStream out) throws IOException {
+		out.writeInt(STORE_VERSION);
+		out.writeInt(CUSTOM_PROGRESS.size());
+		for (final Map.Entry<String, Progress> entry : CUSTOM_PROGRESS.entrySet()) {
+			out.writeUTF(entry.getKey());
+			entry.getValue().write(out);
+		}
+	}
+
+	public static void readAllCustom(final DataInputStream in) throws IOException {
+		final Map<String, Progress> read = parseCustom(in);
+		CUSTOM_PROGRESS.clear();
+		CUSTOM_PROGRESS.putAll(read);
+		customLoaded = true;
+	}
+
+	private static Map<String, Progress> parseCustom(final DataInputStream in) throws IOException {
+		final int version = in.readInt();
+		if ((version < 1) || (version > STORE_VERSION)) {
+			throw new IOException("Unknown custom campaign progress version");
+		}
+		final Map<String, Progress> read = new HashMap<>();
+		final int campaigns = in.readInt();
+		for (int i = 0; i < campaigns; i++) {
+			final String key = in.readUTF();
+			final Progress progress = new Progress();
+			progress.read(in, version);
+			read.put(key, progress);
+		}
+		return read;
+	}
+
+	/** The progress of one custom campaign as a profile's file of them holds it, read as {@link #readSnapshot}. */
+	public static Snapshot readCustomSnapshot(final DataInputStream in, final String key) throws IOException {
+		return new Snapshot(parseCustom(in).get(key));
 	}
 
 	public static void writeAll(final DataOutputStream out) throws IOException {
@@ -124,6 +212,12 @@ public final class CCampaignProgress {
 		for (final Map.Entry<CampaignList, Progress> entry : PROGRESS.entrySet()) {
 			out.writeUTF(entry.getKey().name());
 			entry.getValue().write(out);
+		}
+		out.writeInt(MENU_ORDER_MARK);
+		out.writeInt(PROGRESS.size());
+		for (final Map.Entry<CampaignList, Progress> entry : PROGRESS.entrySet()) {
+			out.writeUTF(entry.getKey().name());
+			out.writeInt(entry.getValue().lastMenuChoice);
 		}
 	}
 
@@ -160,8 +254,35 @@ public final class CCampaignProgress {
 					// A list a later version knows about; this one cannot show it.
 				}
 			}
+			readMenuOrder(in, read);
 		}
 		return read;
+	}
+
+	private static void readMenuOrder(final DataInputStream in, final Map<CampaignList, Progress> read)
+			throws IOException {
+		try {
+			if (in.readInt() != MENU_ORDER_MARK) {
+				return;
+			}
+			final int lists = in.readInt();
+			for (int i = 0; i < lists; i++) {
+				final String listName = in.readUTF();
+				final int choice = in.readInt();
+				try {
+					final Progress progress = read.get(CampaignList.valueOf(listName));
+					if (progress != null) {
+						progress.lastMenuChoice = choice;
+					}
+				}
+				catch (final IllegalArgumentException e) {
+					// A list this version cannot show.
+				}
+			}
+		}
+		catch (final EOFException e) {
+			// A file written before the order was kept, or by a build that drops it.
+		}
 	}
 
 	/**
@@ -170,17 +291,39 @@ public final class CCampaignProgress {
 	 */
 	public static final class Snapshot {
 		private final Progress progress;
+		/** Campaigns opened by hand ({@link CampaignUnlock}), by number: shown as played through, never saved here. */
+		private final Set<Integer> unlocked;
 
 		private Snapshot(final Progress progress) {
+			this(progress, Collections.emptySet());
+		}
+
+		private Snapshot(final Progress progress, final Set<Integer> unlocked) {
 			this.progress = progress != null ? progress : new Progress();
+			this.unlocked = unlocked;
+		}
+
+		/** The same progress with these campaigns opened by hand; the progress itself is not touched. */
+		public Snapshot unlocking(final Set<Integer> campaigns) {
+			return new Snapshot(this.progress, new HashSet<>(campaigns));
+		}
+
+		/** What the profile has reached, without the campaigns opened by hand. */
+		public Snapshot real() {
+			return this.unlocked.isEmpty() ? this : new Snapshot(this.progress);
+		}
+
+		public boolean isUnlocked(final int campaign) {
+			return this.unlocked.contains(campaign);
 		}
 
 		public boolean isMissionAvailable(final int campaign, final int mission) {
-			return this.progress.missions.contains(missionKey(campaign, mission));
+			return allMissionsOpen || this.unlocked.contains(campaign)
+					|| this.progress.missions.contains(missionKey(campaign, mission));
 		}
 
 		public boolean isCampaignAvailable(final int campaign) {
-			return this.progress.campaigns.contains(campaign);
+			return allMissionsOpen || this.unlocked.contains(campaign) || this.progress.campaigns.contains(campaign);
 		}
 
 		public int getMenuCampaignIndex() {
@@ -188,7 +331,7 @@ public final class CCampaignProgress {
 		}
 
 		public boolean isOpeningCinematicAvailable(final int campaign) {
-			return this.progress.openingCinematics.contains(campaign);
+			return this.unlocked.contains(campaign) || this.progress.openingCinematics.contains(campaign);
 		}
 
 		/** A mission the player has won; scripts do not tell for every campaign's last mission. */
@@ -203,12 +346,35 @@ public final class CCampaignProgress {
 
 		/** Scripts open a campaign's ending cinematic when its last mission is won. */
 		public boolean isEndingCinematicAvailable(final int campaign) {
-			return this.progress.endingCinematics.contains(campaign);
+			return this.unlocked.contains(campaign) || this.progress.endingCinematics.contains(campaign);
 		}
 
 		public int getClassicMenuCampaignIndex() {
 			return this.progress.classicMenuCampaignIndex;
 		}
+
+		/** A custom campaign's mission button a script has shown, by its place in the campaign's list. */
+		public boolean isCustomCampaignButtonVisible(final int button) {
+			return allMissionsOpen || this.progress.customCampaignButtons.contains(button);
+		}
+
+		/**
+		 * The campaign a combined campaign list opens on: the menu choice a mission made last, whichever of the two
+		 * the mission's campaign makes. A file from before the order was kept has the expansion's choice, as it always
+		 * had.
+		 */
+		public int getCombinedMenuCampaignIndex() {
+			final Progress shown = this.progress;
+			if ((shown.lastMenuChoice == MENU_CLASSIC) && (shown.classicMenuCampaignIndex >= 0)) {
+				return shown.classicMenuCampaignIndex;
+			}
+			return shown.menuCampaignIndex >= 0 ? shown.menuCampaignIndex : shown.classicMenuCampaignIndex;
+		}
+	}
+
+	/** What the playing profile has reached in the campaign list the game plays, as the menus read a file. */
+	public static Snapshot currentSnapshot() {
+		return new Snapshot(current());
 	}
 
 	/** An empty progress, as a new profile has. */
@@ -265,7 +431,7 @@ public final class CCampaignProgress {
 	}
 
 	public static boolean isMissionAvailable(final int campaign, final int mission) {
-		return current().missions.contains(missionKey(campaign, mission));
+		return allMissionsOpen || current().missions.contains(missionKey(campaign, mission));
 	}
 
 	/** The player won a campaign's mission, as the campaign screens mark it. */
@@ -288,7 +454,7 @@ public final class CCampaignProgress {
 	}
 
 	public static boolean isCampaignAvailable(final int campaign) {
-		return current().campaigns.contains(campaign);
+		return allMissionsOpen || current().campaigns.contains(campaign);
 	}
 
 	public static void setOpeningCinematicAvailable(final int campaign, final boolean available) {
@@ -315,17 +481,11 @@ public final class CCampaignProgress {
 		save();
 	}
 
-	public static boolean isTutorialCleared() {
-		return current().tutorialCleared;
-	}
-
 	public static void setMenuCampaignIndex(final int campaignIndex) {
-		current().menuCampaignIndex = campaignIndex;
+		final Progress progress = current();
+		progress.menuCampaignIndex = campaignIndex;
+		progress.lastMenuChoice = MENU_EXPANSION;
 		save();
-	}
-
-	public static int getMenuCampaignIndex() {
-		return current().menuCampaignIndex;
 	}
 
 	/**
@@ -333,12 +493,10 @@ public final class CCampaignProgress {
 	 * expansion screen keeps its own choice (SetCampaignMenuRaceEx).
 	 */
 	public static void setClassicMenuCampaignIndex(final int campaignIndex) {
-		current().classicMenuCampaignIndex = campaignIndex;
+		final Progress progress = current();
+		progress.classicMenuCampaignIndex = campaignIndex;
+		progress.lastMenuChoice = MENU_CLASSIC;
 		save();
-	}
-
-	public static int getClassicMenuCampaignIndex() {
-		return current().classicMenuCampaignIndex;
 	}
 
 	/** The campaign difficulty the menu starts on, as an ordinal of the difficulties; -1 when scripts never set one. */

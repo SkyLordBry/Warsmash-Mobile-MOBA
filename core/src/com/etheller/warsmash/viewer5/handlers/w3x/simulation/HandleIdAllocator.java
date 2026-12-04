@@ -3,11 +3,20 @@ package com.etheller.warsmash.viewer5.handlers.w3x.simulation;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
+import java.util.function.Consumer;
 
+import com.etheller.interpreter.ast.scope.HandleIdSource;
 import com.etheller.interpreter.ast.util.CAllocatedHandle;
 import com.etheller.interpreter.ast.util.CHandle;
+import com.etheller.warsmash.viewer5.handlers.w3x.TextTag;
 import com.etheller.warsmash.viewer5.handlers.w3x.save.SavedAddedFields;
+import com.etheller.warsmash.viewer5.handlers.w3x.save.SavedTransient;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.campaign.CImage;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.util.ScriptHandleTable;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.util.SimulationRenderComponentLightning;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.util.SimulationRenderComponentUbersplat;
 
 /**
  * Numbers game objects. Script handles get ids from a handle table that works like the one of 1.29: one counter for
@@ -19,7 +28,7 @@ import com.etheller.warsmash.viewer5.handlers.w3x.save.SavedAddedFields;
  * Abilities and buffs are not handles in 1.29 and take no ids from the table; they are numbered by a counter of their
  * own.
  */
-public class HandleIdAllocator implements SavedAddedFields {
+public class HandleIdAllocator implements SavedAddedFields, HandleIdSource {
 	public static final int FIRST_HANDLE_ID = 0x100000;
 	/** Where the single counter of saves from before the handle table started. Map destructables were made first. */
 	public static final int LEGACY_FIRST_ID = 3412532;
@@ -29,6 +38,11 @@ public class HandleIdAllocator implements SavedAddedFields {
 	private static final int GIVEN_BACK = Integer.MIN_VALUE / 2;
 	/** A handle of a save from before its kind had numbers of its own: it is numbered in the handle table. */
 	public static final int UNNUMBERED = Integer.MIN_VALUE;
+	private static final int TABLE = 0;
+	private static final int TEXT_TAGS = 1;
+	private static final int LIGHTNINGS = 2;
+	private static final int IMAGES = 3;
+	private static final int UBERSPLATS = 4;
 
 	private int next = LEGACY_FIRST_ID;
 	private int nextHandleId = FIRST_HANDLE_ID;
@@ -46,6 +60,15 @@ public class HandleIdAllocator implements SavedAddedFields {
 	 * first time a script asks, in that order.
 	 */
 	private final List<UntrackedHandle> untrackedHandles = new ArrayList<>();
+	/**
+	 * The handles scripts got the id of, to give them back when a script reads an integer as a handle. An entry goes
+	 * when its id is freed, so it always names the handle that holds the id; by pool and id.
+	 */
+	private ScriptHandleTable scriptHandleTable;
+	/** The map of saves from before the table above: its entries move into it when a script next asks. */
+	private Map<Long, Object> scriptHandles;
+	@SavedTransient
+	private Consumer<Object> releaseListener;
 	private int nextEarlyId;
 	private int earlyIdEnd;
 	private boolean earlyIds;
@@ -109,8 +132,40 @@ public class HandleIdAllocator implements SavedAddedFields {
 	 * local variable kept it by the end of the step.
 	 */
 	public void release(final CAllocatedHandle handle) {
-		if ((handle != null) && handle.releaseHandle() && (handle.getHandleId() > 0)) {
-			this.releasedHandles.add(handle);
+		if ((handle != null) && handle.releaseHandle()) {
+			if (this.releaseListener != null) {
+				this.releaseListener.accept(handle);
+			}
+			if (handle.getHandleId() > 0) {
+				this.releasedHandles.add(handle);
+			}
+		}
+	}
+
+	/** Tells the listener of each handle that is destroyed, once; a script that holds handles lets go of them. */
+	public void setReleaseListener(final Consumer<Object> listener) {
+		this.releaseListener = listener;
+	}
+
+	/**
+	 * A script let go of a destroyed handle that no other id will name: the table of handles scripts got ids of, and the
+	 * numbering of handles that have no id field, let go of it too.
+	 */
+	public void forgetScriptHandle(final Object handle) {
+		int handleId = 0;
+		if (handle instanceof CHandle) {
+			handleId = ((CHandle) handle).getHandleId();
+		}
+		if ((handleId == 0) || (handleId == UNNUMBERED)) {
+			for (int i = 0; i < this.untrackedHandles.size(); i++) {
+				if (this.untrackedHandles.get(i).handle == handle) {
+					handleId = this.untrackedHandles.remove(i).handleId;
+					break;
+				}
+			}
+		}
+		if ((handleId != 0) && (handleId != UNNUMBERED) && (scriptHandles().get(poolOf(handle), handleId) == handle)) {
+			scriptHandles().remove(poolOf(handle), handleId);
 		}
 	}
 
@@ -156,6 +211,7 @@ public class HandleIdAllocator implements SavedAddedFields {
 	}
 
 	private void pushFreeId(final int handleId) {
+		scriptHandles().remove(TABLE, handleId);
 		if (this.freeHandleIdCount == this.freeHandleIds.length) {
 			this.freeHandleIds = Arrays.copyOf(this.freeHandleIds, this.freeHandleIds.length * 2);
 		}
@@ -178,6 +234,7 @@ public class HandleIdAllocator implements SavedAddedFields {
 
 	public void freeTextTagId(final int textTagId) {
 		if ((textTagId >= 0) && (textTagId < TEXT_TAG_COUNT)) {
+			scriptHandles().remove(TEXT_TAGS, textTagId);
 			for (int i = 0; i < this.freeTextTagIdCount; i++) {
 				if (this.freeTextTagIds[i] == textTagId) {
 					return;
@@ -186,6 +243,7 @@ public class HandleIdAllocator implements SavedAddedFields {
 			this.freeTextTagIds[this.freeTextTagIdCount++] = textTagId;
 		}
 		else if (textTagId >= TEXT_TAG_COUNT) {
+			scriptHandles().remove(TEXT_TAGS, textTagId);
 			freeHandleId(textTagId);
 		}
 	}
@@ -207,6 +265,7 @@ public class HandleIdAllocator implements SavedAddedFields {
 
 	public void freeImageId(final int imageId) {
 		if (imageId >= 0) {
+			scriptHandles().remove(IMAGES, imageId);
 			this.freeImageIds.add(imageId);
 		}
 	}
@@ -220,12 +279,88 @@ public class HandleIdAllocator implements SavedAddedFields {
 
 	public void freeUbersplatId(final int ubersplatId) {
 		if (ubersplatId >= 0) {
+			scriptHandles().remove(UBERSPLATS, ubersplatId);
 			this.freeUbersplatIds.add(ubersplatId);
 		}
 	}
 
 	/** The id GetHandleId gives a script. */
+	@Override
 	public int handleIdOf(final Object handle) {
+		final int handleId = numberOf(handle);
+		scriptHandles().put(poolOf(handle), handleId, handle);
+		return handleId;
+	}
+
+	/**
+	 * The handle a script got the id of that holds it now; null when the id was freed since, or the handle holding it
+	 * was never asked for its id (see {@code CSimulation.handleOfId} for the ones found without).
+	 */
+	@Override
+	public Object handleOfId(final int handleId, final String typeName) {
+		final int pool = poolOf(typeName);
+		final Object handle = scriptHandles().get(pool, handleId);
+		if ((handle instanceof CHandle) && (((CHandle) handle).getHandleId() != handleId)) {
+			return null;
+		}
+		if ((pool == LIGHTNINGS) && (handle instanceof SimulationRenderComponentLightning)
+				&& ((SimulationRenderComponentLightning) handle).isRemoved()) {
+			// Lightning ids are never given again, so a destroyed one has nothing to free its entry.
+			scriptHandles().remove(pool, handleId);
+			return null;
+		}
+		return handle;
+	}
+
+	private ScriptHandleTable scriptHandles() {
+		if (this.scriptHandleTable == null) {
+			this.scriptHandleTable = new ScriptHandleTable(FIRST_HANDLE_ID);
+		}
+		if (this.scriptHandles != null) {
+			for (final Map.Entry<Long, Object> entry : this.scriptHandles.entrySet()) {
+				final long key = entry.getKey();
+				this.scriptHandleTable.put((int) (key >>> 32), (int) key, entry.getValue());
+			}
+			this.scriptHandles = null;
+		}
+		return this.scriptHandleTable;
+	}
+
+	private static int poolOf(final Object handle) {
+		if (handle instanceof TextTag) {
+			return TEXT_TAGS;
+		}
+		if (handle instanceof SimulationRenderComponentLightning) {
+			return LIGHTNINGS;
+		}
+		if (handle instanceof CImage) {
+			return IMAGES;
+		}
+		if (handle instanceof SimulationRenderComponentUbersplat) {
+			return UBERSPLATS;
+		}
+		return TABLE;
+	}
+
+	private static int poolOf(final String typeName) {
+		if (typeName == null) {
+			return TABLE;
+		}
+		switch (typeName) {
+		case "texttag":
+			return TEXT_TAGS;
+		case "lightning":
+			return LIGHTNINGS;
+		case "image":
+			return IMAGES;
+		case "ubersplat":
+			return UBERSPLATS;
+		default:
+			return TABLE;
+		}
+	}
+
+	private int numberOf(final Object handle) {
 		if (handle instanceof CHandle) {
 			if ((handle instanceof CAllocatedHandle) && (((CHandle) handle).getHandleId() == 0)) {
 				((CAllocatedHandle) handle).setHandleId(createHandleId());

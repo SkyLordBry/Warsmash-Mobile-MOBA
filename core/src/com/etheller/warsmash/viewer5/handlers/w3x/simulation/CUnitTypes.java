@@ -120,8 +120,12 @@ final class CUnitTypes {
 		final List<CAbility> persistedAbilities = new ArrayList<>();
 		final List<CAbility> removedAbilities = new ArrayList<>();
 		final List<CAbility> startingAbilities = new ArrayList<>(self.abilities);
+		final CAbilityInventory inventory = self.getInventoryData();
 		for (final CAbility ability : startingAbilities) {
-			if (!ability.isPermanent() && !sharedAbilities.contains(ability.getAlias())
+			// An item's abilities stay through a change of form: the inventory still holds them, and the bonuses of the
+			// carried items go on counting.
+			if (!ability.isPermanent() && ((inventory == null) || !inventory.isHeldItemAbility(ability))
+					&& !sharedAbilities.contains(ability.getAlias())
 					&& (!ability.isHero() || !self.unitType.isHero())
 					&& !(ability.getAbilityCategory() == CAbilityCategory.BUFF)) {
 				ability.onRemove(game, self);
@@ -200,7 +204,7 @@ final class CUnitTypes {
 			else if (!(ability instanceof CAbilityMove) && !(ability instanceof CAbilityAttack)
 					&& !(ability instanceof CAbilityInventory) && (ability.getItem() == null)
 					&& !isPassiveKeptByIllusion(ability)) {
-				if ((self.getHeroData() != null) || !isSpellLostByIllusion(ability)) {
+				if (((self.getHeroData() != null) || !isSpellLostByIllusion(ability)) && (ability.getAlias() != null)) {
 					self.illusionState.illusionAbilityLevels.put(ability.getAlias().getValue(),
 							ability instanceof CLevelingAbility ? Math.max(1, ((CLevelingAbility) ability).getLevel())
 									: 1);

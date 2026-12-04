@@ -73,7 +73,7 @@ public class CAbilityDeathAndDecay extends CAbilityPointTargetSpellBase {
 					(enumUnit) -> {
 						if (enumUnit.canBeAreaTargetedBy(simulation, caster, CAreaTargetVisibility.ANY,
 								getTargetsAllowed(),
-								BooleanAbilityTargetCheckReceiver.<CWidget>getInstance().reset())) {
+								new BooleanAbilityTargetCheckReceiver<CWidget>())) {
 							enumUnit.damage(simulation, caster, DAMAGE_FLAGS, CAttackType.SPELLS,
 									CDamageType.UNIVERSAL, CWeaponSoundTypeJass.WHOKNOWS.name(),
 									enumUnit.getMaximumLife() * this.maxLifeFractionPerSecond * INTERVAL

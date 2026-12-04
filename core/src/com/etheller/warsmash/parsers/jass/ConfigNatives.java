@@ -21,6 +21,7 @@ import com.etheller.warsmash.viewer5.handlers.w3x.simulation.HandleIdAllocator;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.targeting.AbilityPointTarget;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.config.CBasePlayer;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.config.CPlayerAPI;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.config.PlayerSlotLayout;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.config.War3MapConfig;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.config.War3MapConfigStartLoc;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.players.CAllianceType;
@@ -41,7 +42,6 @@ import com.etheller.warsmash.viewer5.handlers.w3x.simulation.trigger.enumtypes.C
 import java.util.HashMap;
 import java.util.Map;
 
-import static com.etheller.warsmash.parsers.jass.CommonNatives.enumValue;
 import static com.etheller.warsmash.parsers.jass.CommonNatives.intArg;
 import static com.etheller.warsmash.parsers.jass.CommonNatives.nullable;
 
@@ -101,6 +101,9 @@ final class ConfigNatives {
 					final Integer whichStartLoc = arguments.get(0).visit(IntegerJassValueVisitor.getInstance());
 					final AbilityPointTarget whichLocation = arguments.get(1)
 							.visit(ObjectJassValueVisitor.<AbilityPointTarget>getInstance());
+					if (whichLocation == null) {
+						return null;
+					}
 					mapConfig.getStartLoc(whichStartLoc).setX(whichLocation.x);
 					mapConfig.getStartLoc(whichStartLoc).setY(whichLocation.y);
 					return null;
@@ -324,7 +327,13 @@ final class ConfigNatives {
 							playerAPI.setColor(player, (CPlayerColor) playerColor);
 						}
 						else if (playerColor instanceof UnknownEnumHandle) {
-							unknownPlayerColors.put(player.getId(), ((UnknownEnumHandle) playerColor).getHandleId());
+							final int colorId = ((UnknownEnumHandle) playerColor).getHandleId();
+							unknownPlayerColors.put(player.getId(), colorId);
+							// Measured on 1.29: a colour past the table draws as its index modulo the table size, and
+							// a negative one leaves the player's colour as it was.
+							if (colorId >= 0) {
+								playerAPI.setColor(player, CPlayerColor.VALUES[colorId % CPlayerColor.VALUES.length]);
+							}
 						}
 					}
 					return null;
@@ -546,11 +555,11 @@ final class ConfigNatives {
 				});
 
 		jassProgramVisitor.getJassNativeManager().createNative("Player", (arguments, globalScope, triggerScope) -> {
-			final int playerIndex = arguments.get(0).visit(IntegerJassValueVisitor.getInstance());
-			if ((playerIndex < 0) || (playerIndex >= WarsmashConstants.MAX_PLAYERS)) {
+			final int playerNumber = arguments.get(0).visit(IntegerJassValueVisitor.getInstance());
+			if ((playerNumber < 0) || (playerNumber >= WarsmashConstants.MAX_PLAYERS)) {
 				return playerType.getNullValue();
 			}
-			final CBasePlayer player = playerAPI.getPlayer(playerIndex);
+			final CBasePlayer player = playerAPI.getPlayer(mapConfig.toSlot(playerNumber));
 			// As in 1.29, a player's handle is made when the script first asks for it.
 			if (player.getHandleId() == 0) {
 				player.setHandleId(handleIdAllocator.createHandleId());
@@ -560,32 +569,35 @@ final class ConfigNatives {
 		jassProgramVisitor.getJassNativeManager().createNative("GetPlayerId",
 				(arguments, globalScope, triggerScope) -> {
 					final CPlayerJass whichPlayer = arguments.get(0).visit(ObjectJassValueVisitor.getInstance());
-					return (whichPlayer == null) ? IntegerJassValue.of(0) : IntegerJassValue.of(whichPlayer.getId());
+					return (whichPlayer == null) ? IntegerJassValue.of(0) : IntegerJassValue.of(mapConfig.toNumber(whichPlayer.getId()));
 				});
 
+		// A map saved for 12 players sees the neutrals at 12 to 15 and loops over 16 slots, see PlayerSlotLayout.
 		jassProgramVisitor.getJassNativeManager().createNative("GetPlayerNeutralAggressive",
 				(arguments, globalScope, triggerScope) -> {
-					return IntegerJassValue.of(WarsmashConstants.MAX_PLAYERS - 4);
+					return IntegerJassValue.of(mapConfig.toNumber(WarsmashConstants.MAX_PLAYERS - 4));
 				});
 		jassProgramVisitor.getJassNativeManager().createNative("GetBJPlayerNeutralVictim",
 				(arguments, globalScope, triggerScope) -> {
-					return IntegerJassValue.of(WarsmashConstants.MAX_PLAYERS - 3);
+					return IntegerJassValue.of(mapConfig.toNumber(WarsmashConstants.MAX_PLAYERS - 3));
 				});
 		jassProgramVisitor.getJassNativeManager().createNative("GetBJPlayerNeutralExtra",
 				(arguments, globalScope, triggerScope) -> {
-					return IntegerJassValue.of(WarsmashConstants.MAX_PLAYERS - 2);
+					return IntegerJassValue.of(mapConfig.toNumber(WarsmashConstants.MAX_PLAYERS - 2));
 				});
 		jassProgramVisitor.getJassNativeManager().createNative("GetPlayerNeutralPassive",
 				(arguments, globalScope, triggerScope) -> {
-					return IntegerJassValue.of(WarsmashConstants.MAX_PLAYERS - 1);
+					return IntegerJassValue.of(mapConfig.toNumber(WarsmashConstants.MAX_PLAYERS - 1));
 				});
 		jassProgramVisitor.getJassNativeManager().createNative("GetBJMaxPlayers",
 				(arguments, globalScope, triggerScope) -> {
-					return IntegerJassValue.of(WarsmashConstants.MAX_PLAYERS - 4);
+					return IntegerJassValue.of(PlayerSlotLayout.scriptPlayers(mapConfig.isLegacyPlayerSlots(),
+							WarsmashConstants.MAX_PLAYERS));
 				});
 		jassProgramVisitor.getJassNativeManager().createNative("GetBJMaxPlayerSlots",
 				(arguments, globalScope, triggerScope) -> {
-					return IntegerJassValue.of(WarsmashConstants.MAX_PLAYERS);
+					return IntegerJassValue.of(PlayerSlotLayout.scriptSlots(mapConfig.isLegacyPlayerSlots(),
+							WarsmashConstants.MAX_PLAYERS));
 				});
 	}
 }

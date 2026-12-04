@@ -49,6 +49,9 @@ public class CAbilityNeutralBuilding extends AbstractGenericAliasedAbility {
 		}
 	}
 
+	// Measured (1.29, whose data has no NeutralBuildingPollPeriod): a shop finds its patrons 2 s after it is made.
+	private static final float DEFAULT_POLL_PERIOD = 2.0f;
+
 	private static final int INTERACTION_TYPE_ANY_UNIT_W_INVENTORY = 1;
 	private static final int INTERACTION_TYPE_ANY_NON_BUILDING = 2;
 	private static final int INTERACTION_TYPE_ANY = 4;
@@ -79,8 +82,14 @@ public class CAbilityNeutralBuilding extends AbstractGenericAliasedAbility {
 
 	@Override
 	public void onAdd(final CSimulation game, final CUnit unit) {
-		// TODO Auto-generated method stub
+		// Measured (1.29): a new shop first looks for patrons one poll period after it is made, so nothing can be
+		// bought from it before then.
+		this.nextUpdateTick = game.getGameTurnTick() + pollPeriodTicks(game);
+	}
 
+	private static int pollPeriodTicks(final CSimulation game) {
+		final float period = game.getGameplayConstants().getNeutralBuildingPollPeriod();
+		return Math.max(1, CTimer.ceilSteps(period > 0 ? period : DEFAULT_POLL_PERIOD));
 	}
 
 	@Override
@@ -111,8 +120,7 @@ public class CAbilityNeutralBuilding extends AbstractGenericAliasedAbility {
 						perUnitCallback);
 				unit.notifyOrdersChanged();
 			}
-			this.nextUpdateTick = gameTurnTick
-					+ Math.max(1, CTimer.ceilSteps(game.getGameplayConstants().getNeutralBuildingPollPeriod()));
+			this.nextUpdateTick = gameTurnTick + pollPeriodTicks(game);
 		}
 	}
 

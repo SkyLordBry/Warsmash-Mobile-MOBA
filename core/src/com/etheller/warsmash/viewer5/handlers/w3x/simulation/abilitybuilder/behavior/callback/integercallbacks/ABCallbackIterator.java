@@ -14,10 +14,10 @@ public class ABCallbackIterator extends ABIntegerCallback {
 	@Override
 	public Integer callback(CSimulation game, CUnit caster, Map<String, Object> localStore, final int castId) {
 		if (this.unique != null) {
-			return (Integer) localStore.get(ABLocalStoreKeys.combineKey(ABLocalStoreKeys.ITERATORCOUNT+"$"+this.unique.callback(game, caster, localStore, castId), castId));
+			return ABLocalStoreKeys.storedInteger(localStore.get(ABLocalStoreKeys.combineKey(ABLocalStoreKeys.ITERATORCOUNT+"$"+this.unique.callback(game, caster, localStore, castId), castId)));
 		}
 		else {
-			return (Integer) localStore.get(ABLocalStoreKeys.combineKey(ABLocalStoreKeys.ITERATORCOUNT, castId));
+			return ABLocalStoreKeys.storedInteger(localStore.get(ABLocalStoreKeys.combineKey(ABLocalStoreKeys.ITERATORCOUNT, castId)));
 		}
 	}
 

@@ -6,6 +6,7 @@ import java.util.List;
 import com.badlogic.gdx.math.Rectangle;
 import com.etheller.interpreter.ast.scope.trigger.RemovableTriggerEvent;
 import com.etheller.interpreter.ast.util.AllocatedHandle;
+import com.etheller.warsmash.viewer5.handlers.w3x.save.SavedFormerly;
 
 public class CRegion extends AllocatedHandle {
 	private Rectangle currentBounds;
@@ -104,20 +105,8 @@ public class CRegion extends AllocatedHandle {
 		regionManager.addRectForRegion(this, this.currentBounds);
 	}
 
-	public Rectangle getCurrentBounds() {
-		return this.currentBounds;
-	}
-
-	public void setCurrentBounds(final Rectangle currentBounds) {
-		this.currentBounds = currentBounds;
-	}
-
 	public boolean isComplexRegion() {
 		return this.complexRegion;
-	}
-
-	public void setComplexRegion(final boolean complexRegion) {
-		this.complexRegion = complexRegion;
 	}
 
 	public boolean contains(final float x, final float y, final CRegionManager regionManager) {
@@ -140,21 +129,47 @@ public class CRegion extends AllocatedHandle {
 
 	public RemovableTriggerEvent add(final CRegionTriggerEnter triggerEnter) {
 		this.enterTriggers.add(triggerEnter);
-		return new RemovableTriggerEvent(triggerEnter.getTrigger()) {
-			@Override
-			public void remove() {
-				CRegion.this.enterTriggers.remove(triggerEnter);
-			}
-		};
+		return new EnterRegistration(this, triggerEnter);
 	}
 
 	public RemovableTriggerEvent add(final CRegionTriggerLeave leaveTrigger) {
 		this.leaveTriggers.add(leaveTrigger);
-		return new RemovableTriggerEvent(leaveTrigger.getTrigger()) {
-			@Override
-			public void remove() {
-				CRegion.this.leaveTriggers.remove(leaveTrigger);
-			}
-		};
+		return new LeaveRegistration(this, leaveTrigger);
+	}
+
+	private static final class EnterRegistration extends RemovableTriggerEvent {
+		@SavedFormerly("this$0")
+		private final CRegion region;
+		@SavedFormerly("val$triggerEnter")
+		private final CRegionTriggerEnter triggerEnter;
+
+		private EnterRegistration(final CRegion region, final CRegionTriggerEnter triggerEnter) {
+			super(triggerEnter.getTrigger());
+			this.region = region;
+			this.triggerEnter = triggerEnter;
+		}
+
+		@Override
+		public void remove() {
+			this.region.enterTriggers.remove(this.triggerEnter);
+		}
+	}
+
+	private static final class LeaveRegistration extends RemovableTriggerEvent {
+		@SavedFormerly("this$0")
+		private final CRegion region;
+		@SavedFormerly("val$leaveTrigger")
+		private final CRegionTriggerLeave leaveTrigger;
+
+		private LeaveRegistration(final CRegion region, final CRegionTriggerLeave leaveTrigger) {
+			super(leaveTrigger.getTrigger());
+			this.region = region;
+			this.leaveTrigger = leaveTrigger;
+		}
+
+		@Override
+		public void remove() {
+			this.region.leaveTriggers.remove(this.leaveTrigger);
+		}
 	}
 }

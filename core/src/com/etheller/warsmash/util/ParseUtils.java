@@ -1,8 +1,10 @@
 package com.etheller.warsmash.util;
 
 import java.io.ByteArrayOutputStream;
+import java.io.EOFException;
 import java.io.IOException;
 import java.nio.charset.Charset;
+import java.util.Arrays;
 
 import com.google.common.io.LittleEndianDataInputStream;
 import com.google.common.io.LittleEndianDataOutputStream;
@@ -31,8 +33,18 @@ public class ParseUtils {
 
 	public static float[] readFloatArray(final LittleEndianDataInputStream stream, final int length)
 			throws IOException {
-		final float[] array = new float[length];
-		readFloatArray(stream, array);
+		float[] array = new float[firstCapacity(length)];
+		for (int i = 0; i < length; i++) {
+			if (i == array.length) {
+				array = Arrays.copyOf(array, grownCapacity(array.length, length));
+			}
+			try {
+				array[i] = stream.readFloat();
+			}
+			catch (final EOFException e) {
+				throw countedEnd(i, length);
+			}
+		}
 		return array;
 	}
 
@@ -45,8 +57,18 @@ public class ParseUtils {
 
 	public static long[] readUInt32Array(final LittleEndianDataInputStream stream, final int length)
 			throws IOException {
-		final long[] array = new long[length];
-		readUInt32Array(stream, array);
+		long[] array = new long[firstCapacity(length)];
+		for (int i = 0; i < length; i++) {
+			if (i == array.length) {
+				array = Arrays.copyOf(array, grownCapacity(array.length, length));
+			}
+			try {
+				array[i] = readUInt32(stream);
+			}
+			catch (final EOFException e) {
+				throw countedEnd(i, length);
+			}
+		}
 		return array;
 	}
 
@@ -56,9 +78,20 @@ public class ParseUtils {
 		}
 	}
 
-	public static int[] readInt32Array(final LittleEndianDataInputStream stream, final int length) throws IOException {
-		final int[] array = new int[length];
-		readInt32Array(stream, array);
+	public static int[] readInt32Array(final LittleEndianDataInputStream stream, final int length)
+			throws IOException {
+		int[] array = new int[firstCapacity(length)];
+		for (int i = 0; i < length; i++) {
+			if (i == array.length) {
+				array = Arrays.copyOf(array, grownCapacity(array.length, length));
+			}
+			try {
+				array[i] = stream.readInt();
+			}
+			catch (final EOFException e) {
+				throw countedEnd(i, length);
+			}
+		}
 		return array;
 	}
 
@@ -68,9 +101,20 @@ public class ParseUtils {
 		}
 	}
 
-	public static int[] readUInt16Array(final LittleEndianDataInputStream stream, final int length) throws IOException {
-		final int[] array = new int[length];
-		readUInt16Array(stream, array);
+	public static int[] readUInt16Array(final LittleEndianDataInputStream stream, final int length)
+			throws IOException {
+		int[] array = new int[firstCapacity(length)];
+		for (int i = 0; i < length; i++) {
+			if (i == array.length) {
+				array = Arrays.copyOf(array, grownCapacity(array.length, length));
+			}
+			try {
+				array[i] = readUInt16(stream);
+			}
+			catch (final EOFException e) {
+				throw countedEnd(i, length);
+			}
+		}
 		return array;
 	}
 
@@ -83,9 +127,38 @@ public class ParseUtils {
 
 	public static short[] readUInt8Array(final LittleEndianDataInputStream stream, final int length)
 			throws IOException {
-		final short[] array = new short[length];
-		readUInt8Array(stream, array);
+		short[] array = new short[firstCapacity(length)];
+		for (int i = 0; i < length; i++) {
+			if (i == array.length) {
+				array = Arrays.copyOf(array, grownCapacity(array.length, length));
+			}
+			try {
+				array[i] = readUInt8(stream);
+			}
+			catch (final EOFException e) {
+				throw countedEnd(i, length);
+			}
+		}
 		return array;
+	}
+
+	// An array of a count the file gives grows as its values are read, so a damaged count ends at the end of the
+	// file instead of reserving memory for it.
+	private static final int FIRST_CAPACITY = 1024;
+
+	private static int firstCapacity(final int length) throws IOException {
+		if (length < 0) {
+			throw new IOException("a negative count of values: " + length);
+		}
+		return Math.min(length, FIRST_CAPACITY);
+	}
+
+	private static int grownCapacity(final int capacity, final int length) {
+		return (int) Math.min(length, capacity * 2L);
+	}
+
+	private static EOFException countedEnd(final int read, final int length) {
+		return new EOFException("the file ends after " + read + " of " + length + " counted values");
 	}
 
 	public static War3ID readWar3ID(final LittleEndianDataInputStream stream) throws IOException {

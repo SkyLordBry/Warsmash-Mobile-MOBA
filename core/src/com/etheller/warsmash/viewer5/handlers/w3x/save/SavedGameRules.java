@@ -28,9 +28,11 @@ import com.etheller.interpreter.ast.function.UserJassFunction;
 import com.etheller.interpreter.ast.scope.GlobalScope;
 import com.etheller.interpreter.ast.scope.GlobalScopeAssignable;
 import com.etheller.interpreter.ast.value.CodeJassValue;
+import com.etheller.interpreter.ast.value.InstructionCodeJassValue;
 import com.etheller.interpreter.ast.value.JassType;
 import com.etheller.warsmash.parsers.jass.JassAIEnvironment;
 import com.etheller.warsmash.parsers.jass.ai.AIController;
+import com.etheller.warsmash.parsers.lua.LuaEnvironment;
 import com.etheller.warsmash.util.Log;
 import com.etheller.warsmash.util.War3ID;
 import com.etheller.warsmash.viewer5.handlers.w3x.War3MapViewer;
@@ -76,6 +78,7 @@ final class SavedGameRules implements SavedObjectGraph.Rules {
 	private final Map<Object, String> externalNames = new IdentityHashMap<>();
 	private final Map<String, Object> externalObjects = new HashMap<>();
 	private final Map<String, Integer> droppedReport = new TreeMap<>();
+	private final Set<Class<?>> inPlaceMissingReported = new HashSet<>();
 	private final Set<Class<?>> scannedClasses = new HashSet<>();
 	private final List<SavedScriptPositions.Program> programs;
 	private final SavedScriptPositions.Recorder positions;
@@ -93,6 +96,10 @@ final class SavedGameRules implements SavedObjectGraph.Rules {
 		name(viewer.worldScene.audioContext, "audio:world");
 		name(viewer.getUiAudioContext(), "audio:ui");
 		name(this.simulation, "simulation");
+		final LuaEnvironment luaEnvironment = SavedGame.luaEnvironmentOf(viewer);
+		if (luaEnvironment != null) {
+			name(luaEnvironment, "luaEnvironment");
+		}
 		name(this.simulation.getPathingGrid(), "pathing");
 		name(this.simulation.getSimulationRenderController(), "renderController");
 		name(this.simulation.getQuestLog(), "questLog");
@@ -162,9 +169,9 @@ final class SavedGameRules implements SavedObjectGraph.Rules {
 			}
 			return null;
 		}
-		if (object.getClass() == CodeJassValue.class) {
+		if (object.getClass() == InstructionCodeJassValue.class) {
 			final Integer scope = literalCodes().get(object);
-			final Integer pointer = ((CodeJassValue) object).getUserFunctionInstructionPtr();
+			final Integer pointer = ((InstructionCodeJassValue) object).getUserFunctionInstructionPtr();
 			if ((scope != null) && (pointer != null) && (pointer >= 0)) {
 				return functionName(scope, "code:", pointer);
 			}
@@ -194,7 +201,7 @@ final class SavedGameRules implements SavedObjectGraph.Rules {
 					for (final JassInstruction instruction : this.scopes.get(i).getInstructions()) {
 						if (instruction instanceof PushLiteralInstruction) {
 							final Object literal = value.get(instruction);
-							if ((literal != null) && (literal.getClass() == CodeJassValue.class)
+							if ((literal != null) && (literal.getClass() == InstructionCodeJassValue.class)
 									&& !this.literalCodes.containsKey(literal)) {
 								this.literalCodes.put(literal, i);
 							}
@@ -235,7 +242,7 @@ final class SavedGameRules implements SavedObjectGraph.Rules {
 				throw new IllegalStateException("The loaded game has no script function " + function);
 			}
 			final int pointer = program.start(segment) + Integer.parseInt(function.substring(at + 1));
-			final Object resolved = code ? new CodeJassValue(pointer) : program.instructionAt(pointer);
+			final Object resolved = code ? new InstructionCodeJassValue(pointer) : program.instructionAt(pointer);
 			this.externalObjects.put(name, resolved);
 			return resolved;
 		}
@@ -294,7 +301,7 @@ final class SavedGameRules implements SavedObjectGraph.Rules {
 		return null;
 	}
 
-	private static boolean isNameable(final Class<?> type) {
+	static boolean isNameable(final Class<?> type) {
 		Boolean nameable = NAMEABLE_CLASSES.get(type);
 		if (nameable == null) {
 			nameable = JassInstruction.class.isAssignableFrom(type) || CodeJassValue.class.isAssignableFrom(type)
@@ -307,7 +314,7 @@ final class SavedGameRules implements SavedObjectGraph.Rules {
 		return nameable;
 	}
 
-	private static boolean isReplaceable(final Class<?> type) {
+	static boolean isReplaceable(final Class<?> type) {
 		Boolean replaceable = REPLACEABLE_CLASSES.get(type);
 		if (replaceable == null) {
 			replaceable = JassThread.class.isAssignableFrom(type) || CodeJassValue.class.isAssignableFrom(type)
@@ -343,7 +350,7 @@ final class SavedGameRules implements SavedObjectGraph.Rules {
 		return dropped;
 	}
 
-	private static boolean isDroppedClass(final Class<?> type) {
+	static boolean isDroppedClass(final Class<?> type) {
 		if (CTimerDialog.class.isAssignableFrom(type)) {
 			return false;
 		}
@@ -485,9 +492,7 @@ final class SavedGameRules implements SavedObjectGraph.Rules {
 			return this.viewer.getUiSounds().getSound(name.substring(8));
 		}
 		if (name.startsWith("filesound:")) {
-			final Sound sound = UnitSound.createSound(this.viewer.mapMpq, name.substring(10));
-			this.viewer.rememberFileSound(sound, name.substring(10));
-			return sound;
+			return this.viewer.getRestoredFileSound(name.substring(10));
 		}
 		final int colon = name.indexOf(':');
 		if (colon > 0) {
@@ -512,6 +517,17 @@ final class SavedGameRules implements SavedObjectGraph.Rules {
 	public void reportDropped(final Class<?> holder, final String field, final Object object) {
 		this.droppedReport.merge(holder.getName() + "." + field + " -> " + object.getClass().getName(), 1,
 				Integer::sum);
+	}
+
+	@Override
+	public void inPlaceFieldsMissing(final Object object, final Set<String> fieldNames) {
+		// Saved before scripts could hold unset variables: every saved variable has the value it was read with.
+		if ((object instanceof GlobalScopeAssignable) && fieldNames.contains("uninitialized")) {
+			((GlobalScopeAssignable) object).markSet();
+		}
+		else if (this.inPlaceMissingReported.add(object.getClass())) {
+			Log.warn("Saved game: " + object.getClass().getName() + " keeps the new game's " + fieldNames);
+		}
 	}
 
 	Map<String, Integer> getDroppedReport() {

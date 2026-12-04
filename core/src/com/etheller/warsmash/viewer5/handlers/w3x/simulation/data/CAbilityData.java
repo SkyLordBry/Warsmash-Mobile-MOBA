@@ -2,10 +2,16 @@ package com.etheller.warsmash.viewer5.handlers.w3x.simulation.data;
 
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
+import java.util.TreeSet;
 
 import com.etheller.warsmash.units.GameObject;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.combat.CTargetType;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.orders.OrderIdUtils;
 import com.etheller.warsmash.units.ObjectData;
 import com.etheller.warsmash.util.Log;
 import com.etheller.warsmash.util.War3ID;
@@ -13,6 +19,7 @@ import com.etheller.warsmash.util.WarsmashConstants;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CSimulation;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.CAbility;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.CAbilityGenericDoNothing;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.CAbilityGenericSelfTargetOrder;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.cargohold.CAbilityDropInstant;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.item.CAbilityItemBundleOfLumber;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.item.CAbilityItemChestOfGold;
@@ -89,8 +96,17 @@ import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.skills.ne
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.skills.neutral.archimonde.CAbilityFingerOfDeath;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.skills.neutral.creeps.CAbilityHurlBoulder;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.skills.neutral.creeps.CAbilityDeathDamage;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.skills.neutral.creeps.CAbilityChargeGoldAndLumber;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.skills.neutral.sappers.CAbilityMine;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.skills.neutral.creeps.CAbilityPermanentImmolation;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.skills.neutral.alchemist.CAbilityHealingSpray;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.skills.neutral.alchemist.CAbilityAcidBomb;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.skills.neutral.alchemist.CAbilityTransmute;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.skills.neutral.tinker.CAbilityClusterRockets;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.skills.neutral.tinker.CAbilityDemolish;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.skills.neutral.seawitch.CAbilityTornadoDamage;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.skills.neutral.seawitch.CAbilityTornadoSpin;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.skills.neutral.seawitch.CAbilityTornadoWander;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.skills.neutral.tinker.CAbilityFactory;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.skills.neutral.tinker.CAbilityPocketFactory;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.skills.nightelf.demonhunter.CAbilityManaBurn;
@@ -196,6 +212,9 @@ public class CAbilityData {
 	private final Map<War3ID, CAbilityTypeDefinition> codeToAbilityTypeDefinition = new HashMap<>();
 
 	private final List<String> abilityCompatibility;
+	private final Map<String, Integer> customOrderNameToId = new HashMap<>();
+	private final Map<Integer, String> customOrderIdToName = new HashMap<>();
+	private final Map<War3ID, Set<Integer>> aliasToCustomOrderIds = new HashMap<>();
 
 	public CAbilityData(final ObjectData abilityData, final int mapGameVersion,
 			final List<String> abilityCompatibility) {
@@ -204,6 +223,78 @@ public class CAbilityData {
 		this.abilityCompatibility = abilityCompatibility;
 		this.aliasToAbilityType = new HashMap<>();
 		registerCodes();
+		registerCustomOrderNames();
+	}
+
+	/**
+	 * Collects the order names the map's abilities invent: names in the order string fields (and in a Channel's base
+	 * order field) that no built-in order has. The script resolves them to the id the ability itself answers to.
+	 */
+	private void registerCustomOrderNames() {
+		for (final String key : new TreeSet<>(this.abilityData.keySet())) {
+			final GameObject gameObject = this.abilityData.get(key);
+			if (gameObject == null) {
+				continue;
+			}
+			// Measured on 1.29: a name only the order string field of another ability gives (Serpent Ward's
+			// "Serpentward") is no order; such an ability answers to its built-in order alone.
+			if (!"ANcl".equals(gameObject.readSLKTag("code"))) {
+				continue;
+			}
+			final List<String> names = new ArrayList<>();
+			for (final String field : new String[] { "Order", "Orderon", "Orderoff", "Unorder" }) {
+				names.add(OrderIdUtils.customOrderName(gameObject.getField(field)));
+			}
+			final int levels = Math.max(1, gameObject.getFieldAsInteger(AbilityFields.LEVELS, 1));
+			for (int level = 1; level <= levels; level++) {
+				names.add(OrderIdUtils.customOrderName(gameObject.getField(AbilityFields.DATA_F + level)));
+			}
+			final Set<Integer> ids = new HashSet<>();
+			for (final String name : names) {
+				if (name == null) {
+					continue;
+				}
+				final int id = OrderIdUtils.customOrderId(name);
+				final String known = this.customOrderIdToName.putIfAbsent(id, name);
+				if ((known != null) && !known.equals(name)) {
+					Log.warn("Order names " + known + " and " + name + " share the order id " + id);
+					continue;
+				}
+				this.customOrderNameToId.put(name, id);
+				ids.add(id);
+			}
+			if (!ids.isEmpty()) {
+				this.aliasToCustomOrderIds.put(War3ID.fromString(key), ids);
+			}
+		}
+	}
+
+	/**
+	 * The order id of an order name a script gives: the built-in id, or the id of a name a map ability invents, or 0.
+	 * Measured on 1.29: the case does not matter, spaces and line ends do.
+	 */
+	public int getOrderId(final String orderString) {
+		final int builtIn = OrderIdUtils.getOrderId(orderString);
+		if (builtIn != 0) {
+			return builtIn;
+		}
+		final Integer custom = this.customOrderNameToId.get(orderString.toLowerCase(Locale.ROOT));
+		return custom == null ? 0 : custom;
+	}
+
+	public String getOrderString(final int orderId) {
+		final String custom = this.customOrderIdToName.get(orderId);
+		return custom != null ? custom : OrderIdUtils.getStringFromOrderId(orderId);
+	}
+
+	/** Whether the id is the id of a name that this ability's data gives (not built in). */
+	public boolean isCustomOrderOf(final War3ID alias, final int orderId) {
+		final Set<Integer> ids = this.aliasToCustomOrderIds.get(alias);
+		return (ids != null) && ids.contains(orderId);
+	}
+
+	public boolean isCustomOrderId(final int orderId) {
+		return this.customOrderIdToName.containsKey(orderId);
 	}
 
 	private void registerCodes() {
@@ -382,6 +473,10 @@ public class CAbilityData {
 				(handleId, alias) -> new CAbilityAntiMagicShell(handleId, alias)));
 		this.codeToAbilityTypeDefinition.put(War3ID.fromString("Aps2"),
 				new CAbilityTypeDefinitionSpellBase((handleId, alias) -> new CAbilityPossession(handleId, alias)));
+		// The creeps' Possession and the research-locked Banshee one share the code "Apos": a cast time and no
+		// channel, so the target changes hands at once.
+		this.codeToAbilityTypeDefinition.put(War3ID.fromString("Apos"),
+				new CAbilityTypeDefinitionSpellBase((handleId, alias) -> new CAbilityPossession(handleId, alias)));
 		this.codeToAbilityTypeDefinition.put(War3ID.fromString("Auns"),
 				new CAbilityTypeDefinitionSpellBase((handleId, alias) -> new CAbilityUnsummon(handleId, alias)));
 		this.codeToAbilityTypeDefinition.put(War3ID.fromString("Aapl"),
@@ -442,8 +537,17 @@ public class CAbilityData {
 		// Tinker
 		this.codeToAbilityTypeDefinition.put(War3ID.fromString("ANcs"),
 				new CAbilityTypeDefinitionSpellBase((handleId, alias) -> new CAbilityClusterRockets(handleId, alias)));
+		// Alchemist
+		this.codeToAbilityTypeDefinition.put(War3ID.fromString("ANhs"),
+				new CAbilityTypeDefinitionSpellBase((handleId, alias) -> new CAbilityHealingSpray(handleId, alias)));
+		this.codeToAbilityTypeDefinition.put(War3ID.fromString("ANab"),
+				new CAbilityTypeDefinitionSpellBase((handleId, alias) -> new CAbilityAcidBomb(handleId, alias)));
+		this.codeToAbilityTypeDefinition.put(War3ID.fromString("ANtm"),
+				new CAbilityTypeDefinitionSpellBase((handleId, alias) -> new CAbilityTransmute(handleId, alias)));
 		this.codeToAbilityTypeDefinition.put(War3ID.fromString("ANfy"),
 				new CAbilityTypeDefinitionSpellBase((handleId, alias) -> new CAbilityFactory(handleId, alias, alias)));
+		this.codeToAbilityTypeDefinition.put(War3ID.fromString("ANde"), new CAbilityTypeDefinitionSpellBase(
+				(handleId, alias) -> new CAbilityDemolish(handleId, alias)));
 		this.codeToAbilityTypeDefinition.put(War3ID.fromString("ANsy"),
 				new CAbilityTypeDefinitionSpellBase((handleId, alias) -> new CAbilityPocketFactory(handleId, alias)));
 		this.codeToAbilityTypeDefinition.put(War3ID.fromString("Asds"),
@@ -467,6 +571,8 @@ public class CAbilityData {
 		// Pandaren Brewmaster
 		this.codeToAbilityTypeDefinition.put(War3ID.fromString("ANbf"),
 				new CAbilityTypeDefinitionSpellBase((handleId, alias) -> new CAbilityBreathOfFire(handleId, alias)));
+		this.codeToAbilityTypeDefinition.put(War3ID.fromString("ACbf"),
+				new CAbilityTypeDefinitionSpellBase((handleId, alias) -> new CAbilityBreathOfFire(handleId, alias, true)));
 		this.codeToAbilityTypeDefinition.put(War3ID.fromString("ANdh"),
 				new CAbilityTypeDefinitionSpellBase((handleId, alias) -> new CAbilityDrunkenHaze(handleId, alias)));
 		this.codeToAbilityTypeDefinition.put(War3ID.fromString("ANef"), new CAbilityTypeDefinitionSpellBase(
@@ -552,6 +658,10 @@ public class CAbilityData {
 						OrderIds.itemspeed, NonStackingStatBuffType.MVSPDPCT)));
 		this.codeToAbilityTypeDefinition.put(War3ID.fromString("Adda"),
 				new CAbilityTypeDefinitionSpellBase((handleId, alias) -> new CAbilityDeathDamage(handleId, alias)));
+		this.codeToAbilityTypeDefinition.put(War3ID.fromString("Amin"),
+				new CAbilityTypeDefinitionSpellBase((handleId, alias) -> new CAbilityMine(handleId, alias)));
+		this.codeToAbilityTypeDefinition.put(War3ID.fromString("AAns"), new CAbilityTypeDefinitionSpellBase(
+				(handleId, alias) -> new CAbilityChargeGoldAndLumber(handleId, alias)));
 
 //		this.codeToAbilityTypeDefinition.put(War3ID.fromString("AHca"), new CAbilityTypeDefinitionColdArrows());
 		this.codeToAbilityTypeDefinition.put(War3ID.fromString("Agld"), new CAbilityTypeDefinitionGoldMine());
@@ -616,6 +726,12 @@ public class CAbilityData {
 				new CAbilityTypeDefinitionSpellBase((handleId, alias) -> new CAbilityWayGate(handleId, alias)));
 		this.codeToAbilityTypeDefinition.put(War3ID.fromString("AOww"),
 				new CAbilityTypeDefinitionSpellBase((handleId, alias) -> new CAbilityWhirlWind(handleId, alias)));
+		this.codeToAbilityTypeDefinition.put(War3ID.fromString("Atdg"), new CAbilityTypeDefinitionSpellBase(
+				(handleId, alias) -> new CAbilityTornadoDamage(handleId, alias)));
+		this.codeToAbilityTypeDefinition.put(War3ID.fromString("Atsp"), new CAbilityTypeDefinitionSpellBase(
+				(handleId, alias) -> new CAbilityTornadoSpin(handleId, alias)));
+		this.codeToAbilityTypeDefinition.put(War3ID.fromString("Atwa"), new CAbilityTypeDefinitionSpellBase(
+				(handleId, alias) -> new CAbilityTornadoWander(handleId, alias)));
 		this.codeToAbilityTypeDefinition.put(War3ID.fromString("Awan"),
 				new CAbilityTypeDefinitionSpellBase((handleId, alias) -> new CAbilityWander(handleId, alias)));
 
@@ -829,6 +945,17 @@ public class CAbilityData {
 		final CAbilityType<?> abilityType = getAbilityType(abilityId);
 		if (abilityType != null) {
 			return abilityType.createAbility(handleId);
+		}
+		final GameObject gameObject = this.abilityData.get(abilityId);
+		if (gameObject != null) {
+			final int orderId = getOrderId(gameObject.getField("Order").trim());
+			// Measured on 1.29: a buff spell that allows no targets takes a target order on its caster only; the
+			// build and revive orders, which carry no buff, are not accepted that way.
+			if ((orderId != 0) && !gameObject.getField(AbilityFields.BUFF + 1).isEmpty()
+					&& CTargetType.parseTargetTypeSet(gameObject.getFieldAsList(AbilityFields.TARGETS_ALLOWED + 1))
+							.isEmpty()) {
+				return new CAbilityGenericSelfTargetOrder(abilityId, abilityId, handleId, orderId);
+			}
 		}
 		return new CAbilityGenericDoNothing(abilityId, abilityId, handleId);
 	}

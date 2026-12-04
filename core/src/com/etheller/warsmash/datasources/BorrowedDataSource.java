@@ -5,6 +5,7 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.nio.ByteBuffer;
 import java.util.Collection;
+import java.util.function.Predicate;
 
 /** Game data another owner opened, read as it is; closing it here leaves it open for that owner to close. */
 public final class BorrowedDataSource implements DataSource {
@@ -12,6 +13,11 @@ public final class BorrowedDataSource implements DataSource {
 
 	public BorrowedDataSource(final DataSource data) {
 		this.data = data;
+	}
+
+	@Override
+	public DataSource graphicsIndependent() {
+		return this.data.graphicsIndependent();
 	}
 
 	@Override
@@ -25,6 +31,11 @@ public final class BorrowedDataSource implements DataSource {
 	}
 
 	@Override
+	public File fileOnDisk(final String filepath) {
+		return this.data.fileOnDisk(filepath);
+	}
+
+	@Override
 	public File getDirectory(final String filepath) throws IOException {
 		return this.data.getDirectory(filepath);
 	}
@@ -32,6 +43,11 @@ public final class BorrowedDataSource implements DataSource {
 	@Override
 	public ByteBuffer read(final String path) throws IOException {
 		return this.data.read(path);
+	}
+
+	@Override
+	public IndependentStream.Opener opener(final String filepath) {
+		return this.data.opener(filepath);
 	}
 
 	@Override
@@ -47,6 +63,16 @@ public final class BorrowedDataSource implements DataSource {
 	@Override
 	public Collection<String> getListfile() {
 		return this.data.getListfile();
+	}
+
+	@Override
+	public Collection<String> getListfile(final Predicate<String> accept) {
+		return this.data.getListfile(accept);
+	}
+
+	@Override
+	public Collection<String> getListfileByExtension(final String extension) {
+		return this.data.getListfileByExtension(extension);
 	}
 
 	@Override

@@ -1,6 +1,6 @@
 package com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilitybuilder.parser.template;
 
-import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilitybuilder.behavior.callback.ABAbilityDataParse;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilitybuilder.core.ABDataText;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilitybuilder.types.impl.CAbilityTypeAbilityBuilderLevelData;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.unit.NonStackingStatBuff;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.unit.NonStackingStatBuffType;
@@ -35,38 +35,20 @@ public class StatBuffFromDataField {
 	public DataFieldLetter getPercentageBooleanField() {
 		return percentageBooleanField;
 	}
-	public void setPercentageBooleanField(DataFieldLetter percentageBooleanField) {
-		this.percentageBooleanField = percentageBooleanField;
-	}
 	public DataFieldLetter getFlatBooleanField() {
 		return flatBooleanField;
-	}
-	public void setFlatBooleanField(DataFieldLetter flatBooleanField) {
-		this.flatBooleanField = flatBooleanField;
 	}
 	public DataFieldLetter getDataField() {
 		return dataField;
 	}
-	public void setDataField(DataFieldLetter dataField) {
-		this.dataField = dataField;
-	}
 	public Boolean isPercentageOverride() {
 		return percentageOverride;
-	}
-	public void setPercentageOverride(Boolean percentageOverride) {
-		this.percentageOverride = percentageOverride;
 	}
 	public DataFieldLetter getTargetMeleeField() {
 		return targetMeleeField;
 	}
-	public void setTargetMeleeField(DataFieldLetter targetMeleeField) {
-		this.targetMeleeField = targetMeleeField;
-	}
 	public DataFieldLetter getTargetRangeField() {
 		return targetRangeField;
-	}
-	public void setTargetRangeField(DataFieldLetter targetRangeField) {
-		this.targetRangeField = targetRangeField;
 	}
 	public NonStackingStatBuff getBuff() {
 		return buff;
@@ -88,14 +70,14 @@ public class StatBuffFromDataField {
 		} else {
 			if (this.getPercentageBooleanField() != null) {
 				try {
-					percentage = ABAbilityDataParse.parseInt(abilityData.getData()
+					percentage = ABDataText.parseInt(abilityData.getData()
 							.get(this.getPercentageBooleanField().getIndex())) == 1;
 				} catch (NumberFormatException exc) {
 					percentage = false;
 				}
 			} else if (this.getFlatBooleanField() != null) {
 				try {
-					percentage = !(ABAbilityDataParse.parseInt(
+					percentage = !(ABDataText.parseInt(
 							abilityData.getData().get(this.getFlatBooleanField().getIndex())) == 1);
 				} catch (NumberFormatException exc) {
 					percentage = true;
@@ -106,11 +88,11 @@ public class StatBuffFromDataField {
 			boolean targetMelee = false;
 			boolean targetRange = false;
 			if (this.getTargetMeleeField() != null) {
-				targetMelee = ABAbilityDataParse.parseInt(
+				targetMelee = ABDataText.parseInt(
 						abilityData.getData().get(this.getTargetMeleeField().getIndex())) == 1;
 			}
 			if (this.getTargetRangeField() != null) {
-				targetRange = ABAbilityDataParse.parseInt(
+				targetRange = ABDataText.parseInt(
 						abilityData.getData().get(this.getTargetRangeField().getIndex())) == 1;
 			}
 

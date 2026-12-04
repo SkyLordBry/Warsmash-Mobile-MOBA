@@ -86,6 +86,22 @@ class LayeredDataSourceTest {
 	}
 
 	@Test
+	void aMapsOwnPackagesWinInTheirGraphicsOnly() throws Exception {
+		final String icon = "replaceabletextures\\commandbuttons\\btnward.blp";
+		final String hdIcon = "replaceabletextures\\commandbuttons\\btnward.dds";
+		final DataSource map = new Files("war3map.j", icon, "_hd.w3mod\\" + hdIcon,
+				"_hd.w3mod\\_locales\\dede.w3mod\\sound\\ward.flac", "sound\\ward.flac");
+		assertSame(map, LayeredDataSource.overMap(map, GraphicsSet.CLASSIC, "deDE"));
+		final DataSource hd = LayeredDataSource.overMap(map, GraphicsSet.REFORGED, "deDE");
+		assertEquals("_hd.w3mod\\" + hdIcon, text(hd, hdIcon));
+		// The texture loader asks for both names; the package's .dds wins over the map's Classic .blp.
+		assertEquals(hdIcon, hd.findFirst(icon, hdIcon));
+		assertEquals("_hd.w3mod\\_locales\\dede.w3mod\\sound\\ward.flac", text(hd, "Sound\\Ward.flac"));
+		assertEquals("war3map.j", text(hd, "war3map.j"));
+		assertEquals(GraphicsSet.REFORGED, LayeredDataSource.graphicsOf(hd));
+	}
+
+	@Test
 	void settingsNameTheGraphicsAndTheLimit() {
 		final DataTable ini = new DataTable(StringBundle.EMPTY);
 		assertEquals(GraphicsSet.CLASSIC, GraphicsSettings.graphicsSet(ini));

@@ -26,8 +26,7 @@ public class ABConditionIsPassAllAbilityTargetChecks extends ABCondition {
 		}
 
 		final AbilityBuilderActiveAbility abil = (AbilityBuilderActiveAbility) localStore.get(ABLocalStoreKeys.ABILITY);
-		final BooleanAbilityTargetCheckReceiver<CWidget> booleanTargetReceiver = BooleanAbilityTargetCheckReceiver
-				.<CWidget>getInstance().reset();
+		final BooleanAbilityTargetCheckReceiver<CWidget> booleanTargetReceiver = new BooleanAbilityTargetCheckReceiver<CWidget>();
 
 		// NOTE: below "theCaster.getPlayerIndex()" added in refactor, assumes all AB
 		// actions are triggered by owning player! for neutral building sales/control

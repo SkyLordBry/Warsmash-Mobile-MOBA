@@ -13,8 +13,8 @@ public class ABConditionFloatGt0 extends ABCondition {
 	
 	@Override
 	public Boolean callback(CSimulation game, CUnit caster, Map<String, Object> localStore, final int castId) {
-		Float v = ABNumbers.orZero(value.callback(game, caster, localStore, castId));
-		return v>0;
+		Float v = value.callback(game, caster, localStore, castId);
+		return floatValue(v) > 0;
 	}
 
 }

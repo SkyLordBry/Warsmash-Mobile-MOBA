@@ -1,5 +1,6 @@
 package com.etheller.warsmash.viewer5.handlers.w3x.ui;
 
+import java.util.Locale;
 import com.badlogic.gdx.Input;
 import com.badlogic.gdx.graphics.Texture;
 import com.badlogic.gdx.graphics.g2d.BitmapFont;
@@ -14,6 +15,7 @@ import com.etheller.warsmash.parsers.fdf.frames.SpriteFrame;
 import com.etheller.warsmash.parsers.fdf.frames.TextureFrame;
 import com.etheller.warsmash.parsers.fdf.frames.UIFrame;
 import com.etheller.warsmash.viewer5.handlers.w3x.AnimationTokens.PrimaryTag;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.orders.OrderIds;
 import com.etheller.warsmash.viewer5.handlers.w3x.ui.command.ClickableActionFrame;
 import com.etheller.warsmash.viewer5.handlers.w3x.ui.command.CommandCardCommandListener;
 
@@ -23,8 +25,11 @@ public class CommandCardIcon extends AbstractRenderableFrame implements Clickabl
 	private TextureFrame activeHighlightFrame;
 	private SpriteFrame cooldownFrame;
 	private SpriteFrame autocastFrame;
+	private SpriteFrame effectFrame;
+	private boolean effectShown;
 	private TextureFrame numberOverlayFrame;
 	private SingleStringFrame numberOverlayStringFrame;
+	private SingleStringFrame hotkeyStringFrame;
 	private float defaultWidth;
 	private float defaultHeight;
 	private int abilityHandleId;
@@ -67,7 +72,45 @@ public class CommandCardIcon extends AbstractRenderableFrame implements Clickabl
 		this.numberOverlayStringFrame = numberOverlayStringFrame;
 	}
 
+	/** The corner letter that names the button's key on a keyboard; the touch scheme shows none. */
+	public void setHotkeyFrame(final SingleStringFrame hotkeyStringFrame) {
+		this.hotkeyStringFrame = hotkeyStringFrame;
+	}
+
+	/** @return the key as the button's corner shows it, or null when the key has no printable name */
+	static String hotkeyLabel(final char hotkey) {
+		if (hotkey == 0x7E) {
+			return "Esc";
+		}
+		if (Character.isLetterOrDigit(hotkey)) {
+			return String.valueOf(Character.toUpperCase(hotkey));
+		}
+		return ((hotkey > ' ') && (hotkey < 0x7F) && (hotkey != 0x7C)) ? String.valueOf(hotkey) : null;
+	}
+
+	/** The model of a script's button effect; without one the active highlight stands in for it. */
+	public void setEffectFrame(final SpriteFrame effectFrame) {
+		this.effectFrame = effectFrame;
+	}
+
+	/** Lets the button shine for a script's command button effect. */
+	public void setButtonEffect(final boolean shown) {
+		if (this.effectFrame != null) {
+			this.effectFrame.setVisible(shown);
+			if (shown && !this.effectShown) {
+				this.effectFrame.setSequence(PrimaryTag.STAND);
+			}
+		}
+		else if (shown && (this.activeHighlightFrame != null)) {
+			this.activeHighlightFrame.setVisible(true);
+		}
+		this.effectShown = shown;
+	}
+
 	public void clear() {
+		if (this.effectFrame != null) {
+			this.effectFrame.setVisible(false);
+		}
 		this.iconFrame.setVisible(false);
 		if (this.activeHighlightFrame != null) {
 			this.activeHighlightFrame.setVisible(false);
@@ -173,6 +216,12 @@ public class CommandCardIcon extends AbstractRenderableFrame implements Clickabl
 		if (this.autocastFrame != null) {
 			this.autocastFrame.positionBounds(gameUI, viewport);
 		}
+		if (this.effectFrame != null) {
+			this.effectFrame.positionBounds(gameUI, viewport);
+		}
+		if (this.hotkeyStringFrame != null) {
+			this.hotkeyStringFrame.positionBounds(gameUI, viewport);
+		}
 	}
 
 	@Override
@@ -196,6 +245,16 @@ public class CommandCardIcon extends AbstractRenderableFrame implements Clickabl
 		if (this.autocastFrame != null) {
 			this.autocastFrame.render(batch, baseFont, glyphLayout);
 		}
+		if (this.effectFrame != null) {
+			this.effectFrame.render(batch, baseFont, glyphLayout);
+		}
+		if ((this.hotkeyStringFrame != null) && !TouchInputRouter.isActive()) {
+			final String label = hotkeyLabel(this.hotkey);
+			if (label != null) {
+				this.hotkeyStringFrame.setText(label);
+				this.hotkeyStringFrame.render(batch, baseFont, glyphLayout);
+			}
+		}
 	}
 
 	@Override
@@ -209,9 +268,17 @@ public class CommandCardIcon extends AbstractRenderableFrame implements Clickabl
 		return super.touchDown(screenX, screenY, button);
 	}
 
+	public char getHotkey() {
+		return this.hotkey;
+	}
+
 	public boolean checkHotkey(final char c, final int keycode) {
-		return (c == this.hotkey) || (Character.toUpperCase(c) == this.hotkey)
-				|| ((this.hotkey == 0x7E) && (keycode == Input.Keys.ESCAPE));
+		return hotkeyMatches(this.hotkey, c, keycode);
+	}
+
+	static boolean hotkeyMatches(final char hotkey, final char c, final int keycode) {
+		return (c == hotkey) || (Character.toUpperCase(c) == hotkey)
+				|| ((hotkey == 0x7E) && (keycode == Input.Keys.ESCAPE));
 	}
 
 	@Override
@@ -242,6 +309,11 @@ public class CommandCardIcon extends AbstractRenderableFrame implements Clickabl
 	/** The number shown on the button (charges, stacks), or -1. */
 	public int getNumberOverlay() {
 		return this.numberOverlay;
+	}
+
+	/** A button that takes back the unit's queue, research, upgrade or construction. */
+	public boolean isCancelOrderButton() {
+		return !this.menuButton && (this.orderId == OrderIds.cancel);
 	}
 
 	public boolean isMenuButton() {
@@ -358,15 +430,16 @@ public class CommandCardIcon extends AbstractRenderableFrame implements Clickabl
 		if (tip == null) {
 			return null;
 		}
-		final boolean marked = tip.toLowerCase().contains(HOTKEY_COLOR);
+		final boolean marked = tip.toLowerCase(Locale.ROOT).contains(HOTKEY_COLOR);
 		if (touch) {
 			return marked ? tip.replaceAll("\\s*\\((?i:\\|cffffcc00)[^|]*\\|r\\)", "")
 					.replaceAll("(?i:\\|cffffcc00)([^|]*)\\|r", "$1") : tip;
 		}
 		final String key = hotkey == 0x7E ? "ESC"
-				: Character.isLetterOrDigit(hotkey) ? String.valueOf(Character.toUpperCase(hotkey)) : null;
+				: Character.isLetterOrDigit(hotkey) ? String.valueOf(Character.toUpperCase(hotkey))
+						: ((hotkey > ' ') && (hotkey < 0x7F) && (hotkey != 0x7C)) ? String.valueOf(hotkey) : null;
 		// A gold level, "[|cffffcc00Level 1|r]", is no mark of the key.
-		if ((key == null) || tip.toLowerCase().contains(HOTKEY_COLOR + key.toLowerCase() + "|r")) {
+		if ((key == null) || tip.toLowerCase(Locale.ROOT).contains(HOTKEY_COLOR + key.toLowerCase(Locale.ROOT) + "|r")) {
 			return tip;
 		}
 		final int level = tip.indexOf(" - [");

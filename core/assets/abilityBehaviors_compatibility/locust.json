@@ -89,6 +89,22 @@
 					"type": "getLastCreatedStateModBuff"
 				}
 			},{
+				"type": "createStateModBuff",
+				"buffType": "HIDE_MINIMAP_ICON"
+			},{
+				"type": "storeValueLocally",
+				"key": {
+					"type": "rawString",
+					"value": "minim"
+				},
+				"instanceValue": {
+					"type": "rawBoolean",
+					"value": "false"
+				},
+				"valueToStore": {
+					"type": "getLastCreatedStateModBuff"
+				}
+			},{
 				"type": "createUnitStateListener",
 				"onHideStateChanged": [{
 					"type": "if",
@@ -222,6 +238,22 @@
 					}
 				}
 			},{
+				"type": "addStateModBuff",
+				"targetUnit": {
+					"type": "getCastingUnit"
+				},
+				"buff": {
+					"type": "getStoredStateModBuffByKey",
+					"key": {
+						"type": "rawString",
+						"value": "minim"
+					},
+					"instanceValue": {
+						"type": "rawBoolean",
+						"value": "false"
+					}
+				}
+			},{
 				"type": "addUnitStateListener",
 				"unit": {
 					"type": "getCastingUnit"
@@ -256,6 +288,22 @@
 					"key": {
 						"type": "rawString",
 						"value": "invuln"
+					},
+					"instanceValue": {
+						"type": "rawBoolean",
+						"value": "false"
+					}
+				}
+			},{
+				"type": "removeStateModBuff",
+				"targetUnit": {
+					"type": "getCastingUnit"
+				},
+				"buff": {
+					"type": "getStoredStateModBuffByKey",
+					"key": {
+						"type": "rawString",
+						"value": "minim"
 					},
 					"instanceValue": {
 						"type": "rawBoolean",

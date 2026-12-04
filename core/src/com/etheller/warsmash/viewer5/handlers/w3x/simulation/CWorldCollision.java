@@ -13,13 +13,24 @@ import com.etheller.warsmash.util.Quadtree;
 import com.etheller.warsmash.util.QuadtreeIntersector;
 import com.etheller.warsmash.viewer5.handlers.w3x.environment.PathingGrid;
 import com.etheller.warsmash.viewer5.handlers.w3x.environment.PathingGrid.MovementType;
+import com.etheller.warsmash.viewer5.handlers.w3x.save.SavedTransient;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.players.CAllianceType;
 
 public class CWorldCollision {
 	private static final float MINIMUM_COLLISION_SIZE = 0.001f /* THIS IS TO STOP QUADTREE FROM BUSTING */;
-	private static final Rectangle tempRect = new Rectangle();
 	private static final Rectangle tempFootprintArea = new Rectangle();
+	private static final int ANY_TREE = 1;
+	private static final int DEAD_TREE = 2;
+	private static final int GROUND_TREE = 4;
+	private static final int AIR_TREE = 8;
+	private static final int SEA_TREE = 16;
+	private static final int BUILDING_TREE = 32;
+	private static final int DYING_TREE = 64;
+	private static final boolean REACH_CHECK = Boolean.getBoolean("warsmash.collisionReachCheck");
 	private final Quadtree<CUnit> deadUnitCollision;
+	// Measured on 1.29: a dead unit that leaves no corpse to use (a building, a mechanical unit, a hero until it
+	// dissipates) is found by the script enumerations until it is gone, but by nothing that targets or collides.
+	private final Quadtree<CUnit> dyingUnitCollision;
 	private final Quadtree<CUnit> groundUnitCollision;
 	private final Quadtree<CUnit> airUnitCollision;
 	private final Quadtree<CUnit> seaUnitCollision;
@@ -28,8 +39,14 @@ public class CWorldCollision {
 	private final Quadtree<CDestructable> destructablesForEnum;
 	private final Quadtree<CItem> itemsForEnum;
 	private final float maxCollisionRadius;
-	private final List<Set<CUnit>> enumSets = new ArrayList<>();
-	private int enumSetDepth;
+	// The largest footprint (in cells) of any unit that was put in: units above MaxCollisionRadius have a square
+	// clamped to it, but their footprint is not.
+	private int maxRegisteredCells = 1;
+	private final List<List<CUnit>> foundLists = new ArrayList<>();
+	private int foundListDepth;
+	private final EnumCollector enumCollector = new EnumCollector();
+	private final RangeMatcher rangeMatcher = new RangeMatcher();
+	private long enumStampCounter;
 	private final List<Set<Object>> otherEnumSets = new ArrayList<>();
 	private int otherEnumSetDepth;
 	private final AnyUnitExceptTwoIntersector anyUnitExceptTwoIntersector;
@@ -37,12 +54,15 @@ public class CWorldCollision {
 	private final ItemEnumIntersectorBoolean itemEnumIntersectorBoolean;
 	private final List<CUnit> groundTrackers = new ArrayList<>();
 	private final List<CUnit> seaTrackers = new ArrayList<>();
-	private final FootprintCache groundFootprintCache = new FootprintCache();
-	private final FootprintCache amphibiousFootprintCache = new FootprintCache();
+	@SavedTransient
+	private FootprintCache groundFootprintCache = new FootprintCache();
+	@SavedTransient
+	private FootprintCache amphibiousFootprintCache = new FootprintCache();
 	private boolean inPathingPhase;
 
 	public CWorldCollision(final Rectangle entireMapBounds, final float maxCollisionRadius) {
 		this.deadUnitCollision = new Quadtree<>(entireMapBounds);
+		this.dyingUnitCollision = new Quadtree<>(entireMapBounds);
 		this.groundUnitCollision = new Quadtree<>(entireMapBounds);
 		this.airUnitCollision = new Quadtree<>(entireMapBounds);
 		this.seaUnitCollision = new Quadtree<>(entireMapBounds);
@@ -58,6 +78,14 @@ public class CWorldCollision {
 
 	public void addUnit(final CUnit unit) {
 		Rectangle bounds = unit.getCollisionRectangle();
+		if ((bounds != null) && (unit.placement.collisionTrees != 0)) {
+			// Still registered (a hero revived from its own death trigger or from its bones): taken out first, so
+			// that it is not left where it was nor kept twice.
+			removeFromTrees(unit, bounds, unit.placement.collisionTrees);
+			bounds = null;
+		}
+		maxRegisteredCells = Math.max(this.maxRegisteredCells,
+				PathingGrid.getFootprintCells(unit.getUnitType().getCollisionSize()));
 		if (bounds == null) {
 			final float collisionSize = Math.max(MINIMUM_COLLISION_SIZE,
 					Math.min(this.maxCollisionRadius, unit.getUnitType().getCollisionSize()));
@@ -65,46 +93,98 @@ public class CWorldCollision {
 					collisionSize * 2);
 			unit.setCollisionRectangle(bounds);
 		}
-		if (unit.isUsableCorpse()) {
+		final int trees = treesFor(unit);
+		unit.placement.collisionTrees = trees;
+		if ((trees & DEAD_TREE) != 0) {
 			this.deadUnitCollision.add(unit, bounds);
 		}
-		else {
+		if ((trees & DYING_TREE) != 0) {
+			this.dyingUnitCollision.add(unit, bounds);
+		}
+		if ((trees & ANY_TREE) != 0) {
 			this.anyUnitEnumerableCollision.add(unit, bounds);
-			if (unit.isBuilding()) {
-				// buildings are here so that we can include them when enumerating all units in
-				// a rect, but they don't really move dynamically, this is kind of pointless
-				this.buildingUnitCollision.add(unit, bounds);
-			}
-			else {
-				final MovementType movementType = unit.getMovementType();
-				if (movementType != null) {
-					switch (movementType) {
-					case AMPHIBIOUS:
-						this.seaUnitCollision.add(unit, bounds);
-						this.groundUnitCollision.add(unit, bounds);
-						addTracker(this.seaTrackers, unit);
-						addTracker(this.groundTrackers, unit);
-						break;
-					case FLOAT:
-						this.seaUnitCollision.add(unit, bounds);
-						addTracker(this.seaTrackers, unit);
-						break;
-					case FLY:
-						this.airUnitCollision.add(unit, bounds);
-						break;
-					case DISABLED:
-						break;
-					default:
-					case FOOT:
-					case FOOT_NO_COLLISION:
-					case HORSE:
-					case HOVER:
-						this.groundUnitCollision.add(unit, bounds);
-						addTracker(this.groundTrackers, unit);
-						break;
-					}
-				}
-			}
+		}
+		if ((trees & BUILDING_TREE) != 0) {
+			this.buildingUnitCollision.add(unit, bounds);
+		}
+		if ((trees & SEA_TREE) != 0) {
+			this.seaUnitCollision.add(unit, bounds);
+			addTracker(this.seaTrackers, unit);
+		}
+		if ((trees & GROUND_TREE) != 0) {
+			this.groundUnitCollision.add(unit, bounds);
+			addTracker(this.groundTrackers, unit);
+		}
+		if ((trees & AIR_TREE) != 0) {
+			this.airUnitCollision.add(unit, bounds);
+		}
+	}
+
+	// The trees a unit goes into for what it is now. Buildings are in the building tree so that we can include them
+	// when enumerating all units in a rect, but they don't really move dynamically.
+	private static int treesFor(final CUnit unit) {
+		if (unit.isUsableCorpse()) {
+			return DEAD_TREE;
+		}
+		if (unit.isDead()) {
+			return DYING_TREE;
+		}
+		if (unit.isBuilding()) {
+			return ANY_TREE | BUILDING_TREE;
+		}
+		final MovementType movementType = unit.getMovementType();
+		if (movementType == null) {
+			return ANY_TREE;
+		}
+		switch (movementType) {
+		case AMPHIBIOUS:
+			return ANY_TREE | SEA_TREE | GROUND_TREE;
+		case FLOAT:
+			return ANY_TREE | SEA_TREE;
+		case FLY:
+			return ANY_TREE | AIR_TREE;
+		case DISABLED:
+			return ANY_TREE;
+		default:
+		case FOOT:
+		case FOOT_NO_COLLISION:
+		case HORSE:
+		case HOVER:
+			return ANY_TREE | GROUND_TREE;
+		}
+	}
+
+	// The trees the unit was put in. A snare or a removed move ability makes its movement type DISABLED, and a
+	// death makes it a corpse, without it being put in again, so what it is now does not tell. A save from before
+	// this was kept has none: then what it is now, as before.
+	private static int registeredTrees(final CUnit unit) {
+		final int trees = unit.placement.collisionTrees;
+		return trees != 0 ? trees : (treesFor(unit) | ANY_TREE);
+	}
+
+	private void removeFromTrees(final CUnit unit, final Rectangle bounds, final int trees) {
+		if ((trees & ANY_TREE) != 0) {
+			this.anyUnitEnumerableCollision.remove(unit, bounds);
+		}
+		if ((trees & DEAD_TREE) != 0) {
+			this.deadUnitCollision.remove(unit, bounds);
+		}
+		if ((trees & DYING_TREE) != 0) {
+			this.dyingUnitCollision.remove(unit, bounds);
+		}
+		if ((trees & BUILDING_TREE) != 0) {
+			this.buildingUnitCollision.remove(unit, bounds);
+		}
+		if ((trees & SEA_TREE) != 0) {
+			this.seaUnitCollision.remove(unit, bounds);
+			removeTracker(this.seaTrackers, unit);
+		}
+		if ((trees & GROUND_TREE) != 0) {
+			this.groundUnitCollision.remove(unit, bounds);
+			removeTracker(this.groundTrackers, unit);
+		}
+		if ((trees & AIR_TREE) != 0) {
+			this.airUnitCollision.remove(unit, bounds);
 		}
 	}
 
@@ -131,111 +211,87 @@ public class CWorldCollision {
 	public void removeUnit(final CUnit unit) {
 		final Rectangle bounds = unit.getCollisionRectangle();
 		if (bounds != null) {
-			this.anyUnitEnumerableCollision.remove(unit, bounds);
-			if (unit.isUsableCorpse()) {
-				this.deadUnitCollision.remove(unit, bounds);
-			}
-			else {
-				if (unit.isBuilding()) {
-					this.buildingUnitCollision.remove(unit, bounds);
-				}
-				else {
-					final MovementType movementType = unit.getMovementType();
-					if (movementType != null) {
-						switch (movementType) {
-						case AMPHIBIOUS:
-							this.seaUnitCollision.remove(unit, bounds);
-							this.groundUnitCollision.remove(unit, bounds);
-							removeTracker(this.seaTrackers, unit);
-							removeTracker(this.groundTrackers, unit);
-							break;
-						case FLOAT:
-							this.seaUnitCollision.remove(unit, bounds);
-							removeTracker(this.seaTrackers, unit);
-							break;
-						case FLY:
-							this.airUnitCollision.remove(unit, bounds);
-							break;
-						case DISABLED:
-							break;
-						default:
-						case FOOT:
-						case FOOT_NO_COLLISION:
-						case HORSE:
-						case HOVER:
-							this.groundUnitCollision.remove(unit, bounds);
-							removeTracker(this.groundTrackers, unit);
-							break;
-						}
-					}
-				}
-			}
+			removeFromTrees(unit, bounds, registeredTrees(unit));
 		}
+		unit.placement.collisionTrees = 0;
 		unit.setCollisionRectangle(null);
 	}
 
+	public static boolean isInDeadTrees(final CUnit unit) {
+		return (unit.placement.collisionTrees & (DEAD_TREE | DYING_TREE)) != 0;
+	}
+
 	public void enumUnitsInRect(final Rectangle rect, final CUnitEnumFunction callback) {
-		final Set<CUnit> intersectedUnits = acquireEnumSet();
-		try {
-			this.anyUnitEnumerableCollision.intersect(rect, (unit) -> {
-				if (unit.isHidden() || unit.isUnenumerable() || !intersectedUnits.add(unit)) {
-					return false;
-				}
-				return callback.call(unit);
-			});
-		}
-		finally {
-			releaseEnumSet();
-		}
+		enumSnapshot(rect, callback, true, false, false);
 	}
 
 	public void enumCorpsesInRect(final Rectangle rect, final CUnitEnumFunction callback) {
-		final Set<CUnit> intersectedUnits = acquireEnumSet();
-		try {
-			this.deadUnitCollision.intersect(rect, (unit) -> {
-				if (unit.isHidden() || unit.isUnenumerable() || !intersectedUnits.add(unit)) {
-					return false;
-				}
-				return callback.call(unit);
-			});
-		}
-		finally {
-			releaseEnumSet();
-		}
+		enumSnapshot(rect, callback, false, true, false);
 	}
 
+	/** What the script enumerations find: the living, the corpses and the dead not removed yet. */
 	public void enumUnitsOrCorpsesInRect(final Rectangle rect, final CUnitEnumFunction callback) {
-		final Set<CUnit> intersectedUnits = acquireEnumSet();
+		enumSnapshot(rect, callback, true, true, true);
+	}
+
+	/**
+	 * Found first, called after: a callback that removes a unit (RemoveUnit in a filter) would otherwise shift the
+	 * leaf under the walk and skip the next one. As in 1.29 a unit removed meanwhile is still visited; one that is
+	 * hidden meanwhile is not. A callback can start another enumeration, so each nesting depth gets its own list.
+	 * The walk itself calls no script or callback, so one collector with a fresh stamp serves every enumeration: a
+	 * unit carries the stamp of the last walk that met it, which replaces a set that had to be emptied each time.
+	 */
+	private void enumSnapshot(final Rectangle rect, final CUnitEnumFunction callback, final boolean units,
+			final boolean corpses, final boolean dying) {
+		if (this.foundListDepth == this.foundLists.size()) {
+			this.foundLists.add(new ArrayList<>());
+		}
+		final List<CUnit> found = this.foundLists.get(this.foundListDepth++);
 		try {
-			final QuadtreeIntersector<CUnit> intersectorFxn = (unit) -> {
-				if (unit.isHidden() || unit.isUnenumerable() || !intersectedUnits.add(unit)) {
-					return false;
+			found.clear();
+			final EnumCollector collector = this.enumCollector;
+			collector.stamp = ++this.enumStampCounter;
+			collector.found = found;
+			if (units) {
+				this.anyUnitEnumerableCollision.intersect(rect, collector);
+			}
+			if (corpses) {
+				this.deadUnitCollision.intersect(rect, collector);
+			}
+			if (dying) {
+				this.dyingUnitCollision.intersect(rect, collector);
+			}
+			collector.found = null;
+			for (int i = 0, size = found.size(); i < size; i++) {
+				final CUnit unit = found.get(i);
+				// RemoveUnit hides the unit and takes it out of the collision at once.
+				if ((unit.getCollisionRectangle() != null) && (unit.isHidden() || unit.isUnenumerable())) {
+					continue;
 				}
-				return callback.call(unit);
-			};
-			if (!this.anyUnitEnumerableCollision.intersect(rect, intersectorFxn)) {
-				this.deadUnitCollision.intersect(rect, intersectorFxn);
+				if (callback.call(unit)) {
+					return;
+				}
 			}
 		}
 		finally {
-			releaseEnumSet();
+			found.clear();
+			this.foundListDepth--;
 		}
 	}
 
-	// A callback can start another enumeration (killing units in an area gives experience to units around them),
-	// so each nesting depth gets its own set. Identity sets keep their entries in one array, so adding a unit
-	// allocates nothing; a new set for every enumeration was a large share of the garbage made during fights.
-	private Set<CUnit> acquireEnumSet() {
-		if (this.enumSetDepth == this.enumSets.size()) {
-			this.enumSets.add(Collections.newSetFromMap(new IdentityHashMap<>()));
-		}
-		final Set<CUnit> set = this.enumSets.get(this.enumSetDepth++);
-		set.clear();
-		return set;
-	}
+	private static final class EnumCollector implements QuadtreeIntersector<CUnit> {
+		private long stamp;
+		private List<CUnit> found;
 
-	private void releaseEnumSet() {
-		this.enumSetDepth--;
+		@Override
+		public boolean onIntersect(final CUnit unit) {
+			if (unit.isHidden() || unit.isUnenumerable() || (unit.enumStamp == this.stamp)) {
+				return false;
+			}
+			unit.enumStamp = this.stamp;
+			this.found.add(unit);
+			return false;
+		}
 	}
 
 	public void enumCorpsesInRange(final float x, final float y, final float radius, final CUnitEnumFunction callback) {
@@ -256,6 +312,48 @@ public class CWorldCollision {
 		});
 	}
 
+	/** A test for {@link CWorldCollision#anyUnitInRange}: cheap and exact parts, both without side effects. */
+	public interface UnitMatcher {
+		/** May reject a unit before its position is looked at; never rejects one that {@link #exact} would accept. */
+		boolean quick(CUnit unit);
+
+		boolean exact(CUnit unit);
+	}
+
+	/**
+	 * Whether {@code enumUnitsInRange} would meet a unit the matcher accepts, without building the list of units. The
+	 * matcher must change nothing, as then the order of the walk does not matter either.
+	 */
+	public boolean anyUnitInRange(final float x, final float y, final float radius, final UnitMatcher matcher) {
+		final RangeMatcher range = this.rangeMatcher;
+		range.rect.set(x - radius, y - radius, radius * 2, radius * 2);
+		range.x = x;
+		range.y = y;
+		range.radius = radius;
+		range.matcher = matcher;
+		try {
+			return this.anyUnitEnumerableCollision.intersectNodes(range.rect, range);
+		}
+		finally {
+			range.matcher = null;
+		}
+	}
+
+	private static final class RangeMatcher implements Quadtree.NodeTester<CUnit> {
+		private final Rectangle rect = new Rectangle();
+		private float x;
+		private float y;
+		private float radius;
+		private UnitMatcher matcher;
+
+		@Override
+		public boolean test(final CUnit unit, final Rectangle bounds) {
+			return this.matcher.quick(unit) && bounds.overlaps(this.rect) && !unit.isHidden()
+					&& !unit.isUnenumerable() && unit.canReach(this.x, this.y, this.radius)
+					&& this.matcher.exact(unit);
+		}
+	}
+
 	public void enumUnitsOrCorpsesInRange(final float x, final float y, final float radius, final CUnitEnumFunction callback) {
 		enumUnitsOrCorpsesInRect(new Rectangle(x - radius, y - radius, radius * 2, radius * 2), (enumUnit) -> {
 			if (enumUnit.canReach(x, y, radius)) {
@@ -263,10 +361,6 @@ public class CWorldCollision {
 			}
 			return false;
 		});
-	}
-
-	public void enumBuildingsInRect(final Rectangle rect, final QuadtreeIntersector<CUnit> callback) {
-		this.buildingUnitCollision.intersect(rect, callback);
 	}
 
 	public void enumBuildingsAtPoint(final float x, final float y, final QuadtreeIntersector<CUnit> callback) {
@@ -277,32 +371,54 @@ public class CWorldCollision {
 	// once; the set lets each callback see it once. Lambdas, not the shared intersectors, so that a callback can
 	// start another enumeration.
 	public void enumItemsInRect(final Rectangle rect, final CItemEnumFunction callback) {
+		// Found first, called after: a callback that removes its item (RemoveItem on each picked item) would
+		// otherwise shift the leaf under the walk and skip the next item.
+		final List<CItem> found = new ArrayList<>();
 		final Set<Object> seen = acquireOtherEnumSet();
 		try {
 			this.itemsForEnum.intersect(rect, (item) -> {
-				if (item.isHidden() || !seen.add(item)) {
-					return false;
+				// Measured on 1.29: an item a script hid still counts; only held ones do not.
+				if ((item.getContainedInventory() == null) && seen.add(item)) {
+					found.add(item);
 				}
-				return callback.call(item);
+				return false;
 			});
 		}
 		finally {
 			this.otherEnumSetDepth--;
+		}
+		for (final CItem item : found) {
+			// One that an earlier callback removed or gave to a unit is no longer on the ground.
+			if ((item.getContainedInventory() == null) && !item.isRemoved() && callback.call(item)) {
+				return;
+			}
 		}
 	}
 
 	public void enumDestructablesInRect(final Rectangle rect, final CDestructableEnumFunction callback) {
+		// The ones in the rect are taken first: a callback that makes new destructables there (a script that
+		// swaps every tree for another) must not meet them in the same enumeration. One a callback removed
+		// before its turn is not visited (measured).
+		final List<CDestructable> found = new ArrayList<>();
 		final Set<Object> seen = acquireOtherEnumSet();
 		try {
 			this.destructablesForEnum.intersect(rect, (dest) -> {
-				if (!seen.add(dest)) {
-					return false;
+				if (seen.add(dest)) {
+					found.add(dest);
 				}
-				return callback.call(dest);
+				return false;
 			});
 		}
 		finally {
 			this.otherEnumSetDepth--;
+		}
+		for (final CDestructable dest : found) {
+			if (dest.isRemovedFromGame() || dest.isRemovalQueued()) {
+				continue;
+			}
+			if (callback.call(dest)) {
+				return;
+			}
 		}
 	}
 
@@ -405,16 +521,37 @@ public class CWorldCollision {
 	 * Marks a pathing phase where unit positions, visibility, and walking ticks do not change, so footprint lookups
 	 * can share a flat per-cell cache across every unit's path search in the step.
 	 */
+	private FootprintCache footprintCache(final boolean amphibious) {
+		if (amphibious) {
+			if (this.amphibiousFootprintCache == null) {
+				this.amphibiousFootprintCache = new FootprintCache();
+			}
+			return this.amphibiousFootprintCache;
+		}
+		if (this.groundFootprintCache == null) {
+			this.groundFootprintCache = new FootprintCache();
+		}
+		return this.groundFootprintCache;
+	}
+
 	public void beginPathingPhase() {
 		this.inPathingPhase = true;
-		this.groundFootprintCache.invalidate();
-		this.amphibiousFootprintCache.invalidate();
+		if (this.groundFootprintCache != null) {
+			this.groundFootprintCache.invalidate();
+		}
+		if (this.amphibiousFootprintCache != null) {
+			this.amphibiousFootprintCache.invalidate();
+		}
 	}
 
 	public void endPathingPhase() {
 		this.inPathingPhase = false;
-		this.groundFootprintCache.invalidate();
-		this.amphibiousFootprintCache.invalidate();
+		if (this.groundFootprintCache != null) {
+			this.groundFootprintCache.invalidate();
+		}
+		if (this.amphibiousFootprintCache != null) {
+			this.amphibiousFootprintCache.invalidate();
+		}
 	}
 
 	private static void addTracker(final List<CUnit> list, final CUnit unit) {
@@ -444,14 +581,14 @@ public class CWorldCollision {
 		final int firstY = pathingGrid.getFootprintCellY(y, footprintCells);
 		if (this.inPathingPhase) {
 			final boolean amphibious = movementType == MovementType.AMPHIBIOUS;
-			final FootprintCache cache = amphibious ? this.amphibiousFootprintCache : this.groundFootprintCache;
+			final FootprintCache cache = footprintCache(amphibious);
 			final int hit = cache.intersects(pathingGrid, firstX, firstY, footprintCells, sourceUnitToIgnore,
 					sourceSecondUnitToIgnore, gameTurnTick, amphibious, this.groundTrackers, this.seaTrackers);
 			if (hit >= 0) {
 				return hit > 0;
 			}
 		}
-		final float reach = 32f * (footprintCells + PathingGrid.getFootprintCells(this.maxCollisionRadius) + 1);
+		final float reach = footprintReach(footprintCells);
 		final Rectangle area = tempFootprintArea;
 		area.set(x - reach, y - reach, reach * 2, reach * 2);
 		final AnyUnitExceptTwoIntersector intersector = this.anyUnitExceptTwoIntersector;
@@ -460,7 +597,11 @@ public class CWorldCollision {
 		intersector.footprint(pathingGrid, firstX, firstY, footprintCells);
 		intersector.walkingTick = gameTurnTick;
 		try {
-			if (movementType == MovementType.AMPHIBIOUS) {
+			final boolean amphibious = movementType == MovementType.AMPHIBIOUS;
+			if (REACH_CHECK) {
+				checkFootprintReach(pathingGrid, x, y, footprintCells, intersector, area, amphibious);
+			}
+			if (amphibious) {
 				return this.seaUnitCollision.intersect(area, intersector)
 						|| this.groundUnitCollision.intersect(area, intersector);
 			}
@@ -472,57 +613,92 @@ public class CWorldCollision {
 		}
 	}
 
+	/**
+	 * Half the side of the square that holds every unit whose footprint can share a cell with one of footprintCells.
+	 * A unit of c cells stands within 32 * (f / 2 + c / 2 + 1) of the point, and its collision square reaches c * 16 -
+	 * 16 (all of MaxCollisionRadius for a bigger one) of that; a cell more for the rounding of the odd sizes.
+	 */
+	private float footprintReach(final int footprintCells) {
+		final float extra = Math.max(0f, (16f * this.maxRegisteredCells) - 16f - this.maxCollisionRadius);
+		return Math.min((16f * footprintCells) + 64f + extra, fullFootprintReach(footprintCells));
+	}
+
+	private float fullFootprintReach(final int footprintCells) {
+		return 32f * (footprintCells + PathingGrid.getFootprintCells(this.maxCollisionRadius) + 1);
+	}
+
+	// Looks for what the square of footprintReach would miss: every unit that passes the footprint test in the square
+	// of the full reach has to pass it in the small one too.
+	private void checkFootprintReach(final PathingGrid pathingGrid, final float x, final float y,
+			final int footprintCells, final AnyUnitExceptTwoIntersector intersector, final Rectangle smallArea,
+			final boolean amphibious) {
+		final float fullReach = fullFootprintReach(footprintCells);
+		final Rectangle fullArea = new Rectangle(x - fullReach, y - fullReach, fullReach * 2, fullReach * 2);
+		final List<CUnit> inFull = new ArrayList<>();
+		final List<CUnit> inSmall = new ArrayList<>();
+		collectPassing(fullArea, intersector, amphibious, inFull);
+		collectPassing(smallArea, intersector, amphibious, inSmall);
+		if (!new HashSet<>(inSmall).containsAll(inFull)) {
+			inFull.removeAll(inSmall);
+			throw new IllegalStateException("collision reach missed " + inFull.size() + " unit(s) at " + x + ", " + y
+					+ " footprint " + footprintCells + " reach " + smallArea.width / 2 + ": " + inFull.get(0).getUnitType()
+							.getCollisionSize() + " at " + inFull.get(0).getX() + ", " + inFull.get(0).getY());
+		}
+	}
+
+	private void collectPassing(final Rectangle area, final AnyUnitExceptTwoIntersector intersector,
+			final boolean amphibious, final List<CUnit> out) {
+		final QuadtreeIntersector<CUnit> collector = (unit) -> {
+			if (intersector.onIntersect(unit)) {
+				out.add(unit);
+			}
+			return false;
+		};
+		if (amphibious) {
+			this.seaUnitCollision.intersect(area, collector);
+		}
+		this.groundUnitCollision.intersect(area, collector);
+	}
+
 	public void translate(final CUnit unit, final float xShift, final float yShift) {
-		final MovementType movementType = unit.getMovementType();
 		final Rectangle bounds = unit.getCollisionRectangle();
 		if (bounds != null) {
-			if (unit.isUsableCorpse()) {
-				this.deadUnitCollision.translate(unit, bounds, xShift, yShift);
+			// Also the trees it belongs in now: one put in while it could not move goes into the ground tree once it
+			// moves again. A dead one stays where it was put.
+			final int trees = unit.isDead() ? registeredTrees(unit) : unit.placement.collisionTrees | treesFor(unit);
+			unit.placement.collisionTrees = trees;
+			final float oldX = bounds.x;
+			final float oldY = bounds.y;
+			if ((trees & DEAD_TREE) != 0) {
+				translateIn(this.deadUnitCollision, unit, bounds, oldX, oldY, xShift, yShift);
 			}
-			else {
-				final float oldX = bounds.x;
-				final float oldY = bounds.y;
-				this.anyUnitEnumerableCollision.translate(unit, bounds, xShift, yShift);
-				if (unit.isBuilding()) {
-					bounds.x = oldX;
-					bounds.y = oldY;
-					this.buildingUnitCollision.translate(unit, bounds, xShift, yShift);
-				}
-				else if (movementType != null) {
-					switch (movementType) {
-					case AMPHIBIOUS:
-						bounds.x = oldX;
-						bounds.y = oldY;
-						this.seaUnitCollision.translate(unit, bounds, xShift, yShift);
-						bounds.x = oldX;
-						bounds.y = oldY;
-						this.groundUnitCollision.translate(unit, bounds, xShift, yShift);
-						break;
-					case FLOAT:
-						bounds.x = oldX;
-						bounds.y = oldY;
-						this.seaUnitCollision.translate(unit, bounds, xShift, yShift);
-						break;
-					case FLY:
-						bounds.x = oldX;
-						bounds.y = oldY;
-						this.airUnitCollision.translate(unit, bounds, xShift, yShift);
-						break;
-					case DISABLED:
-						break;
-					default:
-					case FOOT:
-					case FOOT_NO_COLLISION:
-					case HORSE:
-					case HOVER:
-						bounds.x = oldX;
-						bounds.y = oldY;
-						this.groundUnitCollision.translate(unit, bounds, xShift, yShift);
-						break;
-					}
-				}
+			if ((trees & DYING_TREE) != 0) {
+				translateIn(this.dyingUnitCollision, unit, bounds, oldX, oldY, xShift, yShift);
+			}
+			if ((trees & ANY_TREE) != 0) {
+				translateIn(this.anyUnitEnumerableCollision, unit, bounds, oldX, oldY, xShift, yShift);
+			}
+			if ((trees & BUILDING_TREE) != 0) {
+				translateIn(this.buildingUnitCollision, unit, bounds, oldX, oldY, xShift, yShift);
+			}
+			if ((trees & SEA_TREE) != 0) {
+				translateIn(this.seaUnitCollision, unit, bounds, oldX, oldY, xShift, yShift);
+			}
+			if ((trees & GROUND_TREE) != 0) {
+				translateIn(this.groundUnitCollision, unit, bounds, oldX, oldY, xShift, yShift);
+			}
+			if ((trees & AIR_TREE) != 0) {
+				translateIn(this.airUnitCollision, unit, bounds, oldX, oldY, xShift, yShift);
 			}
 		} // else probably moving a dead unit that isn't corpse yet
+	}
+
+	// The trees share one rectangle: each finds the unit under where it was.
+	private static void translateIn(final Quadtree<CUnit> tree, final CUnit unit, final Rectangle bounds,
+			final float oldX, final float oldY, final float xShift, final float yShift) {
+		bounds.x = oldX;
+		bounds.y = oldY;
+		tree.translate(unit, bounds, xShift, yShift);
 	}
 
 	public void translate(final CItem item, final float xShift, final float yShift) {

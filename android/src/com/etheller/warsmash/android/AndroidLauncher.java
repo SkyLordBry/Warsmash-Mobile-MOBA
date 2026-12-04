@@ -1,5 +1,6 @@
 package com.etheller.warsmash.android;
 
+import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.FileInputStream;
 import java.io.FileOutputStream;
@@ -14,6 +15,10 @@ import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.function.Consumer;
 
 import android.app.Activity;
 import android.app.ActivityManager;
@@ -22,11 +27,14 @@ import android.content.Intent;
 import android.graphics.Rect;
 import android.os.Build;
 import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
 import android.os.SystemClock;
 import android.util.Log;
 import android.view.MotionEvent;
 import android.view.View;
 import android.view.WindowInsets;
+import android.view.WindowInsetsController;
 import android.view.WindowManager;
 
 import com.badlogic.gdx.Gdx;
@@ -42,10 +50,13 @@ import com.badlogic.gdx.files.FileHandle;
 import com.badlogic.gdx.graphics.GL20;
 import com.badlogic.gdx.utils.BufferUtils;
 import com.badlogic.gdx.utils.GdxRuntimeException;
+import com.etheller.warsmash.viewer5.handlers.w3x.rendersim.RenderUnitTypeData;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.campaign.CCampaignProgress;
 import com.etheller.warsmash.WarsmashGdxMapScreen;
 import com.etheller.warsmash.WarsmashGdxMenuScreen;
 import com.etheller.warsmash.WarsmashGdxMultiScreenGame;
 import com.etheller.warsmash.datasources.GraphicsSettings;
+import com.etheller.warsmash.input.touch.CapturedMouse;
 import com.etheller.warsmash.input.touch.ControlScheme;
 import com.etheller.warsmash.input.touch.OnscreenKeyboard;
 import com.etheller.warsmash.input.touch.TouchInputRouter;
@@ -60,9 +71,12 @@ import com.etheller.warsmash.launcher.GameResult;
 import com.etheller.warsmash.launcher.LaunchRequest;
 import com.etheller.warsmash.launcher.LauncherKeys;
 import com.etheller.warsmash.launcher.MapListCache;
+import com.etheller.warsmash.launcher.RenderScaleStore;
 import com.etheller.warsmash.movie.Movies;
 import com.etheller.warsmash.units.Element;
 import com.etheller.warsmash.units.DataTable;
+import com.etheller.warsmash.datasources.IndependentStream;
+import com.etheller.warsmash.util.DataSourceFileHandle;
 import com.etheller.warsmash.util.StringBundle;
 import com.etheller.warsmash.util.WarsmashConstants;
 import com.etheller.warsmash.viewer5.AudioContext;
@@ -74,6 +88,7 @@ import com.etheller.warsmash.viewer5.gl.DynamicShadowExtension;
 import com.etheller.warsmash.viewer5.gl.Extensions;
 import com.etheller.warsmash.viewer5.gl.WireframeExtension;
 import com.etheller.warsmash.viewer5.handlers.w3x.save.SavedGame;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.sound.WavPcm;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.campaign.CSaveStorage;
 import com.etheller.warsmash.viewer5.handlers.w3x.ui.GameOptions;
 
@@ -83,10 +98,15 @@ public class AndroidLauncher extends AndroidApplication {
 
 	/** The texture size limit of this device when the player chose none: by screen size and memory. */
 	static int defaultTextureSize(final Context context) {
+		final boolean tablet = context.getResources().getConfiguration().smallestScreenWidthDp >= 600;
+		return GraphicsSettings.defaultTextureSize(true, tablet, GraphicsSettings
+				.tierMemoryMb(System.getProperty(GraphicsSettings.MEMORY_TIER_PROPERTY), totalMemoryMb(context)));
+	}
+
+	static long totalMemoryMb(final Context context) {
 		final ActivityManager.MemoryInfo memory = new ActivityManager.MemoryInfo();
 		((ActivityManager) context.getSystemService(Context.ACTIVITY_SERVICE)).getMemoryInfo(memory);
-		final boolean tablet = context.getResources().getConfiguration().smallestScreenWidthDp >= 600;
-		return GraphicsSettings.defaultTextureSize(true, tablet, memory.totalMem >> 20);
+		return memory.totalMem >> 20;
 	}
 	/**
 	 * Map to start right away, like the desktop -loadfile argument.
@@ -96,21 +116,34 @@ public class AndroidLauncher extends AndroidApplication {
 	static final String EXTRA_SEED = "seed";
 	/** Profile of a test run started with a map, like the desktop -Dwarsmash.profile; never stored as current. */
 	static final String EXTRA_TEST_PROFILE = "testprofile";
+	/** Memory tier a run started with a map plays as ("low", "medium", "high"), like the desktop -Dwarsmash.memtier. */
+	static final String EXTRA_MEMORY_TIER = "memtier";
 	private AndroidPointerSource pointerSource;
+	private AndroidMouseCapture mouseCapture;
 	/** Started by the launcher: the game begins at once and the launcher comes back when it ends. */
 	private boolean fromLauncher;
 	private volatile boolean resultWritten;
 	private boolean initialized;
+	private boolean loadingNoted;
 	/** The game started from the launcher that is running, for the crash handler. */
 	private static volatile AndroidLauncher launched;
+	/** The game activity that is running by any start path, for the crash log. */
+	private static volatile AndroidLauncher crashSource;
 	private static boolean crashHandlerSet;
 	private static final int REQUEST_MOVIES = 1;
 	/** The game saved when the GL context was lost, in the app's own files; not one of the player's saves. */
 	private static final String CONTEXT_LOSS_SAVE = "context-loss" + CSaveStorage.SAVE_EXTENSION;
 	/** Goes on with the game once the movies it asked for have played. */
 	private Runnable afterMovies;
+	private GameAudioFocus audioFocus;
 	private Movies.Player moviePlayer;
 	private WarsmashGdxMultiScreenGame game;
+	private final Handler loadWatch = new Handler(Looper.getMainLooper());
+	private final Handler barsWatch = new Handler(Looper.getMainLooper());
+	private final Runnable hideBars = this::hideSystemBars;
+	private final Runnable loadWatcher = this::keepScreenOnWhileLoading;
+	private boolean screenKeptOn;
+	private boolean replayScreenOn;
 
 	/**
 	 * Settings files written before version 2 were made with music off by default, when music could not play yet; they
@@ -147,6 +180,9 @@ public class AndroidLauncher extends AndroidApplication {
 	@Override
 	protected void onCreate(final Bundle savedInstanceState) {
 		super.onCreate(savedInstanceState);
+		if (GlesSupport.redirect(this)) {
+			return;
+		}
 		final String token = getIntent().getStringExtra(LaunchContract.EXTRA_TOKEN);
 		if (token != null) {
 			// Android restores a closed game activity with its old extras; that must not start the game again.
@@ -166,10 +202,14 @@ public class AndroidLauncher extends AndroidApplication {
 			}
 			this.fromLauncher = true;
 			launched = this;
-			leaveCrashResult();
 			CrashLogs.crashIfAsked(this);
 		}
-		final File iniFile = new File(getExternalFilesDir(null), INI_FILE_NAME);
+		// Every start path, also a map started from outside the launcher, leaves a crash log.
+		crashSource = this;
+		leaveCrashResult();
+		MemoryState.noteAsync(this, "game activity created");
+		ExitLogs.recordPreviousExit(this);
+		final File iniFile = new File(EngineResources.appFolder(this), INI_FILE_NAME);
 		if (!iniFile.isFile()) {
 			final Intent intent = new Intent(this, DataFolderActivity.class);
 			if (getIntent().getExtras() != null) {
@@ -187,6 +227,14 @@ public class AndroidLauncher extends AndroidApplication {
 		}
 		catch (final IOException e) {
 			Log.e(TAG, "Unable to read " + iniFile, e);
+			if (this.fromLauncher) {
+				// The launcher waits for this game's result; without one the player is left on the home screen.
+				final GameResult failed = withoutGame("error");
+				failed.map = getIntent().getStringExtra(LaunchContract.EXTRA_MAP_FILE);
+				failed.reason = GameResult.describeFailure(e);
+				gameEnded(failed);
+				return;
+			}
 			finish();
 			return;
 		}
@@ -200,17 +248,41 @@ public class AndroidLauncher extends AndroidApplication {
 			return;
 		}
 		MapListCache.setShared(GameCatalog.mapListFile(this));
+		RenderScaleStore.Holder.install(new RenderScaleStore() {
+			@Override
+			public int percent() {
+				return GraphicsSettings
+						.renderScalePercent(new EngineSettings(AndroidLauncher.this).graphics(GraphicsSettings.KEY_RENDER_SCALE, ""));
+			}
+
+			@Override
+			public void set(final int percent) {
+				new EngineSettings(AndroidLauncher.this).setGraphics(GraphicsSettings.KEY_RENDER_SCALE,
+						Integer.toString(percent));
+			}
+		});
 		WarsmashConstants.loadConstants(warsmashIni.get("Emulator"), warsmashIni);
 		// The warsmash.lan.* test settings of the ini are for runs started with a map, not for the launcher's games,
 		// and only a test (debuggable) build takes them.
 		final boolean testBuild = (getApplicationInfo().flags & android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE) != 0;
 		LanProperties.apply(this.fromLauncher || !testBuild ? null : warsmashIni.get("Emulator"));
+		CCampaignProgress.setAllMissionsOpen(testBuild);
+		// The process outlives the run, so a later game must not inherit a test run's tier.
+		final String memoryTier = this.fromLauncher || !testBuild ? null : getIntent().getStringExtra(EXTRA_MEMORY_TIER);
+		if (memoryTier != null) {
+			System.setProperty(GraphicsSettings.MEMORY_TIER_PROPERTY, memoryTier);
+		}
+		else {
+			System.clearProperty(GraphicsSettings.MEMORY_TIER_PROPERTY);
+		}
 		GraphicsSettings.applyDefaultTextureSize(warsmashIni, defaultTextureSize(this));
+		GraphicsSettings.setDeviceMemoryMb(totalMemoryMb(this));
 		final Element touchSettings = warsmashIni.get("Touch");
 		final TouchInputRouter router = new TouchInputRouter(
 				TouchSettings.fromIni(touchSettings, getResources().getDisplayMetrics().density,
 						ControlScheme.TOUCH),
 				SystemClock::uptimeMillis, (touchSettings != null) && (touchSettings.getFieldValue("ShowTouchDebug") != 0));
+		CapturedMouse.setSensitivityStep(CapturedMouse.parseSensitivityStep(touchSettings == null ? null : touchSettings.getField("MouseSensitivity")));
 		router.setPenCapable(AndroidPointerSource.hasStylus());
 		TouchInputRouter.install(router);
 		this.pointerSource = new AndroidPointerSource(router,
@@ -239,6 +311,13 @@ public class AndroidLauncher extends AndroidApplication {
 		// A map started from outside the launcher (automated runs) may name its own profile, as the desktop
 		// -Dwarsmash.profile does, so its saves and caches stay out of the player's. The process outlives the run, so
 		// a later game must not inherit it.
+		// Automated runs may keep the models of unit types that are no longer shown, to measure what letting them go saves.
+		if (getIntent().getBooleanExtra("keepmodels", false)) {
+			System.setProperty(RenderUnitTypeData.KEEP_MODELS_PROPERTY, "true");
+		}
+		else {
+			System.clearProperty(RenderUnitTypeData.KEEP_MODELS_PROPERTY);
+		}
 		final String testProfile = this.fromLauncher ? null : getIntent().getStringExtra(EXTRA_TEST_PROFILE);
 		if ((fileToLoad != null) && (testProfile != null) && !testProfile.isEmpty()) {
 			System.setProperty("warsmash.profile", testProfile);
@@ -248,10 +327,12 @@ public class AndroidLauncher extends AndroidApplication {
 		}
 		final WarsmashGdxMultiScreenGame game = new WarsmashGdxMultiScreenGame();
 		initialize(GlContextWatch.watch(game, () -> contextLost(game, warsmashIni, fileToLoad)), config);
+		keepSystemBarsHidden();
 		this.initialized = true;
 		if (getIntent().getStringExtra(LaunchContract.EXTRA_REPLAY_FILE) != null) {
 			// A replay is watched without touching the screen, which must not go dark under it.
 			getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+			this.replayScreenOn = true;
 		}
 		this.game = game;
 		BackCallbacks.register(this, this::goBack);
@@ -260,6 +341,8 @@ public class AndroidLauncher extends AndroidApplication {
 		Gdx.input.setCatchKey(Input.Keys.ESCAPE, true);
 		GlContextWatch.dropContextOnPauseIfAsked(this, this.graphics.getView());
 		trackOnscreenKeyboard();
+		this.mouseCapture = new AndroidMouseCapture(this.graphics.getView());
+		this.pointerSource.setMouseCapture(this.mouseCapture);
 		Gdx.app.postRunnable(() -> {
 			// The launcher's Options page may have changed the file since an earlier game in this process read it.
 			GameOptions.reload();
@@ -298,7 +381,19 @@ public class AndroidLauncher extends AndroidApplication {
 			if (save != null) {
 				menuScreen.setStartupMap(continuedMap);
 			}
-			menuScreen.setGameEndListener(this::gameEnded);
+			menuScreen.setGameEndListener(new WarsmashGdxMenuScreen.GameEndListener() {
+				@Override
+				public void gameEnded(final GameResult result) {
+					AndroidLauncher.this.gameEnded(result);
+				}
+
+				@Override
+				public void startupFailed(final Throwable error, final GameResult result) {
+					final Thread thread = Thread.currentThread();
+					new Thread(() -> CrashLogs.write(AndroidLauncher.this, thread, error), "startup-failure-log").start();
+					AndroidLauncher.this.gameEnded(result);
+				}
+			});
 			menuScreen.whenLoaded(menu -> {
 				final boolean started;
 				if (save != null) {
@@ -310,13 +405,21 @@ public class AndroidLauncher extends AndroidApplication {
 				}
 				if (!started) {
 					Log.e(TAG, "The launcher asked for a game the engine cannot start: " + launch);
-					gameEnded(withoutGame("error"));
+					final GameResult failed = withoutGame("error");
+					failed.map = launch.mapFile;
+					failed.reason = menu.mapLoadFailureReason();
+					failed.issue = menu.mapLoadFailureIssue();
+					gameEnded(failed);
 				}
 			});
 		}
 		else if (save != null) {
 			menuScreen.setStartupMap(continuedMap);
-			menuScreen.whenLoaded(menu -> menu.startSavedGame(save));
+			menuScreen.whenLoaded(menu -> {
+				if (!menu.startSavedGame(save)) {
+					menu.showMapLoadError();
+				}
+			});
 		}
 		if (!this.fromLauncher) {
 			menuScreen.setReforgedLoadingScreens(LaunchRequest.SKIN_REFORGED.equals(chosenSkin()));
@@ -449,13 +552,15 @@ public class AndroidLauncher extends AndroidApplication {
 		CrashLogs.prepare();
 		final Thread.UncaughtExceptionHandler system = Thread.getDefaultUncaughtExceptionHandler();
 		Thread.setDefaultUncaughtExceptionHandler((thread, error) -> {
-			final AndroidLauncher game = launched;
+			final AndroidLauncher game = crashSource;
 			if (game != null) {
-				try {
-					game.writeResult(withoutGame("crash"));
-				}
-				catch (final Throwable e) {
-					Log.e(TAG, "Unable to leave the crash result", e);
+				if (game.fromLauncher) {
+					try {
+						game.writeResult(withoutGame("crash"));
+					}
+					catch (final Throwable e) {
+						Log.e(TAG, "Unable to leave the crash result", e);
+					}
 				}
 				CrashLogs.write(game, thread, error);
 			}
@@ -479,9 +584,14 @@ public class AndroidLauncher extends AndroidApplication {
 
 	@Override
 	protected void onPause() {
+		MemoryState.noteAsync(this, "game paused");
 		// The backend pauses only the music and sounds it made itself.
 		PreparedMusic.pauseAll();
 		PooledSounds.pauseAll();
+		if (this.audioFocus != null) {
+			this.audioFocus.release();
+		}
+		this.loadWatch.removeCallbacks(this.loadWatcher);
 		super.onPause();
 		// The game cannot draw or step while the app is away; the session service keeps the connection, and the
 		// host and the others are told why this player stands still.
@@ -491,9 +601,48 @@ public class AndroidLauncher extends AndroidApplication {
 	@Override
 	protected void onResume() {
 		super.onResume();
+		this.loadWatch.post(this.loadWatcher);
 		LanSessions.appState(false);
+		if (this.audioFocus == null) {
+			this.audioFocus = new GameAudioFocus(this);
+		}
+		this.audioFocus.acquire();
 		PreparedMusic.resumeAll();
 		PooledSounds.resumeAll();
+	}
+
+	/** Notes the memory as a map starts and finishes loading, with the highest total in between. */
+	private void noteLoading(final boolean loading) {
+		if (loading) {
+			if (!this.loadingNoted) {
+				this.loadingNoted = true;
+				MemoryState.resetPeak();
+				MemoryState.noteAsync(this, "load start");
+			}
+			MemoryState.samplePeakAsync();
+		}
+		else if (this.loadingNoted) {
+			this.loadingNoted = false;
+			MemoryState.noteAsync(this, "load end (peak pss " + (MemoryState.peakPssKb() >> 10) + "MB)");
+		}
+	}
+
+	/** The screen stays on while a map loads, which can take minutes on a first run and draws no touch input. */
+	private void keepScreenOnWhileLoading() {
+		final WarsmashGdxMultiScreenGame current = this.game;
+		final boolean loading = (current == null) || current.isLoadingMap();
+		final boolean keep = this.replayScreenOn || ((current != null) && current.isLoadingMap());
+		noteLoading(loading);
+		if (keep != this.screenKeptOn) {
+			this.screenKeptOn = keep;
+			if (keep) {
+				getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+			}
+			else {
+				getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+			}
+		}
+		this.loadWatch.postDelayed(this.loadWatcher, 1000);
 	}
 
 	/**
@@ -508,6 +657,14 @@ public class AndroidLauncher extends AndroidApplication {
 		}
 		final WarsmashGdxMapScreen running = current.getRunningMapScreen();
 		if (running == null) {
+			if (current.getScreen() instanceof WarsmashGdxMenuScreen) {
+				// A campaign mission that is a model plays on the menu's screen; Back skips it.
+				final WarsmashGdxMenuScreen menu = (WarsmashGdxMenuScreen) current.getScreen();
+				Gdx.app.postRunnable(menu::skipModelMission);
+				if (menu.isPlayingModelMission()) {
+					return;
+				}
+			}
 			finishAfterTransition();
 			return;
 		}
@@ -533,33 +690,43 @@ public class AndroidLauncher extends AndroidApplication {
 		if (launched == this) {
 			launched = null;
 		}
+		if (crashSource == this) {
+			crashSource = null;
+		}
 		Movies.removePlayer(this.moviePlayer);
+		if (this.audioFocus != null) {
+			this.audioFocus.release();
+			this.audioFocus = null;
+		}
 		// Exit Program in the game menu closes the program; the launcher hears that it was no crash.
 		if (this.fromLauncher && isFinishing()) {
 			writeResult(withoutGame("exit"));
 		}
-		if (isFinishing()) {
+		// A start dropped for a game already running (or without a valid token) must not end that game's session.
+		if (isFinishing() && (this.fromLauncher || this.initialized)) {
 			endLanSession();
 		}
 		if (!this.initialized) {
-			skipKeyboardHeightClose();
+			skipKeyboardHeightClose(this);
 		}
+		this.barsWatch.removeCallbacks(this.hideBars);
 		super.onDestroy();
 		// libGDX keeps the application object in Gdx.app until the next game starts; it must not keep the game.
 		this.game = null;
 		this.pointerSource = null;
+		this.mouseCapture = null;
 	}
 
 	/**
 	 * The backend closes its keyboard height provider on destroy without checking that initialize made one, so an
 	 * activity that finished before starting the engine (no data folder, say) would fail there.
 	 */
-	private void skipKeyboardHeightClose() {
+	static void skipKeyboardHeightClose(final AndroidApplication application) {
 		try {
 			final Field field = AndroidApplication.class.getDeclaredField("keyboardHeightProvider");
 			field.setAccessible(true);
-			if (field.get(this) == null) {
-				field.set(this, new KeyboardHeightProvider() {
+			if (field.get(application) == null) {
+				field.set(application, new KeyboardHeightProvider() {
 					@Override
 					public void start() {
 					}
@@ -595,9 +762,14 @@ public class AndroidLauncher extends AndroidApplication {
 	 */
 	private void trackOnscreenKeyboard() {
 		final View decor = getWindow().getDecorView();
+		// One listener serves both: a second setOnApplyWindowInsetsListener replaces the first, and the bars that a
+		// keyboard brings in would never be hidden again.
 		decor.setOnApplyWindowInsetsListener((view, insets) -> {
 			updateOnscreenKeyboard(view, insets);
-			return view.onApplyWindowInsets(insets);
+			final WindowInsets applied = view.onApplyWindowInsets(insets);
+			this.barsWatch.removeCallbacks(this.hideBars);
+			this.barsWatch.postDelayed(this.hideBars, 1500);
+			return applied;
 		});
 		decor.getViewTreeObserver().addOnGlobalLayoutListener(() -> updateOnscreenKeyboard(decor, null));
 	}
@@ -618,6 +790,86 @@ public class AndroidLauncher extends AndroidApplication {
 			covered = decor.getRootView().getHeight() - visible.bottom;
 		}
 		OnscreenKeyboard.setCoveredHeightPixels(covered);
+	}
+
+	@Override
+	public void onWindowFocusChanged(final boolean hasFocus) {
+		super.onWindowFocusChanged(hasFocus);
+		if (hasFocus) {
+			hideSystemBars();
+			if (this.mouseCapture != null) {
+				this.mouseCapture.request();
+			}
+		}
+	}
+
+	@Override
+	public void onPointerCaptureChanged(final boolean hasCapture) {
+		super.onPointerCaptureChanged(hasCapture);
+		if (this.mouseCapture != null) {
+			this.mouseCapture.captureChanged(hasCapture);
+		}
+	}
+
+	/**
+	 * A mouse pushed against a screen edge asks the system for its bars like a swipe does, and some devices then keep
+	 * them out; they are hidden again shortly after they appear, which leaves the system's own handling alone.
+	 */
+	private void keepSystemBarsHidden() {
+		getWindow().getDecorView().setOnSystemUiVisibilityChangeListener(visibility -> {
+			if ((visibility & View.SYSTEM_UI_FLAG_HIDE_NAVIGATION) == 0) {
+				this.barsWatch.removeCallbacks(this.hideBars);
+				this.barsWatch.postDelayed(this.hideBars, 1500);
+			}
+		});
+	}
+
+	@SuppressWarnings("deprecation")
+	private void hideSystemBars() {
+		final View decor = getWindow().getDecorView();
+		if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+			final WindowInsetsController controller = decor.getWindowInsetsController();
+			if (controller != null) {
+				controller.setSystemBarsBehavior(WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE);
+				controller.hide(WindowInsets.Type.systemBars());
+				return;
+			}
+		}
+		decor.setSystemUiVisibility(View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY | View.SYSTEM_UI_FLAG_FULLSCREEN
+				| View.SYSTEM_UI_FLAG_HIDE_NAVIGATION | View.SYSTEM_UI_FLAG_LAYOUT_STABLE
+				| View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION | View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN);
+	}
+
+	/** Typing on a keyboard makes the system bring its bars back on some tablets; they go again right after. */
+	@Override
+	public boolean dispatchKeyEvent(final android.view.KeyEvent event) {
+		if (event.getAction() == android.view.KeyEvent.ACTION_DOWN) {
+			this.barsWatch.removeCallbacks(this.hideBars);
+			this.barsWatch.postDelayed(this.hideBars, 400);
+		}
+		return super.dispatchKeyEvent(libGdxKeyEvent(event));
+	}
+
+	/**
+	 * libGDX hands Android's key codes to the game as they are, but its Control key codes are its own (129 and 130,
+	 * the desktop ones) and no Android key has them; a physical Control key arrives as 113 and 114 and the game sees
+	 * an unknown key. The event is made over with the code the game asks for.
+	 */
+	private static android.view.KeyEvent libGdxKeyEvent(final android.view.KeyEvent event) {
+		final int code;
+		switch (event.getKeyCode()) {
+		case android.view.KeyEvent.KEYCODE_CTRL_LEFT:
+			code = com.badlogic.gdx.Input.Keys.CONTROL_LEFT;
+			break;
+		case android.view.KeyEvent.KEYCODE_CTRL_RIGHT:
+			code = com.badlogic.gdx.Input.Keys.CONTROL_RIGHT;
+			break;
+		default:
+			return event;
+		}
+		return new android.view.KeyEvent(event.getDownTime(), event.getEventTime(), event.getAction(), code,
+				event.getRepeatCount(), event.getMetaState(), event.getDeviceId(), event.getScanCode(),
+				event.getFlags(), event.getSource());
 	}
 
 	@Override
@@ -700,6 +952,19 @@ public class AndroidLauncher extends AndroidApplication {
 				return looping ? buffer.loop(volume, pitch, 0) : buffer.play(volume, pitch, 0);
 			}
 
+			// A SoundPool cannot seek, so only streamed sounds (the long loops) tell a length and carry on in time.
+			@Override
+			public float duration(final Sound buffer) {
+				return buffer instanceof StreamedSound ? ((StreamedSound) buffer).seconds() : 0;
+			}
+
+			@Override
+			public void seek(final Sound buffer, final long id, final float seconds) {
+				if (buffer instanceof StreamedSound) {
+					((StreamedSound) buffer).seek(id, seconds);
+				}
+			}
+
 			@Override
 			public long playPanned(final Sound buffer, final float volume, final float pitch, final float pan,
 					final boolean looping) {
@@ -751,6 +1016,76 @@ public class AndroidLauncher extends AndroidApplication {
 				}
 			}
 
+			// A sound whose copy is not made yet is copied out of the game data, and handed to the pool, on a helper
+			// thread; the game data is read there only where it can be (a file its data source opens on any thread).
+			@Override
+			public boolean newSoundLater(final FileHandle file, final Consumer<Sound> ready) {
+				final IndependentStream.Opener opener = helperOpener(file, this.prefetched);
+				if (opener == null) {
+					return false;
+				}
+				SOUND_PREPARER.execute(() -> {
+					Sound made = null;
+					try {
+						made = PooledSounds.get()
+								.newSound(cachedCopy(soundCache, file, opener).file().getPath());
+					}
+					catch (final RuntimeException e) {
+						Log.w(TAG, "Unable to prepare " + file.path(), e);
+					}
+					final Sound result = made;
+					Gdx.app.postRunnable(() -> ready.accept(result));
+				});
+				return true;
+			}
+
+			@Override
+			public Sound newSoundIfReady(final FileHandle file) {
+				return helperOpener(file, this.prefetched) != null ? null : newSound(file);
+			}
+
+			/** @return how a helper thread reads the file, null when the sound is made on the calling thread */
+			private IndependentStream.Opener helperOpener(final FileHandle file, final Map<String, Sound> prefetched) {
+				if (!(file instanceof DataSourceFileHandle) || (Gdx.audio instanceof DisabledAndroidAudio)
+						|| prefetched.containsKey(file.path()) || hasCopy(soundCache, file)) {
+					return null;
+				}
+				try {
+					return ((DataSourceFileHandle) file).opener();
+				}
+				catch (final RuntimeException e) {
+					return null;
+				}
+			}
+
+			@Override
+			public java.util.function.Supplier<com.etheller.warsmash.parsers.facefx.SpeechEnvelope> speechEnvelope(
+					final FileHandle file) {
+				if (Gdx.audio instanceof DisabledAndroidAudio) {
+					return null;
+				}
+				final IndependentStream.Opener opener;
+				try {
+					opener = (file instanceof DataSourceFileHandle) ? ((DataSourceFileHandle) file).opener() : null;
+				}
+				catch (final RuntimeException e) {
+					return null;
+				}
+				return () -> {
+					try {
+						return SpeechDecoder.envelope(cachedCopy(soundCache, file, opener).file().getPath());
+					}
+					catch (final RuntimeException e) {
+						return null;
+					}
+				};
+			}
+
+			@Override
+			public boolean awaitLoading(final long maxMillis) {
+				return PooledSounds.get().awaitLoading(maxMillis);
+			}
+
 			@Override
 			public void finishLoading(final long maxMillis) {
 				PooledSounds.get().finishLoading(maxMillis);
@@ -769,30 +1104,81 @@ public class AndroidLauncher extends AndroidApplication {
 		};
 	}
 
+	private static final ExecutorService SOUND_PREPARER = Executors.newFixedThreadPool(2, runnable -> {
+		final Thread thread = new Thread(runnable, "SoundPrepare");
+		thread.setDaemon(true);
+		return thread;
+	});
+	// One copy is made by one thread at a time: the game thread asking for a sound a helper is copying waits for it.
+	private static final Map<String, Object> COPY_LOCKS = new ConcurrentHashMap<>();
+
+	private static boolean hasCopy(final File cacheFolder, final FileHandle file) {
+		final File copy = new File(cacheFolder, SoundCache.copyName(file.path()));
+		return copy.isFile() && (copy.length() > 0);
+	}
+
 	private static FileHandle cachedCopy(final File cacheFolder, final FileHandle file) {
-		final File copy = new File(cacheFolder, file.path().replaceAll("[^A-Za-z0-9._-]", "_"));
+		return cachedCopy(cacheFolder, file, null);
+	}
+
+	/** @param opener reads the file when it is not read by the file's own handle, which is bound to its thread */
+	private static FileHandle cachedCopy(final File cacheFolder, final FileHandle file,
+			final IndependentStream.Opener opener) {
+		final File copy = new File(cacheFolder, SoundCache.copyName(file.path()));
 		SoundCache.use(copy);
-		if (copy.isFile() && (copy.length() > 0)) {
-			SoundCache.touch(copy);
+		synchronized (COPY_LOCKS.computeIfAbsent(copy.getName(), name -> new Object())) {
+			if (copy.isFile() && (copy.length() > 0)) {
+				SoundCache.touch(copy);
+			}
+			else {
+				makeCopy(cacheFolder, file, opener, copy);
+			}
 		}
-		else {
-			cacheFolder.mkdirs();
-			final File partial = new File(cacheFolder, copy.getName() + ".part");
-			try (InputStream in = file.read(); OutputStream out = new FileOutputStream(partial)) {
-				final byte[] buffer = new byte[16384];
+		return Gdx.files.absolute(copy.getAbsolutePath());
+	}
+
+	private static void makeCopy(final File cacheFolder, final FileHandle file, final IndependentStream.Opener opener,
+			final File copy) {
+		cacheFolder.mkdirs();
+		final File partial = new File(cacheFolder, copy.getName() + ".part");
+		try (InputStream in = opener != null ? opener.open() : file.read();
+				OutputStream out = new FileOutputStream(partial)) {
+			if (in == null) {
+				throw new IOException("The file is gone from its data source");
+			}
+			final byte[] buffer = new byte[16384];
+			if (file.extension().equalsIgnoreCase("wav")) {
+				// The device's decoders play only some of the encodings a wav can hold (not ADPCM, A-law or
+				// 8 bit on every device), so the copy is made 16 bit PCM.
+				final ByteArrayOutputStream whole = new ByteArrayOutputStream();
+				int read;
+				while ((read = in.read(buffer)) != -1) {
+					whole.write(buffer, 0, read);
+				}
+				byte[] bytes = whole.toByteArray();
+				try {
+					bytes = WavPcm.toPcm16(bytes);
+				}
+				catch (final IOException | RuntimeException e) {
+					Log.w("Warsmash", "Unable to convert " + file.path() + ": " + e);
+				}
+				out.write(bytes);
+			}
+			else {
 				int read;
 				while ((read = in.read(buffer)) != -1) {
 					out.write(buffer, 0, read);
 				}
 			}
-			catch (final IOException e) {
-				throw new GdxRuntimeException("Unable to copy " + file.path(), e);
-			}
-			if (!partial.renameTo(copy)) {
-				throw new GdxRuntimeException("Unable to store " + copy);
-			}
-			SoundCache.copied(cacheFolder, copy.length());
 		}
-		return Gdx.files.absolute(copy.getAbsolutePath());
+		catch (final IOException | RuntimeException e) {
+			partial.delete();
+			throw new GdxRuntimeException("Unable to copy " + file.path(), e);
+		}
+		if (!partial.renameTo(copy)) {
+			partial.delete();
+			throw new GdxRuntimeException("Unable to store " + copy);
+		}
+		SoundCache.copied(cacheFolder, copy.length());
 	}
 }

@@ -4,10 +4,8 @@ import java.io.IOException;
 import java.nio.BufferUnderflowException;
 import java.nio.ByteBuffer;
 import java.util.ArrayList;
-import java.util.Arrays;
 import java.util.List;
 
-import com.hiveworkshop.ReteraCASCUtils;
 import com.hiveworkshop.blizzard.casc.Key;
 import com.hiveworkshop.blizzard.casc.nio.MalformedCASCStructureException;
 
@@ -60,6 +58,8 @@ public class TVFSDecoder {
 	 * decode these numbers.
 	 */
 	private final ByteBuffer contentsOffsetDecoder;
+	/** The file references of the TVFS file being loaded. */
+	private References references;
 	
 	private final boolean old131Format;
 
@@ -118,10 +118,10 @@ public class TVFSDecoder {
 
 				node = new PrefixNode(pathFragments, nodes);
 			} else {
-				// file value
-				final StorageReference[] fileReferences = getFileReferences(value);
+				// file value, checked here as it is read when asked for
+				getFileReferences(value);
 
-				node = new FileNode(pathFragments, Arrays.asList(fileReferences));
+				node = new FileNode(pathFragments, this.references, value);
 			}
 		} catch (final BufferUnderflowException e) {
 			throw new MalformedCASCStructureException("path stream goes beyond path container");
@@ -251,10 +251,79 @@ public class TVFSDecoder {
 		storageBuffer = localBuffer.slice();
 		localBuffer.clear();
 
+		this.references = new References(logicalBuffer, storageBuffer, encodingKeySize, contentsOffsetSize,
+				old131Format);
+
 		final List<PathNode> rootNodes = decodeContainer();
+		this.references = null;
 		final TVFSFile tvfsFile = new TVFSFile(version, flags, encodingKeySize, patchKeySize, maximumPathDepth,
 				rootNodes);
 
 		return tvfsFile;
+	}
+
+	/**
+	 * The file reference and storage chunks of a TVFS file, which its file nodes read their storage references from.
+	 * Only references checked by {@link TVFSDecoder#getFileReferences} are read, so reading them cannot fail.
+	 */
+	static final class References {
+		private final byte[] logical;
+		private final byte[] storage;
+		private final int encodingKeySize;
+		private final int contentsOffsetSize;
+		private final boolean old131Format;
+
+		References(final ByteBuffer logicalBuffer, final ByteBuffer storageBuffer, final int encodingKeySize,
+				final int contentsOffsetSize, final boolean old131Format) {
+			this.logical = wholeOf(logicalBuffer);
+			this.storage = wholeOf(storageBuffer);
+			this.encodingKeySize = encodingKeySize;
+			this.contentsOffsetSize = contentsOffsetSize;
+			this.old131Format = old131Format;
+		}
+
+		private static byte[] wholeOf(final ByteBuffer buffer) {
+			final ByteBuffer whole = buffer.duplicate();
+			whole.clear();
+			final byte[] bytes = new byte[whole.remaining()];
+			whole.get(bytes);
+			return bytes;
+		}
+
+		int count(final int fileOffset) {
+			return Byte.toUnsignedInt(this.logical[fileOffset]);
+		}
+
+		StorageReference get(final int fileOffset, final int index) {
+			if ((index < 0) || (index >= count(fileOffset))) {
+				throw new IndexOutOfBoundsException("file reference " + index);
+			}
+			int position = fileOffset + 1 + (index * (Integer.BYTES + Integer.BYTES + this.contentsOffsetSize));
+			final long offset = Integer.toUnsignedLong(readInt(this.logical, position));
+			position += Integer.BYTES;
+			final long size = Integer.toUnsignedLong(readInt(this.logical, position));
+			position += Integer.BYTES;
+			int cascReferenceOffset = 0;
+			for (int i = 0; i < this.contentsOffsetSize; i++) {
+				cascReferenceOffset = (cascReferenceOffset << Byte.SIZE) | Byte.toUnsignedInt(this.logical[position++]);
+			}
+
+			int storagePosition = cascReferenceOffset;
+			final byte[] encodingKey = new byte[this.encodingKeySize];
+			System.arraycopy(this.storage, storagePosition, encodingKey, 0, this.encodingKeySize);
+			storagePosition += this.encodingKeySize;
+			final int physicalSize = readInt(this.storage, storagePosition);
+			storagePosition += Integer.BYTES;
+			if (!this.old131Format) {
+				storagePosition += 1;
+			}
+			final int actualSize = readInt(this.storage, storagePosition);
+			return new StorageReference(offset, size, new Key(encodingKey), physicalSize, actualSize);
+		}
+
+		private static int readInt(final byte[] bytes, final int position) {
+			return ((bytes[position] & 0xFF) << 24) | ((bytes[position + 1] & 0xFF) << 16)
+					| ((bytes[position + 2] & 0xFF) << 8) | (bytes[position + 3] & 0xFF);
+		}
 	}
 }

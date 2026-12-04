@@ -4,16 +4,11 @@ import com.etheller.warsmash.viewer5.handlers.w3x.simulation.util.AbilityTargetC
 
 public class RecordingAbilityTargetCheckReceiver<TARGET_TYPE> implements AbilityTargetCheckReceiver<TARGET_TYPE> {
 
-	public static final RecordingAbilityTargetCheckReceiver INSTANCE = new RecordingAbilityTargetCheckReceiver();
 	private TARGET_TYPE target;
 	private boolean targetOk;
 	private boolean notActive;
 	private boolean wrongId;
 	private String commandStringErrorKey;
-
-	public static <TARGET_TYPE> RecordingAbilityTargetCheckReceiver<TARGET_TYPE> getInstance() {
-		return INSTANCE;
-	}
 
 	public RecordingAbilityTargetCheckReceiver<TARGET_TYPE> reset() {
 		this.target = null;
@@ -53,14 +48,6 @@ public class RecordingAbilityTargetCheckReceiver<TARGET_TYPE> implements Ability
 
 	public TARGET_TYPE getTarget() {
 		return this.target;
-	}
-
-	public boolean isNotActive() {
-		return this.notActive;
-	}
-
-	public boolean isWrongId() {
-		return this.wrongId;
 	}
 
 	public String getCommandStringErrorKey() {

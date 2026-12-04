@@ -17,7 +17,6 @@ import com.etheller.warsmash.parsers.jass.Jass2.CommonEnvironment;
 import com.etheller.warsmash.util.Log;
 import com.etheller.warsmash.viewer5.Bounds;
 import com.etheller.warsmash.viewer5.handlers.w3x.TextTag;
-import com.etheller.warsmash.viewer5.handlers.w3x.War3MapViewer;
 import com.etheller.warsmash.viewer5.handlers.w3x.rendersim.RenderUnit;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CUnit;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.players.CPlayer;
@@ -26,7 +25,6 @@ import com.etheller.warsmash.viewer5.handlers.w3x.simulation.players.CPlayerJass
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.util.TextTagConfigType;
 import java.util.ArrayList;
 import java.util.List;
-import java.util.Locale;
 
 /**
  * Text tags, messages, interface and cinematic state, preloading and game end.
@@ -116,7 +114,7 @@ final class InterfaceNatives extends CommonNatives {
 						if (bounds != null) {
 							estimatedBoundsMaxZ = bounds.getEstimatedMaxZ();
 						}
-						textTag.setPosition(x, y, war3MapViewer.terrain.getGroundHeight(x, y) + flyHeight
+						textTag.setPosition(x, y, war3MapViewer.getFlyHeightBase(whichUnit, x, y) + flyHeight
 								+ estimatedBoundsMaxZ + heightOffset);
 					}
 					return null;
@@ -330,6 +328,12 @@ final class InterfaceNatives extends CommonNatives {
 				});
 	}
 
+	/** A null message is shown as an empty line (1.29), not a failed native. */
+	private String displayedText(final List<JassValue> arguments, final int index) {
+		final String text = this.gameUI.getTrigStr(nullable(arguments, index, StringJassValueVisitor.getInstance()));
+		return text == null ? "" : text;
+	}
+
 	private void registerMessagesAndInterface() {
 		jassProgramVisitor.getJassNativeManager().createNative("EnableUserUI",
 				(arguments, globalScope, triggerScope) -> {
@@ -342,12 +346,7 @@ final class InterfaceNatives extends CommonNatives {
 					final float x = arguments.get(1).visit(RealJassValueVisitor.getInstance()).floatValue();
 					final float y = arguments.get(2).visit(RealJassValueVisitor.getInstance()).floatValue();
 					final float duration = arguments.get(3).visit(RealJassValueVisitor.getInstance()).floatValue();
-					final String message = this.gameUI
-							.getTrigStr(arguments.get(4).visit(StringJassValueVisitor.getInstance()));
-					if (message == null) {
-						// A null string shows nothing, as in the original; it must not stop the calling trigger.
-						return null;
-					}
+					final String message = displayedText(arguments, 4);
 					Log.warn("DisplayTimedTextToPlayer: " + message.replace("\\n", "\n"));
 					if ((whichPlayer != null) && war3MapViewer.isViewedPlayer(whichPlayer.getId())) {
 						meleeUI.displayTimedText(x, y, duration, message);
@@ -360,8 +359,7 @@ final class InterfaceNatives extends CommonNatives {
 					final float x = arguments.get(1).visit(RealJassValueVisitor.getInstance()).floatValue();
 					final float y = arguments.get(2).visit(RealJassValueVisitor.getInstance()).floatValue();
 					final float duration = arguments.get(3).visit(RealJassValueVisitor.getInstance()).floatValue();
-					final String format = this.gameUI
-							.getTrigStr(arguments.get(4).visit(StringJassValueVisitor.getInstance()));
+					final String format = displayedText(arguments, 4);
 					final String message = format.replace("%s",
 							fromPlayer == null ? "" : fromPlayer.getName());
 					Log.warn("DisplayTimedTextFromPlayer: " + message.replace("\\n", "\n"));
@@ -373,8 +371,7 @@ final class InterfaceNatives extends CommonNatives {
 					final CPlayer whichPlayer = arguments.get(0).visit(ObjectJassValueVisitor.getInstance());
 					final float x = arguments.get(1).visit(RealJassValueVisitor.getInstance()).floatValue();
 					final float y = arguments.get(2).visit(RealJassValueVisitor.getInstance()).floatValue();
-					final String message = this.gameUI
-							.getTrigStr(arguments.get(3).visit(StringJassValueVisitor.getInstance()));
+					final String message = displayedText(arguments, 3);
 					if (whichPlayer == this.simulation
 							.getPlayer(war3MapViewer.getLocalPlayerIndex())) {
 						// Measured on 1.29: longer texts stay longer, up to about 10.7 s.
@@ -484,7 +481,8 @@ final class InterfaceNatives extends CommonNatives {
 		final StringBuilder text = new StringBuilder();
 		text.append("function PreloadFiles takes nothing returns nothing\r\n\r\n\tcall PreloadStart()\r\n");
 		for (final String line : lines) {
-			text.append("\tcall Preload( \"").append(line).append("\" )\r\n");
+			// Measured: the game doubles a backslash, so that Preloader reads the line back as it was given.
+			text.append("\tcall Preload( \"").append(line.replace("\\", "\\\\")).append("\" )\r\n");
 		}
 		text.append("\tcall PreloadEnd( 0.0 )\r\n\r\nendfunction\r\n\r\n");
 		try {

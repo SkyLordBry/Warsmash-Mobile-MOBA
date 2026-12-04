@@ -18,12 +18,10 @@ public class ABCallbackGetStoredOrderIdByKey extends ABOrderIdCallback {
 	public Integer callback(final CSimulation game, final CUnit caster, final Map<String, Object> localStore,
 			final int castId) {
 		if ((this.instanceValue == null) || this.instanceValue.callback(game, caster, localStore, castId)) {
-			return (Integer) localStore.get(ABLocalStoreKeys
-					.combineUserInstanceKey(this.key.callback(game, caster, localStore, castId), castId));
+			return ABLocalStoreKeys.storedInteger(localStore.get(ABLocalStoreKeys.combineUserInstanceKey(this.key.callback(game, caster, localStore, castId), castId)));
 		}
 		else {
-			return (Integer) localStore
-					.get(ABLocalStoreKeys.combineUserKey(this.key.callback(game, caster, localStore, castId), castId));
+			return ABLocalStoreKeys.storedInteger(localStore.get(ABLocalStoreKeys.combineUserKey(this.key.callback(game, caster, localStore, castId), castId)));
 		}
 	}
 

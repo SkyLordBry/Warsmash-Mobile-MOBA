@@ -101,6 +101,7 @@ final class MenuLoadingScreen {
 	private String previewedBackground;
 	/** The part of the loading bar the menu build filled before the map itself loads. */
 	private float loadingBarStart;
+	private float loadingBarShown;
 	private boolean loadingMapDone;
 	private boolean continueTapped;
 	private float tapPulse;
@@ -213,6 +214,10 @@ final class MenuLoadingScreen {
 		this.waitForTap = waitForTap;
 	}
 
+	boolean isWaitForTap() {
+		return this.waitForTap;
+	}
+
 	boolean isReforgedLoadingScreens() {
 		return this.reforgedLoadingScreens;
 	}
@@ -287,10 +292,11 @@ final class MenuLoadingScreen {
 	/** With a keyboard and mouse the game's own line, Press any key to continue, instead of the touch one. */
 	private String continueText() {
 		if (Gdx.app.getType() != Application.ApplicationType.Desktop) {
-			return TAP_TO_CONTINUE;
+			return this.menu.rootFrame.smashString("SMASH_TAP_TO_CONTINUE", TAP_TO_CONTINUE);
 		}
 		final String glue = this.menu.rootFrame.getTemplates().getDecoratedString("LOADING_PRESS_A_KEY");
-		return (glue == null) || glue.isEmpty() || "LOADING_PRESS_A_KEY".equals(glue) ? PRESS_TO_CONTINUE
+		return (glue == null) || glue.isEmpty() || "LOADING_PRESS_A_KEY".equals(glue)
+				? this.menu.rootFrame.smashString("SMASH_PRESS_TO_CONTINUE", PRESS_TO_CONTINUE)
 				: glue.toUpperCase(Locale.ROOT);
 	}
 
@@ -303,13 +309,27 @@ final class MenuLoadingScreen {
 
 	/** The bar while the map loads: the part the preview filled, then the map loader's own progress. */
 	void setLoadingProgress(final float completionRatio) {
-		setLoadingRatio(this.loadingBarStart + ((1 - this.loadingBarStart) * completionRatio));
+		// The loader queues prewarm and preload tasks while it runs, which lowers its ratio; the bar never goes back.
+		this.loadingBarShown = Math.max(this.loadingBarShown,
+				this.loadingBarStart + ((1 - this.loadingBarStart) * completionRatio));
+		setLoadingRatio(this.loadingBarShown);
 	}
 
 	void clearReforgedLoading() {
 		if (this.reforgedLoading != null) {
 			this.reforgedLoading.dispose();
 			this.reforgedLoading = null;
+		}
+	}
+
+	/** The game has taken over the screen: what the loading screen drew with is freed. */
+	void releaseTextures() {
+		clearReforgedLoading();
+		if (this.loadingMinimapUnmanagedTexture != null) {
+			this.loadingMinimapTexture.setTexture((Texture) null);
+			this.loadingMinimapUnmanagedTexture.dispose();
+			this.loadingMinimapUnmanagedTexture = null;
+			this.loadingPreviewTexture = null;
 		}
 	}
 
@@ -369,6 +389,7 @@ final class MenuLoadingScreen {
 	/** Fills the screen for the map being loaded; a previewed screen goes on with its bar. */
 	void showMap(final War3Map map, final War3MapW3i mapInfo, final DataTable worldEditData, final WTS wts,
 			final int localPlayerIndex) {
+		this.loadingBarShown = 0;
 		final int campaignBackground = mapInfo.getCampaignBackground();
 		final String mapModel = mapLoadingModel(mapInfo);
 		if (mapModel != null) {
@@ -396,6 +417,8 @@ final class MenuLoadingScreen {
 		else if (!this.previewingLoading) {
 			fillCampaignLoadingScreen(worldEditData, campaignBackground, mapInfo, wts);
 			this.loadingBarStart = 0;
+			// The bar still holds the last mission's full tap-to-continue state until the first progress arrives.
+			setLoadingRatio(0);
 		}
 		// A previewed screen has been shown since the menu started building; only its bar goes on.
 		this.previewingLoading = false;
@@ -518,7 +541,7 @@ final class MenuLoadingScreen {
 	private void fillCampaignLoadingScreen(final DataTable worldEditData, final int campaignBackground,
 			final War3MapW3i mapInfo, final WTS wts) {
 		final Element loadingScreens = worldEditData.get("LoadingScreens");
-		final String key = String.format("%2s", Integer.toString(campaignBackground)).replace(' ', '0');
+		final String key = String.format(Locale.ROOT, "%2s", Integer.toString(campaignBackground)).replace(' ', '0');
 		fillLoadingScreen(loadingScreens.getField(key, 3), loadingScreens.getFieldValue(key, 2), mapInfo, wts);
 		if (this.reforgedLoadingScreens) {
 			this.reforgedLoading = ReforgedLoadingScreen.create(this.menu.dataSource,
@@ -546,7 +569,9 @@ final class MenuLoadingScreen {
 
 	/** The text of the Reforged bar while loading: the game's own string when the data has one. */
 	private String reforgedLoadingString() {
-		return decoratedString("LOADING_STRING_0", "Loading...");
+		// A language pack made for older data has the English words under this key; the engine's own translation wins.
+		final String own = this.menu.rootFrame.smashLanguageString("SMASH_LOADING");
+		return own != null ? own : decoratedString("LOADING_STRING_0", "Loading...");
 	}
 
 	/** A string of the game's string tables, or the given text when the data does not have it. */
@@ -645,6 +670,10 @@ final class MenuLoadingScreen {
 		final Map<Integer, List<ReforgedLoadingScreen.Player>> players = new TreeMap<>();
 		boolean localListed = false;
 		final List<LauncherSlot> launcherSlots = LauncherSlot.parse(startupSlots);
+		// A launcher that names the local player's slot has moved the player off the map's first user slot.
+		boolean firstUser = LauncherSlot.firstUser(startupSlots) != null;
+		final boolean fixedSettings = mapInfo.hasFlag(War3MapW3iFlags.FIXED_PLAYER_SETTINGS_FOR_CUSTOM_FORCES)
+				&& mapInfo.hasFlag(War3MapW3iFlags.USE_CUSTOM_FORCES);
 		final int count = Math.min(WarsmashConstants.MAX_PLAYERS, mapPlayers.size());
 		for (int i = 0; i < count; i++) {
 			final Player mapPlayer = mapPlayers.get(i);
@@ -655,10 +684,19 @@ final class MenuLoadingScreen {
 			int color = mapPlayer.getId();
 			if (startupSlots != null) {
 				type = null;
-				final LauncherSlot slot = LauncherSlot.of(launcherSlots, i);
+				// Slots are listed by player number, which a map need not number from its first slot on.
+				final LauncherSlot slot = LauncherSlot.of(launcherSlots, mapPlayer.getId());
+				if ((slot == null) && fixedSettings) {
+					// A fixed lobby sends only what the host changed: the first user slot is the local player, the
+					// computers are the map's own, the other user slots stay open.
+					type = mapPlayer.getType() == 1 ? (firstUser ? null : LobbyPlayerType.USER)
+							: mapPlayer.getType() == 2 ? LobbyPlayerType.COMPUTER_NORMAL : null;
+					firstUser |= mapPlayer.getType() == 1;
+				}
 				if (slot != null) {
 					try {
 						type = LobbyPlayerType.valueOf(slot.type);
+						firstUser |= type == LobbyPlayerType.USER;
 						race = LauncherSlot.orMap(slot.race, race);
 						team = LauncherSlot.orMap(slot.team, team);
 						color = LauncherSlot.orMap(slot.color, color);

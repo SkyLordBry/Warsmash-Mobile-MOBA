@@ -11,7 +11,7 @@ public class ABCallbackGetTotalDamageDealt extends ABFloatCallback {
 	
 	@Override
 	public Float callback(CSimulation game, CUnit caster, Map<String, Object> localStore, final int castId) {
-		return (Float) localStore.get(ABLocalStoreKeys.TOTALDAMAGEDEALT+castId);
+		return ABLocalStoreKeys.storedFloat(localStore.get(ABLocalStoreKeys.TOTALDAMAGEDEALT+castId));
 	}
 
 }

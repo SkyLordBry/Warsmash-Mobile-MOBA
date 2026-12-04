@@ -4,8 +4,10 @@ import com.etheller.warsmash.util.WarsmashConstants;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.timers.CTimer;
 
 /**
- * Stock of one item or unit type in a shop: nothing until the start delay (game time) passes, then the initial
- * stock, then one more each replenish interval up to the maximum.
+ * Stock of one item or unit type in a shop: nothing until the start delay after the shop was made passes, then the
+ * initial stock, then one more each replenish interval up to the maximum. Measured (1.29): without a start delay the
+ * shop starts with its full stock, with one it starts with a single one; the interval runs only while the stock is
+ * below the maximum.
  */
 public class SellStockState {
 	private int stock;
@@ -24,15 +26,16 @@ public class SellStockState {
 
 	public static SellStockState fromData(final int gameTurnTick, final int maxStock,
 			final float replenishIntervalSeconds, final float startDelaySeconds, final int initialStock) {
-		final SellStockState state = new SellStockState(maxStock,
-				CTimer.wholeSteps(replenishIntervalSeconds), initialStock);
-		state.init(gameTurnTick, CTimer.wholeSteps(startDelaySeconds));
+		final int startDelayTicks = CTimer.wholeSteps(startDelaySeconds);
+		final SellStockState state = new SellStockState(maxStock, CTimer.wholeSteps(replenishIntervalSeconds),
+				startDelayTicks <= 0 ? maxStock : initialStock);
+		state.init(gameTurnTick, gameTurnTick + startDelayTicks);
 		return state;
 	}
 
 	public void init(final int gameTurnTick, final int stockStartGameTurnTick) {
 		this.nextStockReplenishGameTurnTick = stockStartGameTurnTick;
-		this.currentIntervalTicks = stockStartGameTurnTick;
+		this.currentIntervalTicks = stockStartGameTurnTick - gameTurnTick;
 		update(gameTurnTick);
 	}
 

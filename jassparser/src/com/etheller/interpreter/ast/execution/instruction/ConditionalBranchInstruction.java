@@ -1,6 +1,7 @@
 package com.etheller.interpreter.ast.execution.instruction;
 
 import com.etheller.interpreter.ast.execution.JassThread;
+import com.etheller.interpreter.ast.value.BooleanJassValue;
 import com.etheller.interpreter.ast.value.JassValue;
 import com.etheller.interpreter.ast.value.visitor.BooleanJassValueVisitor;
 
@@ -23,7 +24,8 @@ public class ConditionalBranchInstruction implements JassInstruction {
 	@Override
 	public void run(final JassThread thread) {
 		final JassValue topStackValue = thread.stackFrame.pop();
-		if (topStackValue.visit(BooleanJassValueVisitor.getInstance())) {
+		if ((topStackValue instanceof BooleanJassValue) ? ((BooleanJassValue) topStackValue).getValue()
+				: topStackValue.visit(BooleanJassValueVisitor.getInstance())) {
 			thread.instructionPtr = this.newInstructionPointer;
 			thread.opCount += this.takenOpCost;
 		}

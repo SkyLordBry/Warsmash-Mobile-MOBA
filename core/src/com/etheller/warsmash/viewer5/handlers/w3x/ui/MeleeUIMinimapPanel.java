@@ -11,12 +11,15 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 
+import com.badlogic.gdx.Application;
 import com.badlogic.gdx.Gdx;
 import com.badlogic.gdx.graphics.Color;
 import com.badlogic.gdx.graphics.Texture;
 import com.badlogic.gdx.math.Rectangle;
 import com.badlogic.gdx.math.Vector3;
 import com.badlogic.gdx.utils.TimeUtils;
+import com.badlogic.gdx.utils.viewport.ExtendViewport;
+import com.etheller.warsmash.parsers.fdf.GameUI;
 import com.etheller.warsmash.parsers.fdf.datamodel.FramePoint;
 import com.etheller.warsmash.parsers.fdf.frames.SimpleButtonFrame;
 import com.etheller.warsmash.parsers.fdf.frames.SpriteFrame;
@@ -25,7 +28,9 @@ import com.etheller.warsmash.parsers.fdf.frames.UIFrame;
 import com.etheller.warsmash.units.Element;
 import com.etheller.warsmash.util.ImageUtils;
 import com.etheller.warsmash.util.Log;
+import com.etheller.warsmash.util.SafeParse;
 import com.etheller.warsmash.util.WarsmashConstants;
+import com.etheller.warsmash.viewer5.Scene;
 import com.etheller.warsmash.viewer5.handlers.mdx.ReplaceableIds;
 import com.etheller.warsmash.viewer5.handlers.tga.TgaFile;
 import com.etheller.warsmash.viewer5.handlers.w3x.UnitSound;
@@ -47,6 +52,7 @@ import com.etheller.warsmash.viewer5.handlers.w3x.simulation.trigger.enumtypes.C
  */
 final class MeleeUIMinimapPanel {
 	private final List<MinimapPing> minimapPings = new ArrayList<>();
+	private Scene pingScene;
 	private final ArrayDeque<SpriteFrame> freeMinimapPings = new ArrayDeque<>();
 	private Runnable minimapTerrainRedraw = () -> {
 	};
@@ -128,7 +134,20 @@ final class MeleeUIMinimapPanel {
 		final MeleeUIMinimap minimap = new MeleeUIMinimap(minimapDisplayArea, playableMapArea, minimapTexture, teamColors,
 				specialIcons);
 		minimap.setMaskedAreasPartiallyVisible(war3MapViewer.isMaskedAreasPartiallyVisible());
+		final Element fogOfWar = war3MapViewer.miscData == null ? null : war3MapViewer.miscData.get("FogOfWar");
+		if (fogOfWar != null) {
+			minimap.setCreepColors(rgb(fogOfWar, "FogColorCreepNormal", 50), rgb(fogOfWar, "FogColorCreepAllied", 50));
+		}
 		return minimap;
+	}
+
+	/** An "a,r,g,b" MiscData color as red, green and blue; a missing entry is the 1.29 and Reforged dark navy. */
+	private static float[] rgb(final Element element, final String field, final int defaultBlue) {
+		if (!element.hasField(field)) {
+			return new float[] { 0, 0, defaultBlue / 255f };
+		}
+		return new float[] { element.getFieldValue(field, 1) / 255f, element.getFieldValue(field, 2) / 255f,
+				element.getFieldValue(field, 3) / 255f };
 	}
 
 	void createMinimapButtons() {
@@ -263,10 +282,12 @@ final class MeleeUIMinimapPanel {
 	 * other form one camp, drawn at its centre and sized and colored by the camp's total level.
 	 */
 	void updateCreepCamps(final long currentMillis) {
-		// Measured on 1.29: only maps whose masked areas are partially visible (melee maps) show creep camps; on
-		// campaign maps the minimap has none, even for creeps in sight.
+		// Measured on 1.29: melee maps show creep camps; on campaign maps the minimap has none, even for creeps in
+		// sight. A custom map with masked areas partially visible but not marked as a melee map shows none either
+		// (Reforged, a custom RPG whose script makes all its creeps).
 		final boolean shown = GameOptions.get().isMinimapCreeps() && this.ui.meleeUIMinimap.isVisible()
-				&& !this.ui.scoreScreen.isVisible() && this.ui.war3MapViewer.isMaskedAreasPartiallyVisible();
+				&& !this.ui.scoreScreen.isVisible() && this.ui.war3MapViewer.isMeleeMap()
+				&& this.ui.war3MapViewer.isMaskedAreasPartiallyVisible();
 		if (!shown) {
 			for (final SpriteFrame frame : this.creepCampFrames) {
 				frame.setVisible(false);
@@ -463,8 +484,8 @@ final class MeleeUIMinimapPanel {
 		if (argb.length != 4) {
 			return fallback;
 		}
-		return new Color(Integer.parseInt(argb[1].trim()) / 255f, Integer.parseInt(argb[2].trim()) / 255f,
-				Integer.parseInt(argb[3].trim()) / 255f, Integer.parseInt(argb[0].trim()) / 255f);
+		return new Color(SafeParse.parseInt(argb[1]) / 255f, SafeParse.parseInt(argb[2]) / 255f,
+				SafeParse.parseInt(argb[3]) / 255f, SafeParse.parseInt(argb[0]) / 255f);
 	}
 
 	/** A minimap bar button whose state lives elsewhere: a click advances it, a change from elsewhere redraws it. */
@@ -511,10 +532,11 @@ final class MeleeUIMinimapPanel {
 		final float[] footprint = this.ui.meleeUIMinimap.getCameraFootprint();
 		final int width = Gdx.graphics.getWidth();
 		final int height = Gdx.graphics.getHeight();
-		final int[] cornersX = { 0, width, width, 0 };
-		final int[] cornersY = { 0, 0, height, height };
 		for (int i = 0; i < 4; i++) {
-			this.ui.war3MapViewer.getClickLocationOnZPlane(this.minimapCornerTemp, cornersX[i], cornersY[i],
+			// Corners in the order (0, 0), (width, 0), (width, height), (0, height).
+			final int cornerX = (i == 1) || (i == 2) ? width : 0;
+			final int cornerY = i >= 2 ? height : 0;
+			this.ui.war3MapViewer.getClickLocationOnZPlane(this.minimapCornerTemp, cornerX, cornerY,
 					this.ui.cameraManager.target.z);
 			footprint[i * 2] = this.minimapCornerTemp.x;
 			footprint[(i * 2) + 1] = this.minimapCornerTemp.y;
@@ -634,7 +656,7 @@ final class MeleeUIMinimapPanel {
 			final String[] argb = pingColor.getField(field).split(",");
 			if (argb.length == 4) {
 				for (int i = 0; i < 3; i++) {
-					color[i] = Integer.parseInt(argb[i + 1].trim());
+					color[i] = SafeParse.parseInt(argb[i + 1], color[i]);
 				}
 			}
 		}
@@ -658,10 +680,15 @@ final class MeleeUIMinimapPanel {
 
 	private void pingMinimap(final float x, final float y, final float duration, final int red, final int green,
 			final int blue, final int firstSequence, final int sequence, final int deathSequence) {
+		if (Gdx.app.getType() == Application.ApplicationType.HeadlessDesktop) {
+			// Nothing draws or animates the ping there, so it would never end and be given back.
+			return;
+		}
 		SpriteFrame frame = this.freeMinimapPings.pollFirst();
 		if (frame == null) {
 			frame = (SpriteFrame) this.ui.rootFrame.createFrameByType("SPRITE", "SmashMinimapPing", this.ui.rootFrame,
 					"", 0);
+			frame.setScene(pingScene());
 			this.ui.rootFrame.setSpriteFrameModel(frame, this.ui.rootFrame.getSkinField("MinimapIndicator"));
 			frame.setZDepth(0.5f);
 			frame.setModelScale(MINIMAP_PING_SCALE);
@@ -679,7 +706,49 @@ final class MeleeUIMinimapPanel {
 		this.minimapPings.add(ping);
 	}
 
+	/**
+	 * The scene the pings are drawn in: the interface's own, cut to the minimap, as a ping's glow and arrows reach past
+	 * the ring and a ping at the edge of the map must not be drawn over the world.
+	 */
+	private Scene pingScene() {
+		if (this.pingScene == null) {
+			this.pingScene = this.ui.war3MapViewer.addSimpleScene();
+			this.pingScene.alpha = true;
+			this.pingScene.clip = new Rectangle();
+		}
+		return this.pingScene;
+	}
+
+	/** Puts the ping scene over the interface's and cuts it to the minimap's pixels. */
+	private void placePingScene() {
+		final Scene interfaceScene = this.ui.uiScene;
+		this.pingScene.show = interfaceScene.show;
+		this.pingScene.camera.copyProjection(interfaceScene.camera);
+		final MeleeUIMinimap minimap = this.ui.meleeUIMinimap;
+		if (minimap == null) {
+			return;
+		}
+		final Rectangle area = minimap.getDisplayArea();
+		final ExtendViewport viewport = this.ui.uiViewport;
+		final Rectangle screen = interfaceScene.camera.rect;
+		// The interface scene shows 0.8 x 0.6 interface model units, more when the screen is wider or taller.
+		final float width = 0.8f * (viewport.getWorldWidth() / viewport.getMinWorldWidth());
+		final float height = 0.6f * (viewport.getWorldHeight() / viewport.getMinWorldHeight());
+		final float left = (0.8f - width) / 2;
+		final float bottom = (0.6f - height) / 2;
+		final float x0 = screen.x + (((GameUI.unconvertX(viewport, area.x) - left) / width) * screen.width);
+		final float y0 = screen.y + (((GameUI.unconvertY(viewport, area.y) - bottom) / height) * screen.height);
+		final float x1 = screen.x
+				+ (((GameUI.unconvertX(viewport, area.x + area.width) - left) / width) * screen.width);
+		final float y1 = screen.y
+				+ (((GameUI.unconvertY(viewport, area.y + area.height) - bottom) / height) * screen.height);
+		this.pingScene.clip.set(x0, y0, x1 - x0, y1 - y0);
+	}
+
 	void updateMinimapPings(final long currentMillis) {
+		if (this.pingScene != null) {
+			placePingScene();
+		}
 		for (final Iterator<MinimapPing> iterator = this.minimapPings.iterator(); iterator.hasNext();) {
 			final MinimapPing ping = iterator.next();
 			if (ping.dying) {

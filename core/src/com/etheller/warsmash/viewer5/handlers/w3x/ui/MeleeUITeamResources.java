@@ -101,7 +101,7 @@ final class MeleeUITeamResources {
 			changed |= set(row, NAME_COLUMN, player.getName(), nameColor(player));
 			changed |= set(row, GOLD_COLUMN, Integer.toString(player.getGold()), VALUE_COLOR);
 			changed |= set(row, LUMBER_COLUMN, Integer.toString(player.getLumber()), VALUE_COLOR);
-			final int foodCap = player.getFoodCap();
+			final int foodCap = player.getFoodCapShown();
 			final String food = foodCap == 0 ? Integer.toString(player.getFoodUsed())
 					: player.getFoodUsed() + "/" + foodCap;
 			changed |= set(row, FOOD_COLUMN, food, foodColor(simulation, player));

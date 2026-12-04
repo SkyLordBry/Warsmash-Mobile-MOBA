@@ -31,6 +31,7 @@ import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CItem;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CSimulation;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CUnit;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CWidget;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.config.PlayerSlotLayout;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.util.SimulationRenderController;
 
 /**
@@ -48,11 +49,13 @@ final class MapViewerUnits {
 			viewer.renderUnitTypeData = new RenderUnitTypeData(modifications.getUnits(), mpq, viewer,
 					viewer.unitAckSoundsTable, viewer.terrain.uberSplatTable);
 			viewer.renderUnitTypeDataObjects = modifications;
+			viewer.renderUnitTypeData.warmModelLookups();
 		}
 		viewer.renderItemTypeData = new RenderItemTypeData(modifications.getItems(), mpq, viewer, viewer.miscData);
 
 		if (viewer.dataSource.has("war3mapUnits.doo") && viewer.getGameData().isLoadUnitsFromWorldEditData()) {
 			final War3MapUnitsDoo dooFile = mpq.readUnits(mapInformation);
+			final boolean legacyPlayerSlots = PlayerSlotLayout.isLegacy(mapInformation);
 
 			// Collect the units and items data.
 			for (final com.etheller.warsmash.parsers.w3x.unitsdoo.Unit unit : dooFile.getUnits()) {
@@ -60,7 +63,8 @@ final class MapViewerUnits {
 				final float unitX = unit.getLocation()[0];
 				final float unitY = unit.getLocation()[1];
 				final float unitZ = unit.getLocation()[2];
-				final int playerIndex = unit.getPlayer();
+				final int playerIndex = PlayerSlotLayout.toSlot(legacyPlayerSlots, viewer.getGameData().getMaxPlayers(),
+						unit.getPlayer());
 				final int customTeamColor = unit.getCustomTeamColor();
 				final float unitAngle = unit.getAngle();
 				final int editorConfigHitPointPercent = unit.getHitpoints();
@@ -81,6 +85,7 @@ final class MapViewerUnits {
 		viewer.terrain.loadSplats();
 
 		viewer.unitsReady = true;
+		viewer.setDeferModelTextures(true);
 		viewer.anyReady = true;
 	}
 
@@ -115,7 +120,7 @@ final class MapViewerUnits {
 					viewer.widgets.add(renderItem);
 					viewer.itemToRenderPeer.put(simulationItem, renderItem);
 
-					renderItem.shadow = createUnitShadow(viewer, renderItemType.getRenderShadowType(), unitX, unitY);
+					renderItem.shadow = createBlobShadow(viewer, renderItemType.getRenderShadowType(), unitX, unitY);
 					return simulationItem;
 
 				} else {
@@ -129,12 +134,16 @@ final class MapViewerUnits {
 						angle, buildingPathingPixelMap, editorConfigHitPointPercent, editorConfigManaAmount);
 				unitX = simulationUnit.getX();
 				unitY = simulationUnit.getY();
-				if (!renderUnitType.isAllowCustomTeamColor() || (customTeamColor == -1)) {
+				final boolean placedColor = renderUnitType.isAllowCustomTeamColor() && (customTeamColor != -1);
+				if (!placedColor) {
 					if (renderUnitType.getTeamColor() != -1) {
 						customTeamColor = renderUnitType.getTeamColor();
 					} else {
 						customTeamColor = viewer.simulation.getPlayer(playerIndex).getColor();
 					}
+				} else if (customTeamColor != viewer.simulation.getPlayer(playerIndex).getColor()) {
+					// A color chosen for the placed unit is not derivable from its owner, so a loaded game needs it saved.
+					simulationUnit.setTeamColorOverride(customTeamColor);
 				}
 				final float unitZ = Math.max(viewer.getWalkableRenderHeight(unitX, unitY),
 						viewer.terrain.getGroundHeight(unitX, unitY)) + simulationUnit.getFlyHeight();
@@ -188,11 +197,22 @@ final class MapViewerUnits {
 	}
 
 	static SplatMover createUnitShadow(final War3MapViewer viewer, final RenderShadowType renderShadowType, final float unitX, final float unitY) {
+		// A unit that casts the shape of its model has no blob under it.
+		if (viewer.dynamicShadowManager.isModelShadows()) {
+			return null;
+		}
+		return createBlobShadow(viewer, renderShadowType, unitX, unitY);
+	}
+
+	// The Classic blob darkens the ground a little more than the HD one for the same texture.
+	private static final float CLASSIC_BLOB_OPACITY = 0.65f;
+
+	static SplatMover createBlobShadow(final War3MapViewer viewer, final RenderShadowType renderShadowType, final float unitX, final float unitY) {
 		if (renderShadowType != null) {
 			final float x = unitX - renderShadowType.getX();
 			final float y = unitY - renderShadowType.getY();
 			return viewer.terrain.addUnitShadowSplat(renderShadowType.getTexture(), x, y, x + renderShadowType.getWidth(),
-					y + renderShadowType.getHeight(), 3, 0.5f, false);
+					y + renderShadowType.getHeight(), 3, viewer.isPackageInterface() ? 0.5f : CLASSIC_BLOB_OPACITY, false);
 		}
 		return null;
 	}
@@ -246,6 +266,7 @@ final class MapViewerUnits {
 		}
 		viewer.terrain.setFogOfWarData(viewer.simulation, viewer.simulation.getPlayer(viewer.localPlayerIndex).getFogOfWar());
 		viewer.worldScene.fogFilter = viewer.viewerFogFilter;
+		viewer.settleFogShading();
 		viewer.widgets.wakeAllDestructables();
 	}
 
@@ -258,7 +279,7 @@ final class MapViewerUnits {
 			final RenderItem renderItem = new RenderItem(viewer, renderItemType, x, y, z, 0, item);
 			viewer.widgets.add(renderItem);
 			viewer.itemToRenderPeer.put(item, renderItem);
-			renderItem.shadow = createUnitShadow(viewer, renderItemType.getRenderShadowType(), x, y);
+			renderItem.shadow = createBlobShadow(viewer, renderItemType.getRenderShadowType(), x, y);
 		}
 	}
 
@@ -269,8 +290,9 @@ final class MapViewerUnits {
 		}
 		final float x = unit.getX();
 		final float y = unit.getY();
-		final int teamColor = renderUnitType.getTeamColor() != -1 ? renderUnitType.getTeamColor()
-				: viewer.simulation.getPlayer(unit.getPlayerIndex()).getColor();
+		final int teamColor = unit.getTeamColorOverride() != -1 ? unit.getTeamColorOverride()
+				: renderUnitType.getTeamColor() != -1 ? renderUnitType.getTeamColor()
+						: viewer.simulation.getPlayer(unit.getPlayerIndex()).getColor();
 		final float z = Math.max(viewer.getWalkableRenderHeight(x, y), viewer.terrain.getGroundHeight(x, y))
 				+ unit.getFlyHeight();
 		final String buildingShadow = renderUnitType.getBuildingShadow();
@@ -281,6 +303,10 @@ final class MapViewerUnits {
 		viewer.unitToRenderPeer.put(unit, renderUnit);
 		viewer.widgets.add(renderUnit);
 		viewer.units.add(renderUnit);
+		final float[] vertexColor = unit.getVertexColor();
+		if (vertexColor != null) {
+			renderUnit.setVertexColoring(viewer, vertexColor[0], vertexColor[1], vertexColor[2], vertexColor[3]);
+		}
 		renderUnit.shadow = createUnitShadow(viewer, renderUnitType.getRenderShadowType(), x, y);
 		if (renderUnitType.getUberSplat() != null) {
 			renderUnit.uberSplat = addUberSplatIngame(viewer, x, y, renderUnitType.getUberSplat(),

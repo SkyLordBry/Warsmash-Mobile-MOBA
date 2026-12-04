@@ -209,7 +209,7 @@ final class CUnitAcquisition {
 			return (int) ((AbilityBuilderAbility) self.autocastAbility).getCooldownRemainingTicks(game, self);
 		}
 		if (self.autocastAbility instanceof CAbilitySpellBase) {
-			return self.getCooldownRemainingTicks(game, ((CAbilitySpellBase) self.autocastAbility).getCode());
+			return self.getCooldownRemainingTicks(game, ((CAbilitySpellBase) self.autocastAbility).getCooldownKey());
 		}
 		return 0;
 	}
@@ -218,8 +218,7 @@ final class CUnitAcquisition {
 		if ((self.autocastAbility != null) && !self.autocastAbility.isDisabled()
 				&& self.autocastAbility.getAutocastType() != AutocastType.NOAUTOCASTBEHAVIOR) {
 			if (self.autocastAbility.getAutocastType() == AutocastType.NOTARGET) {
-				final BooleanAbilityTargetCheckReceiver<Void> booleanTargetReceiver = BooleanAbilityTargetCheckReceiver
-						.<Void>getInstance().reset();
+				final BooleanAbilityTargetCheckReceiver<Void> booleanTargetReceiver = new BooleanAbilityTargetCheckReceiver<Void>();
 				self.autocastAbility.checkCanAutoTargetNoTarget(game, self, self.playerIndex,
 						self.autocastAbility.getBaseOrderId(), booleanTargetReceiver);
 				if (booleanTargetReceiver.isTargetable()) {
@@ -314,8 +313,7 @@ final class CUnitAcquisition {
 	}
 
 	static final class AutocastTargetFinderEnum implements CUnitEnumFunction {
-		final static BooleanAbilityTargetCheckReceiver<CWidget> targetCheckReceiver = BooleanAbilityTargetCheckReceiver
-				.<CWidget>getInstance();
+		final BooleanAbilityTargetCheckReceiver<CWidget> targetCheckReceiver = new BooleanAbilityTargetCheckReceiver<CWidget>();
 		CSimulation game;
 		CUnit source;
 		CAutocastAbility ability;
@@ -550,9 +548,9 @@ final class CUnitAcquisition {
 				final CSimulation game = this.game;
 				final CUnit source = this.source;
 				final CUnit target = this.nearestTarget;
-				final CBehavior attack = source.getAttackBehavior().reset(game, OrderIds.attack,
-						this.nearestTargetAttack, target, this.disableMove, CBehaviorAttackListener.DO_NOTHING);
-				source.getAttackBehavior().delayFirstSwing(game);
+				final CBehavior attack = source.getAttackBehavior().delayFirstSwing(game,
+						source.getAttackBehavior().reset(game, OrderIds.attack, this.nearestTargetAttack, target,
+								this.disableMove, CBehaviorAttackListener.DO_NOTHING));
 				final boolean fromIdle = CUnitAggro.isIdleForAttack(source);
 				source.beginBehavior(game, attack, true);
 				CUnitAggro.beginPostFight(source, fromIdle);
@@ -633,15 +631,13 @@ final class CUnitAcquisition {
 				StrictMath.floor((b - TIE_CELL_OFFSET) / TIE_CELL_SIZE));
 	}
 
-	// Measured (1.29): an idle unit takes a Neutral Hostile unit that is not paused (a creep, at its camp or alone) only within
-	// half its acquisition range, or the creep's own acquisition range when that is larger (an idle Trapper is taken out to
-	// 600), counted between the centers; any other enemy, and a paused creep, within the whole range.
-	static final float CREEP_ACQUIRE_FRACTION = 0.5f;
-
+	// Measured (1.29): an idle unit takes a Neutral Hostile unit that is not paused (a creep, at its camp or alone) only
+	// within the creep's own acquisition range, counted between the edges of the two units as the creep counts it for
+	// its own targets, whatever the acquisition range of the unit (an Archer 300 away from a creep with 200 is left alone);
+	// any other enemy, and a paused creep, within the whole range.
 	static boolean isTooFarForCreep(final CSimulation game, final CUnit source, final CUnit target) {
 		return game.isNeutralAggressive(target.getPlayerIndex()) && !target.isPaused()
-				&& (StrictMath.sqrt(source.distanceSquaredNoCollision(target.getX(), target.getY())) > Math
-						.max(source.acquisitionRange * CREEP_ACQUIRE_FRACTION, target.acquisitionRange));
+				&& (source.distance(target) > target.acquisitionRange);
 	}
 
 	/**

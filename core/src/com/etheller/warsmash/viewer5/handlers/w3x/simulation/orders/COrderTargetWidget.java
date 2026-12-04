@@ -5,6 +5,7 @@ import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CUnit;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CWidget;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.CAbility;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.behaviors.CBehavior;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.util.ExternStringMsgAbilityActivationReceiver;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.util.ExternStringMsgTargetCheckReceiver;
 
 public class COrderTargetWidget implements COrder {
@@ -64,17 +65,17 @@ public class COrderTargetWidget implements COrder {
 			}
 			return caster.pollNextOrderBehavior(game);
 		}
-		ability.checkCanUse(game, caster, this.playerIndex, this.orderId, this.autoOrder, abilityActivationReceiver.reset());
-		if (abilityActivationReceiver.isUseOk()) {
+		final ExternStringMsgAbilityActivationReceiver activation = new ExternStringMsgAbilityActivationReceiver();
+		ability.checkCanUse(game, caster, this.playerIndex, this.orderId, this.autoOrder, activation);
+		if (activation.isUseOk()) {
 			final CWidget target = game.getWidget(this.targetHandleId);
 			if (target == null) {
 				return caster.pollNextOrderBehavior(game);
 			}
-			final ExternStringMsgTargetCheckReceiver<CWidget> targetReceiver = (ExternStringMsgTargetCheckReceiver<CWidget>) targetCheckReceiver;
+			final ExternStringMsgTargetCheckReceiver<CWidget> targetReceiver = new ExternStringMsgTargetCheckReceiver<CWidget>();
 			ability.checkCanTarget(game, caster, this.playerIndex, this.orderId, this.autoOrder, target, targetReceiver.reset());
 			final CWidget checkedTarget = targetReceiver.getTarget();
 			if (checkedTarget != null) {
-				// Kept before the order events: their triggers may issue other orders, which reuse the shared receiver.
 				caster.fireOrderEvents(game, this);
 				return ability.begin(game, caster, this.playerIndex, this.orderId, this.autoOrder, checkedTarget);
 			}
@@ -86,7 +87,7 @@ public class COrderTargetWidget implements COrder {
 		}
 		else {
 			game.getCommandErrorListener().showInterfaceError(caster.getPlayerIndex(),
-					this.abilityActivationReceiver.getExternStringKey());
+					activation.getExternStringKey());
 			return caster.pollNextOrderBehavior(game);
 		}
 	}

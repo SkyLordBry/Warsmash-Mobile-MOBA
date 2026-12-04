@@ -15,25 +15,25 @@ public class LockTargetRenderGeometry implements LockTarget {
 
 	@Override
 	public float getX() {
-		return this.node.worldLocation.x + this.offset.x;
+		return this.node.worldLocationX() + this.offset.x;
 	}
 
 	@Override
 	public float getY() {
-		return this.node.worldLocation.y + this.offset.y;
+		return this.node.worldLocationY() + this.offset.y;
 	}
 
 	@Override
 	public float getZ() {
-		return this.node.worldLocation.z + this.offset.z;
+		return this.node.worldLocationZ() + this.offset.z;
 	}
 
 	@Override
 	public void apply(GenericNode turretBone, Quaternion overrideWorldRotation) {
 		// NOTE: there's probably a better/simpler way to calculate this
-		final float dx = getX() - turretBone.worldLocation.x;
-		final float dy = getY() - turretBone.worldLocation.y;
-		final float dz = getZ() - turretBone.worldLocation.z;
+		final float dx = getX() - turretBone.worldLocationX();
+		final float dy = getY() - turretBone.worldLocationY();
+		final float dz = getZ() - turretBone.worldLocationZ();
 		final float ang = (float) Math.atan2(dy, dx);
 		final double groundDistance = Math.sqrt((dx * dx) + (dy * dy));
 		final float angZ = (float) Math.atan2(dz, groundDistance);

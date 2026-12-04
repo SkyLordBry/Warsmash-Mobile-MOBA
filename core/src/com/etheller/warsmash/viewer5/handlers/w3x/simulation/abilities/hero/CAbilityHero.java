@@ -108,7 +108,10 @@ public class CAbilityHero extends AbstractCAbility {
 	public boolean checkBeforeQueue(final CSimulation game, final CUnit caster, final int playerIndex,
 			final int orderId, final boolean autoOrder, final AbilityTarget target) {
 		final War3ID orderIdAsRawtype = new War3ID(orderId);
-		learnSkill(game, caster, orderIdAsRawtype);
+		// The order comes from a player's command: only a skill of this hero it may learn now (points, level).
+		if (this.skillsAvailable.contains(orderIdAsRawtype)) {
+			selectHeroSkill(game, caster, orderIdAsRawtype);
+		}
 		return false;
 	}
 
@@ -299,7 +302,7 @@ public class CAbilityHero extends AbstractCAbility {
 			return ((AbilityBuilderAbility) ability).getCooldownRemainingTicks(game, unit) <= 0;
 		}
 		return !(ability instanceof CAbilitySpellBase)
-				|| (unit.getCooldownRemainingTicks(game, ((CAbilitySpellBase) ability).getCode()) <= 0);
+				|| (unit.getCooldownRemainingTicks(game, ((CAbilitySpellBase) ability).getCooldownKey()) <= 0);
 	}
 
 	/**
@@ -328,7 +331,7 @@ public class CAbilityHero extends AbstractCAbility {
 	}
 
 	public void selectHeroSkill(final CSimulation game, final CUnit caster, final War3ID skillId) {
-		final BooleanAbilityActivationReceiver activationReceiver = BooleanAbilityActivationReceiver.INSTANCE.reset();
+		final BooleanAbilityActivationReceiver activationReceiver = new BooleanAbilityActivationReceiver();
 		checkCanUse(game, caster, caster.getPlayerIndex(), skillId.getValue(), false, activationReceiver);
 		if (activationReceiver.isOk()) {
 			learnSkill(game, caster, skillId);
@@ -560,9 +563,7 @@ public class CAbilityHero extends AbstractCAbility {
 							(neededTotalXp - this.xp) / simulation.getPlayer(unit.getPlayerIndex()).getHandicapXP()),
 					showEffect);
 		}
-		else {
-			// remove xp TODO
-		}
+		// Measured: a level below the hero's own changes nothing; only UnitStripHeroLevel lowers a level.
 	}
 
 	public void setStrengthBase(final CSimulation game, final CUnit unit, final int strengthBase) {
@@ -668,17 +669,16 @@ public class CAbilityHero extends AbstractCAbility {
 		final float hitPointIncrease = gameplayConstants.getStrHitPointBonus() * deltaStrength;
 		final int oldMaximumLife = unit.getMaximumLife();
 		final float oldLife = unit.getLife();
-		final int newMaximumLife = Math.round(oldMaximumLife + hitPointIncrease);
-		final float newLife = (oldLife * (newMaximumLife)) / oldMaximumLife;
-		unit.setMaximumLife(newMaximumLife);
+		// The attribute bonus goes into the base maximum: the buffs on top (Metamorphosis) are not counted twice.
+		unit.setMaximumLife(Math.round(unit.getBaseMaximumLife() + hitPointIncrease));
+		final float newLife = (oldLife * unit.getMaximumLife()) / oldMaximumLife;
 		unit.setLife(game, newLife);
 
 		final float manaPointIncrease = gameplayConstants.getIntManaBonus() * deltaIntelligence;
 		final int oldMaximumMana = unit.getMaximumMana();
 		final float oldMana = unit.getMana();
-		final int newMaximumMana = Math.round(oldMaximumMana + manaPointIncrease);
-		final float newMana = (oldMana * (newMaximumMana)) / oldMaximumMana;
-		unit.setMaximumMana(newMaximumMana);
+		unit.setMaximumMana(Math.round(unit.getBaseMaximumMana() + manaPointIncrease));
+		final float newMana = (oldMana * unit.getMaximumMana()) / oldMaximumMana;
 		unit.setMana(newMana);
 
 		final float agilityDefenseBonus = gameplayConstants.getAgiDefenseBase()
@@ -716,17 +716,16 @@ public class CAbilityHero extends AbstractCAbility {
 		final float hitPointIncrease = gameplayConstants.getStrHitPointBonus() * currentStrength;
 		final int oldMaximumLife = unit.getMaximumLife();
 		final float oldLife = unit.getLife();
-		final int newMaximumLife = Math.round(oldMaximumLife + hitPointIncrease);
-		final float newLife = (oldLife * (newMaximumLife)) / oldMaximumLife;
-		unit.setMaximumLife(newMaximumLife);
+		// The attribute bonus goes into the base maximum: the buffs on top (Metamorphosis) are not counted twice.
+		unit.setMaximumLife(Math.round(unit.getBaseMaximumLife() + hitPointIncrease));
+		final float newLife = (oldLife * unit.getMaximumLife()) / oldMaximumLife;
 		unit.setLife(game, newLife);
 
 		final float manaPointIncrease = gameplayConstants.getIntManaBonus() * currentIntelligence;
 		final int oldMaximumMana = unit.getMaximumMana();
 		final float oldMana = unit.getMana();
-		final int newMaximumMana = Math.round(oldMaximumMana + manaPointIncrease);
-		final float newMana = (oldMana * (newMaximumMana)) / oldMaximumMana;
-		unit.setMaximumMana(newMaximumMana);
+		unit.setMaximumMana(Math.round(unit.getBaseMaximumMana() + manaPointIncrease));
+		final float newMana = (oldMana * unit.getMaximumMana()) / oldMaximumMana;
 		unit.setMana(newMana);
 
 		final float agilityDefenseBonus = gameplayConstants.getAgiDefenseBase()

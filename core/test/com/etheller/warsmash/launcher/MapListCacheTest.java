@@ -75,6 +75,38 @@ class MapListCacheTest {
 	}
 
 	@Test
+	void fingerprintIgnoresUnrelatedFoldersAndFiles() throws IOException {
+		final File data = new File(this.temp, "war3.w3mod");
+		touch(new File(data, "Maps/Download/a.w3x"), 1_000_000);
+		final DataTable ini = ini(data);
+		final String before = GameCatalog.mapFingerprint(ini);
+
+		touch(new File(data, "_locales/enus.w3mod/units/x.mdx"), 5_000_000);
+		touch(new File(this.temp, "war3.w3mod/Pack/y.dds"), 6_000_000);
+		touch(new File(data, "readme.txt"), 7_000_000);
+		assertTrue(new File(data, "_locales").setLastModified(9_000_000));
+		assertTrue(data.setLastModified(9_500_000));
+		assertEquals(before, GameCatalog.mapFingerprint(ini));
+		assertTrue(new File(data, "Pack/y.dds").delete());
+		assertEquals(before, GameCatalog.mapFingerprint(ini));
+	}
+
+	@Test
+	void fingerprintTellsRenamedMapFolderAndMapInNewTopFolder() throws IOException {
+		final File data = new File(this.temp, "war3.w3mod");
+		touch(new File(data, "Maps/Download/a.w3x"), 1_000_000);
+		final DataTable ini = ini(data);
+		final String before = GameCatalog.mapFingerprint(ini);
+
+		assertTrue(new File(data, "Maps/Download").renameTo(new File(data, "Maps/Custom")));
+		final String renamed = GameCatalog.mapFingerprint(ini);
+		assertNotEquals(before, renamed);
+
+		touch(new File(data, "Extra/Maps/c.w3x"), 2_000_000);
+		assertNotEquals(renamed, GameCatalog.mapFingerprint(ini));
+	}
+
+	@Test
 	void unchangedMapsUseTheKeptListAndANewMapMakesItAgain() throws Exception {
 		final File data = new File(this.temp, "war3.w3mod");
 		touch(new File(data, "Maps/Download/a.w3x"), 1_000_000);
@@ -86,13 +118,30 @@ class MapListCacheTest {
 
 		// Put a map into the kept list as a scan would have, with the header the current files give.
 		final String header = Files.readAllLines(list.toPath()).get(0);
-		Files.write(list.toPath(), (header + "\nMaps/Download/a.w3x\t2\tKept\t0\n").getBytes(StandardCharsets.UTF_8));
+		Files.write(list.toPath(), (header + "\nMaps/Download/a.w3x\t2\tKept\t0\tNONE\n").getBytes(StandardCharsets.UTF_8));
 		final List<GameCatalog.MapEntry> kept = maps(ini, data, list);
 		assertEquals(1, kept.size());
 		assertEquals("Kept", kept.get(0).name);
 
 		touch(new File(data, "Maps/Download/b.w3x"), 2_000_000);
 		assertTrue(maps(ini, data, list).isEmpty());
+		assertNotEquals(header, Files.readAllLines(list.toPath()).get(0));
+	}
+
+	@Test
+	void aChangedDataSourceMakesTheKeptListAgain() throws Exception {
+		final File first = new File(this.temp, "first.w3mod");
+		final File second = new File(this.temp, "second.w3mod");
+		touch(new File(first, "Maps/Download/a.w3x"), 1_000_000);
+		touch(new File(second, "Maps/Download/a.w3x"), 1_000_000);
+		final File list = new File(this.temp, "cache/maps.txt");
+		assertTrue(maps(ini(first), first, list).isEmpty());
+		final String header = Files.readAllLines(list.toPath()).get(0);
+		Files.write(list.toPath(), (header + "\nMaps/Download/a.w3x\t2\tKept\t0\tNONE\n").getBytes(StandardCharsets.UTF_8));
+		assertEquals(1, maps(ini(first), first, list).size());
+
+		// The same map names, sizes and times in another folder are another game data, so the kept list is not theirs.
+		assertTrue(maps(ini(second), second, list).isEmpty());
 		assertNotEquals(header, Files.readAllLines(list.toPath()).get(0));
 	}
 }

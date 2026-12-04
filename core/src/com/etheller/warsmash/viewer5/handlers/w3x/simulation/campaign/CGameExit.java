@@ -10,6 +10,7 @@ import com.badlogic.gdx.files.FileHandle;
 public final class CGameExit {
 	private String nextLevel;
 	private String nextComputerSlots;
+	private boolean nextLevelScoreScreen = true;
 	private boolean campaignSelectScreenForced;
 	private FileHandle savedGame;
 	private boolean savedGameLoadedByScript;
@@ -20,6 +21,15 @@ public final class CGameExit {
 	public void setNextLevel(final String levelFile, final String computerSlots) {
 		this.nextLevel = levelFile;
 		this.nextComputerSlots = computerSlots;
+	}
+
+	/** ChangeLevel's choice: whether the score screen comes before the next level. */
+	public void setNextLevelScoreScreen(final boolean scoreScreen) {
+		this.nextLevelScoreScreen = scoreScreen;
+	}
+
+	public boolean isNextLevelScoreScreen() {
+		return this.nextLevelScoreScreen;
 	}
 
 	public boolean hasNextLevel() {

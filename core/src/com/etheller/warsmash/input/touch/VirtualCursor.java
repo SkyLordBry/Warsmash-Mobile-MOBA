@@ -13,6 +13,11 @@ public final class VirtualCursor {
 	private static volatile int y;
 	private static volatile boolean fingerInput;
 	private static volatile boolean touchDevice;
+	private static volatile boolean mouseCaptured;
+
+	private static volatile boolean mouseOver;
+	private static volatile int mouseX;
+	private static volatile int mouseY;
 
 	private VirtualCursor() {
 	}
@@ -38,7 +43,12 @@ public final class VirtualCursor {
 	 *         where the last pointer was, pen included
 	 */
 	public static boolean isCursorHidden() {
-		return touchDevice || fingerInput;
+		return fingerInput || (touchDevice && !mouseCaptured);
+	}
+
+	/** A captured mouse has no system pointer, so the cursor is drawn for it even on a touch device. */
+	static void setMouseCaptured(final boolean captured) {
+		mouseCaptured = captured;
 	}
 
 	/** Hands the cursor back to libGDX, for when a mouse moves after the pen or a finger had it. */
@@ -52,6 +62,30 @@ public final class VirtualCursor {
 		x = screenX;
 		y = screenY;
 		active = true;
+	}
+
+	/** A real mouse or touchpad pointer is over the screen at this position; fingers and pens never set this. */
+	public static void mouseAt(final int screenX, final int screenY) {
+		mouseX = screenX;
+		mouseY = screenY;
+		mouseOver = true;
+	}
+
+	/** The mouse left the screen, or a finger or pen took over. */
+	public static void mouseGone() {
+		mouseOver = false;
+	}
+
+	public static boolean isMouseOver() {
+		return mouseOver;
+	}
+
+	public static int getMouseX() {
+		return mouseX;
+	}
+
+	public static int getMouseY() {
+		return mouseY;
 	}
 
 	public static int getX() {

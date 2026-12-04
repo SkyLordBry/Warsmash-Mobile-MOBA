@@ -20,7 +20,6 @@ public final class LauncherBoard {
 	public final float railW, logoX, logoY, logoW, logoH;
 	public final float holderX, holderY, holderW, holderH, holderPitch, quitY;
 	public final float chipX, chipY, chipH, name;
-	public final float bannerW, frame;
 	public final float panelW, panelH, panelFrame, title, body, barInset, barH, buttonH, buttonText;
 	public final float contentX, contentY, contentW, contentH, backX, backY, backW, backH;
 	public final float tabH, tabGap, tabText, rowH, pageFrame, pageInset, labelX, controlX, control, small;
@@ -83,8 +82,6 @@ public final class LauncherBoard {
 			this.chipY = 24;
 			this.chipH = 168;
 			this.name = 56;
-			this.bannerW = 880;
-			this.frame = 40;
 			this.panelW = 1600;
 			this.panelH = 620;
 			this.panelFrame = 44;
@@ -131,8 +128,6 @@ public final class LauncherBoard {
 			this.chipY = 6;
 			this.chipH = 114;
 			this.name = 40;
-			this.bannerW = 440;
-			this.frame = 24;
 			this.panelW = 1200;
 			this.panelH = 440;
 			this.panelFrame = 30;
@@ -294,6 +289,16 @@ public final class LauncherBoard {
 			for (int i = 0; i < count; i++) {
 				x[i] = start + (i * spacing);
 				w[i] = spacing - gap;
+			}
+			return true;
+		}
+		// Choices that miss the design spacing still start at the control column and keep one even step, so that
+		// the rows of a page line up.
+		final float fitted = count > 1 ? (end - start - last) / (count - 1) : 0;
+		if ((count > 1) && (fitted >= (widest + gap))) {
+			for (int i = 0; i < count; i++) {
+				x[i] = start + (i * fitted);
+				w[i] = i == count - 1 ? last : fitted - gap;
 			}
 			return true;
 		}

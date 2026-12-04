@@ -1,11 +1,15 @@
 package com.etheller.warsmash.viewer5.handlers.mdx;
 
+import com.badlogic.gdx.math.Matrix4;
 import com.badlogic.gdx.math.Quaternion;
 import com.badlogic.gdx.math.Vector3;
 import com.etheller.warsmash.util.RenderMathUtils;
 import com.etheller.warsmash.viewer5.EmittedObject;
 
 public class Particle2 extends EmittedObject<MdxComplexInstance, ParticleEmitter2> {
+	private static final Vector3 worldScaleHeap = new Vector3();
+	private static final Matrix4 worldMatrixHeap = new Matrix4();
+	private static final Quaternion worldRotationHeap = new Quaternion();
 	private static final Quaternion HALF_PI_Z = new Quaternion().setFromAxisRad(0, 0, 1, (float) (Math.PI / 2));
 	public int tail = 0;
 	private float gravity = 0;
@@ -40,7 +44,7 @@ public class Particle2 extends EmittedObject<MdxComplexInstance, ParticleEmitter
 
 		final MdxNode node = this.emitter.node;
 		final Vector3 pivot = node.pivot;
-		final Vector3 scale = node.worldScale;
+		final Vector3 scale = node.getWorldScale(worldScaleHeap);
 		final float width = widthHeap[0] * 0.5f;
 		final float length = lengthHeap[0] * 0.5f;
 		final float latitude = (float) Math.toRadians(latitudeHeap[0]);
@@ -62,7 +66,7 @@ public class Particle2 extends EmittedObject<MdxComplexInstance, ParticleEmitter
 
 		// World location
 		if (emitterObject.modelSpace == 0) {
-			location.prj(node.worldMatrix);
+			location.prj(node.getWorldMatrix(worldMatrixHeap));
 		}
 
 		// Local rotation
@@ -77,7 +81,7 @@ public class Particle2 extends EmittedObject<MdxComplexInstance, ParticleEmitter
 
 		// World rotation
 		if (emitterObject.modelSpace == 0) {
-			rotationHeap.mulLeft(node.worldRotation);
+			rotationHeap.mulLeft(node.getWorldRotation(worldRotationHeap));
 		}
 
 		// Apply the rotation

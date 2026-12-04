@@ -8,8 +8,12 @@ import java.util.List;
 import java.util.Map;
 
 import com.badlogic.gdx.graphics.Color;
+import com.badlogic.gdx.graphics.Texture;
 import com.badlogic.gdx.graphics.g2d.BitmapFont;
+import com.badlogic.gdx.graphics.g2d.SpriteBatch;
+import com.badlogic.gdx.math.Rectangle;
 import com.badlogic.gdx.utils.TimeUtils;
+import com.badlogic.gdx.utils.viewport.ExtendViewport;
 import com.etheller.warsmash.input.touch.TouchInputRouter;
 import com.etheller.warsmash.parsers.fdf.GameUI;
 import com.etheller.warsmash.parsers.fdf.datamodel.FramePoint;
@@ -40,11 +44,11 @@ final class MeleeUIControlGroups {
 	private static final int HERO_BAR_SIZE = 7;
 	/** F1 to F3 select the first three heroes of the bar. */
 	static final int HERO_HOTKEYS = 3;
-	private static final float HERO_BAR_LEFT = 0.004f;
+	static final float HERO_BAR_LEFT = 0.004f;
 	private static final float HERO_BAR_TOP = 0.034f;
-	private static final float HERO_BUTTON_SIZE = 0.038f;
+	static final float HERO_BUTTON_SIZE = 0.038f;
 	private static final float HERO_BUTTON_STEP = 0.056f;
-	private static final float IDLE_WORKER_BOTTOM = 0.17f;
+	static final float IDLE_WORKER_BOTTOM = 0.17f;
 	private static final long IDLE_WORKER_HOLD_MILLIS = 500;
 	// Measured on 1.29: the skill point badge shows 0.32 of the button wide (its art has a clear margin), in the
 	// button's bottom right corner.
@@ -101,6 +105,27 @@ final class MeleeUIControlGroups {
 				members.add(unit);
 			}
 		}
+	}
+
+	/** With a dialog on the screen the hero buttons darken like the world behind them. */
+	void renderDialogDim(final SpriteBatch batch, final Texture black, final float alpha) {
+		batch.setColor(1, 1, 1, alpha);
+		for (final HeroBarIcon icon : this.heroBarIcons) {
+			if ((icon != null) && icon.isVisible()) {
+				final Rectangle bounds = icon.getRenderBounds();
+				batch.draw(black, bounds.x, bounds.y, bounds.width, bounds.height);
+			}
+		}
+		final HeroBarIcon idle = this.ui.idleWorkerIcon;
+		if ((idle != null) && idle.isVisible()) {
+			final Rectangle bounds = idle.getRenderBounds();
+			batch.draw(black, bounds.x, bounds.y, bounds.width, bounds.height);
+		}
+		batch.setColor(1, 1, 1, 1);
+	}
+
+	HeroBarIcon getHeroBarIcon(final int index) {
+		return (index >= 0) && (index < HERO_BAR_SIZE) ? this.heroBarIcons[index] : null;
 	}
 
 	void createHeroBar() {
@@ -240,6 +265,12 @@ final class MeleeUIControlGroups {
 		return icon;
 	}
 
+	/** Left edge of the idle worker button's slot, which it holds whether or not the button is shown. */
+	static float idleWorkerLeft(final ExtendViewport viewport) {
+		final float screenLeft = (viewport.getMinWorldWidth() - viewport.getWorldWidth()) / 2;
+		return Math.min(0, screenLeft) + GameUI.convertX(viewport, HERO_BAR_LEFT);
+	}
+
 	/**
 	 * Hero buttons and the idle worker button sit at the real left screen edge, as in the original game, not at the
 	 * left edge of the centered 4:3 area the console is laid out in; called again when the window is resized.
@@ -349,7 +380,7 @@ final class MeleeUIControlGroups {
 			if (used) {
 				final CUnit hero = this.heroBarUnits.get(i);
 				final IconUI unitUI = this.ui.war3MapViewer.getAbilityDataUI().getUnitUI(hero.getTypeId());
-				icon.setTexture(hero.isDead() ? unitUI.getIconDisabled() : unitUI.getIcon());
+				icon.setTexture(unitUI == null ? null : hero.isDead() ? unitUI.getIconDisabled() : unitUI.getIcon());
 				if (isHeroAlertButtonShown(hero, now)) {
 					icon.setIconColor(1f, HERO_ALERT_TINT, HERO_ALERT_TINT, 1f);
 				}
@@ -399,7 +430,7 @@ final class MeleeUIControlGroups {
 	 * touch screen, it selects all idle workers instead, as in the original game.
 	 */
 	void idleWorkerClicked(final boolean held) {
-		if (this.ui.idleWorkers.isEmpty()) {
+		if (this.ui.idleWorkers.isEmpty() || !this.ui.war3MapViewer.scriptUiState.isSelectionEnabled()) {
 			return;
 		}
 		if (held || MeleeUIInput.isControlDown()) {
@@ -445,6 +476,9 @@ final class MeleeUIControlGroups {
 			this.ui.commands.useActiveCommandOnUnit(MeleeUIInput.isShiftDown(), renderUnit);
 			return true;
 		}
+		if (!this.ui.war3MapViewer.scriptUiState.isSelectionEnabled()) {
+			return true;
+		}
 		final long now = TimeUtils.millis();
 		final boolean doublePress = (index == this.lastHeroBarPressed)
 				&& ((now - this.lastHeroBarPressMillis) < CONTROL_GROUP_DOUBLE_PRESS_MILLIS);
@@ -463,7 +497,7 @@ final class MeleeUIControlGroups {
 	 * Selects the units of a control group; pressing the same group again quickly also centers the camera on it.
 	 */
 	public boolean selectControlGroup(final int group) {
-		if (group >= this.ui.controlGroups.size()) {
+		if ((group >= this.ui.controlGroups.size()) || !this.ui.war3MapViewer.scriptUiState.isSelectionEnabled()) {
 			return false;
 		}
 		final List<RenderUnit> members = this.ui.controlGroups.get(group);
@@ -493,6 +527,17 @@ final class MeleeUIControlGroups {
 			y += unit.getSimulationUnit().getY();
 		}
 		this.ui.cameraManager.jumpTo(x / members.size(), y / members.size());
+	}
+
+	/** The dead stay in a group until it is next selected, so the bar and the plus button count only the living. */
+	static int livingCount(final List<RenderUnit> members) {
+		int count = 0;
+		for (final RenderUnit member : members) {
+			if (!member.getSimulationUnit().isDead()) {
+				count++;
+			}
+		}
+		return count;
 	}
 
 	/** The unit a group is shown by: a hero before other units, then the higher level, then the dearer one. */
@@ -537,7 +582,7 @@ final class MeleeUIControlGroups {
 		if (this.ui.isMobileLayout()) {
 			return null;
 		}
-		if ((this.controlGroupBar == null) && TouchInputRouter.isActive()) {
+		if ((this.controlGroupBar == null) && (TouchInputRouter.installedRouter() != null)) {
 			final String buttonTexture = this.ui.rootFrame.trySkinField("UpperMenuButtonTexture");
 			this.controlGroupBar = new ControlGroupBar(this.ui.uiViewport,
 					buttonTexture == null ? null : this.ui.rootFrame.loadTexture(buttonTexture),
@@ -552,22 +597,28 @@ final class MeleeUIControlGroups {
 		return bar == null ? -1 : bar.slotAt(screenX, screenY);
 	}
 
+	/** The bar's buttons confirm a registered tap with the interface click; the keyboard hotkeys stay silent. */
 	public void selectControlGroupSlot(final int slot) {
-		switch (slot) {
-		case ControlGroupBar.PLUS_SLOT:
-			assignFirstFreeControlGroup();
-			return;
-		default:
-			selectControlGroup(ControlGroupBar.groupOfSlot(slot));
+		final boolean done = slot == ControlGroupBar.PLUS_SLOT ? assignFirstFreeControlGroup()
+				: selectControlGroup(ControlGroupBar.groupOfSlot(slot));
+		if (done) {
+			playInterfaceClick();
 		}
 	}
 
 	public void assignControlGroupSlot(final int slot, final boolean add) {
 		if (slot == ControlGroupBar.PLUS_SLOT) {
-			assignFirstFreeControlGroup();
+			if (assignFirstFreeControlGroup()) {
+				playInterfaceClick();
+			}
 			return;
 		}
 		assignControlGroup(ControlGroupBar.groupOfSlot(slot), add);
+		playInterfaceClick();
+	}
+
+	private void playInterfaceClick() {
+		this.ui.war3MapViewer.getUiSounds().getSound("InterfaceClick").play(this.ui.uiScene.audioContext, 0, 0, 0);
 	}
 
 	/**
@@ -599,13 +650,14 @@ final class MeleeUIControlGroups {
 		return true;
 	}
 
-	private void assignFirstFreeControlGroup() {
+	private boolean assignFirstFreeControlGroup() {
 		for (int slot = 0; slot < ControlGroupBar.SLOT_COUNT; slot++) {
 			final int group = ControlGroupBar.groupOfSlot(slot);
-			if (getControlGroup(group).isEmpty()) {
+			if (livingCount(getControlGroup(group)) == 0) {
 				assignControlGroup(group, false);
-				return;
+				return true;
 			}
 		}
+		return false;
 	}
 }

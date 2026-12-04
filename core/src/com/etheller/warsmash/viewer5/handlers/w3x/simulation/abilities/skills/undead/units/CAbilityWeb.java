@@ -73,9 +73,18 @@ public class CAbilityWeb extends CAbilityTargetSpellBase implements CAutocastAbi
 		if ((targetUnit != null) && isWebbed(targetUnit)) {
 			receiver.targetCheckFailed(CommandStringErrorKeys.UNABLE_TO_TARGET_THIS_UNIT);
 		}
+		else if ((targetUnit != null) && targetUnit.isMagicImmune() && game.getGameplayConstants().isWebIsMagic()) {
+			receiver.targetCheckFailed(CommandStringErrorKeys.THAT_UNIT_IS_IMMUNE_TO_MAGIC);
+		}
 		else {
 			receiver.targetOk(target);
 		}
+	}
+
+	// Measured on 1.29: it holds a magic-immune unit unless the map's WebIsMagic is set.
+	@Override
+	protected boolean isResistedByMagicImmunity() {
+		return false;
 	}
 
 	private boolean isWebbed(final CUnit unit) {

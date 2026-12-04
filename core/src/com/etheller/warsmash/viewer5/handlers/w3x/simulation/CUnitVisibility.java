@@ -35,8 +35,12 @@ final class CUnitVisibility {
 	static boolean canBeTargetedBy(final CUnit self, final CSimulation simulation, final CUnit source, final boolean targeted,
 			final Set<CTargetType> targetsAllowed, final AbilityTargetCheckReceiver<CWidget> receiver,
 			final boolean throughFog) {
-		if ((self == source) && targetsAllowed.contains(CTargetType.NOTSELF)
-				&& !targetsAllowed.contains(CTargetType.SELF)) {
+		// Measured: "friend" alone does not name the caster (Lightning Shield: "friend,enemy,neutral"); "self" does,
+		// and "ally" and "player" cover it.
+		final boolean friendWithoutSelf = targetsAllowed.contains(CTargetType.FRIEND)
+				&& !targetsAllowed.contains(CTargetType.ALLIES) && !targetsAllowed.contains(CTargetType.PLAYERUNITS);
+		if ((self == source) && !targetsAllowed.contains(CTargetType.SELF)
+				&& (targetsAllowed.contains(CTargetType.NOTSELF) || friendWithoutSelf)) {
 			receiver.targetCheckFailed(CommandStringErrorKeys.UNABLE_TO_TARGET_SELF);
 			return false;
 		}
@@ -379,47 +383,45 @@ final class CUnitVisibility {
 						}
 					}
 				}
-				{
-					final int xf = x * CPlayerFogOfWar.GRID_STEP;
-					final int yf = y * CPlayerFogOfWar.GRID_STEP;
-					final int slot = (((y - 1) * sightCells) + (x - 1)) * 4;
+				final int xf = x * CPlayerFogOfWar.GRID_STEP;
+				final int yf = y * CPlayerFogOfWar.GRID_STEP;
+				final int slot = (((y - 1) * sightCells) + (x - 1)) * 4;
 
-					if (stamp != null) {
-						fogOfWar.checkDiagonalVision(game, pathingGrid, detections, flying, x, y, myXi - x, myYi - y,
-								(myXi - x) + 1, (myYi - y) + 1, cellX - xf, cellY - yf,
-								(cellX - xf) + CPlayerFogOfWar.GRID_STEP, (cellY - yf) + CPlayerFogOfWar.GRID_STEP,
-								myZ, diagonalNotes, slot);
-						fogOfWar.checkDiagonalVision(game, pathingGrid, detections, flying, x, y, myXi - x, myYi + y,
-								(myXi - x) + 1, (myYi + y) - 1, cellX - xf, cellY + yf,
-								(cellX - xf) + CPlayerFogOfWar.GRID_STEP, (cellY + yf) - CPlayerFogOfWar.GRID_STEP,
-								myZ, diagonalNotes, slot + 1);
-						fogOfWar.checkDiagonalVision(game, pathingGrid, detections, flying, x, y, myXi + x, myYi - y,
-								(myXi + x) - 1, (myYi - y) + 1, cellX + xf, cellY - yf,
-								(cellX + xf) - CPlayerFogOfWar.GRID_STEP, (cellY - yf) + CPlayerFogOfWar.GRID_STEP,
-								myZ, diagonalNotes, slot + 2);
-						fogOfWar.checkDiagonalVision(game, pathingGrid, detections, flying, x, y, myXi + x, myYi + y,
-								(myXi + x) - 1, (myYi + y) - 1, cellX + xf, cellY + yf,
-								(cellX + xf) - CPlayerFogOfWar.GRID_STEP, (cellY + yf) - CPlayerFogOfWar.GRID_STEP,
-								myZ, diagonalNotes, slot + 3);
-					}
-					else {
-						fogOfWar.checkDiagonalVision(game, pathingGrid, detections, flying, x, y, myXi - x, myYi - y,
-								(myXi - x) + 1, (myYi - y) + 1, cellX - xf, cellY - yf,
-								(cellX - xf) + CPlayerFogOfWar.GRID_STEP, (cellY - yf) + CPlayerFogOfWar.GRID_STEP,
-								myZ);
-						fogOfWar.checkDiagonalVision(game, pathingGrid, detections, flying, x, y, myXi - x, myYi + y,
-								(myXi - x) + 1, (myYi + y) - 1, cellX - xf, cellY + yf,
-								(cellX - xf) + CPlayerFogOfWar.GRID_STEP, (cellY + yf) - CPlayerFogOfWar.GRID_STEP,
-								myZ);
-						fogOfWar.checkDiagonalVision(game, pathingGrid, detections, flying, x, y, myXi + x, myYi - y,
-								(myXi + x) - 1, (myYi - y) + 1, cellX + xf, cellY - yf,
-								(cellX + xf) - CPlayerFogOfWar.GRID_STEP, (cellY - yf) + CPlayerFogOfWar.GRID_STEP,
-								myZ);
-						fogOfWar.checkDiagonalVision(game, pathingGrid, detections, flying, x, y, myXi + x, myYi + y,
-								(myXi + x) - 1, (myYi + y) - 1, cellX + xf, cellY + yf,
-								(cellX + xf) - CPlayerFogOfWar.GRID_STEP, (cellY + yf) - CPlayerFogOfWar.GRID_STEP,
-								myZ);
-					}
+				if (stamp != null) {
+					fogOfWar.checkDiagonalVision(game, pathingGrid, detections, flying, x, y, myXi - x, myYi - y,
+							(myXi - x) + 1, (myYi - y) + 1, cellX - xf, cellY - yf,
+							(cellX - xf) + CPlayerFogOfWar.GRID_STEP, (cellY - yf) + CPlayerFogOfWar.GRID_STEP,
+							myZ, diagonalNotes, slot);
+					fogOfWar.checkDiagonalVision(game, pathingGrid, detections, flying, x, y, myXi - x, myYi + y,
+							(myXi - x) + 1, (myYi + y) - 1, cellX - xf, cellY + yf,
+							(cellX - xf) + CPlayerFogOfWar.GRID_STEP, (cellY + yf) - CPlayerFogOfWar.GRID_STEP,
+							myZ, diagonalNotes, slot + 1);
+					fogOfWar.checkDiagonalVision(game, pathingGrid, detections, flying, x, y, myXi + x, myYi - y,
+							(myXi + x) - 1, (myYi - y) + 1, cellX + xf, cellY - yf,
+							(cellX + xf) - CPlayerFogOfWar.GRID_STEP, (cellY - yf) + CPlayerFogOfWar.GRID_STEP,
+							myZ, diagonalNotes, slot + 2);
+					fogOfWar.checkDiagonalVision(game, pathingGrid, detections, flying, x, y, myXi + x, myYi + y,
+							(myXi + x) - 1, (myYi + y) - 1, cellX + xf, cellY + yf,
+							(cellX + xf) - CPlayerFogOfWar.GRID_STEP, (cellY + yf) - CPlayerFogOfWar.GRID_STEP,
+							myZ, diagonalNotes, slot + 3);
+				}
+				else {
+					fogOfWar.checkDiagonalVision(game, pathingGrid, detections, flying, x, y, myXi - x, myYi - y,
+							(myXi - x) + 1, (myYi - y) + 1, cellX - xf, cellY - yf,
+							(cellX - xf) + CPlayerFogOfWar.GRID_STEP, (cellY - yf) + CPlayerFogOfWar.GRID_STEP,
+							myZ);
+					fogOfWar.checkDiagonalVision(game, pathingGrid, detections, flying, x, y, myXi - x, myYi + y,
+							(myXi - x) + 1, (myYi + y) - 1, cellX - xf, cellY + yf,
+							(cellX - xf) + CPlayerFogOfWar.GRID_STEP, (cellY + yf) - CPlayerFogOfWar.GRID_STEP,
+							myZ);
+					fogOfWar.checkDiagonalVision(game, pathingGrid, detections, flying, x, y, myXi + x, myYi - y,
+							(myXi + x) - 1, (myYi - y) + 1, cellX + xf, cellY - yf,
+							(cellX + xf) - CPlayerFogOfWar.GRID_STEP, (cellY - yf) + CPlayerFogOfWar.GRID_STEP,
+							myZ);
+					fogOfWar.checkDiagonalVision(game, pathingGrid, detections, flying, x, y, myXi + x, myYi + y,
+							(myXi + x) - 1, (myYi + y) - 1, cellX + xf, cellY + yf,
+							(cellX + xf) - CPlayerFogOfWar.GRID_STEP, (cellY + yf) - CPlayerFogOfWar.GRID_STEP,
+							myZ);
 				}
 			}
 		}
@@ -461,5 +463,6 @@ final class CUnitVisibility {
 			return true;
 		}
 		return toPlayer.getFogOfWar().isVisible(simulation, simulation.getPathingGrid(), self.getX(), self.getY());
-	}
+	}
+
 }

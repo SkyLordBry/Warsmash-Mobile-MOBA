@@ -82,8 +82,15 @@ final class MapViewerSaves {
 		state.fogDensity = fog.density;
 		state.fogStart = fog.start;
 		state.fogEnd = fog.end;
+		state.fogMaxOpacity = fog.maxOpacity;
+		state.fogHeightMin = fog.heightMin;
+		state.fogHeightMax = fog.heightMax;
+		state.fogDrawOverSky = fog.drawOverSky;
 		state.waterColor = viewer.waterColor;
 		state.allyColorFilterState = viewer.getAllyColorFilter().getState();
+		state.occlusion = viewer.viewSettings.occlusion;
+		state.worldFogBoundary = viewer.viewSettings.worldFogBoundary;
+		state.waterDeforms = viewer.viewSettings.waterDeforms;
 		state.restartMissionDisabled = viewer.restartMissionDisabled;
 		state.altMinimapIcon = viewer.altMinimapIcon;
 		state.volumeGroupScales = new float[CSoundVolumeGroup.VALUES.length];
@@ -108,11 +115,21 @@ final class MapViewerSaves {
 			fog.density = state.fogDensity;
 			fog.start = state.fogStart;
 			fog.end = state.fogEnd;
+			if (state.fogMaxOpacity > 0) {
+				fog.maxOpacity = state.fogMaxOpacity;
+				fog.heightMin = state.fogHeightMin;
+				fog.heightMax = state.fogHeightMax;
+				fog.drawOverSky = state.fogDrawOverSky;
+			}
 		}
 		if (state.waterColor != null) {
 			viewer.setWaterBaseColor(state.waterColor);
 		}
 		viewer.getAllyColorFilter().setState(state.allyColorFilterState);
+		viewer.viewSettings.occlusion = state.occlusion;
+		viewer.viewSettings.waterDeforms = state.waterDeforms;
+		viewer.viewSettings.worldFogBoundary = state.worldFogBoundary;
+		viewer.terrain.setWorldFogBoundary(state.worldFogBoundary);
 		viewer.restartMissionDisabled = state.restartMissionDisabled;
 		viewer.altMinimapIcon = state.altMinimapIcon;
 		final float[] scales = state.volumeGroupScales;

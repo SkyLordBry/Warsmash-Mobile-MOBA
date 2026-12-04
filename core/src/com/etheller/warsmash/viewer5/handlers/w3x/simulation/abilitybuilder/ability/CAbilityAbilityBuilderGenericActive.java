@@ -446,8 +446,9 @@ public abstract class CAbilityAbilityBuilderGenericActive extends AbstractGeneri
 					return item.getItemType().getCooldownGroup();
 				}
 			}
+			return getCode();
 		}
-		return getCode();
+		return getAlias();
 	}
 
 	@Override
@@ -478,6 +479,19 @@ public abstract class CAbilityAbilityBuilderGenericActive extends AbstractGeneri
 
 	public EnumSet<SecondaryTag> getCastingSecondaryTags() {
 		return this.castingSecondaryTags;
+	}
+
+	@Override
+	public void setLevelData(List<CAbilityTypeAbilityBuilderLevelData> levelData) {
+		this.levelData = levelData;
+		this.localStore.put(ABLocalStoreKeys.LEVELDATA, levelData);
+	}
+
+	@Override
+	public void refreshSpellFields(CSimulation game, CUnit unit) {
+		if (getLevel() >= 1) {
+			setSpellFields(game, unit);
+		}
 	}
 
 	public List<CAbilityTypeAbilityBuilderLevelData> getLevelData() {
@@ -578,10 +592,6 @@ public abstract class CAbilityAbilityBuilderGenericActive extends AbstractGeneri
 		return castTime;
 	}
 
-	public void setCastTime(float castTime) {
-		this.castTime = castTime;
-	}
-
 	public boolean ignoreCastTime() {
 		return this.ignoreCastTime;
 	}
@@ -663,7 +673,11 @@ public abstract class CAbilityAbilityBuilderGenericActive extends AbstractGeneri
 	}
 
 	protected ABBehavior createNoTargetBehavior(CUnit unit) {
-		ABBehavior beh = new CBehaviorAbilityBuilderNoTarget(unit, localStore, this);
+		final CBehaviorAbilityBuilderNoTarget beh = new CBehaviorAbilityBuilderNoTarget(unit, localStore, this);
+		if ((this.config.getDisplayFields() != null) && (this.config.getDisplayFields().getEffectAtCastStart() != null)
+				&& this.config.getDisplayFields().getEffectAtCastStart().callback(null, unit, localStore, castId)) {
+			beh.setEffectAtCastStart(true);
+		}
 		if (this.item != null
 				|| (this.config.getDisplayFields() != null && this.config.getDisplayFields().getInstantCast() != null
 						&& this.config.getDisplayFields().getInstantCast().callback(null, unit, localStore, castId))) {
@@ -740,7 +754,7 @@ public abstract class CAbilityAbilityBuilderGenericActive extends AbstractGeneri
 				} else if (this.getUILumberCost() > p.getLumber()) {
 					receiver.activationCheckFailed(CommandStringErrorKeys.NOT_ENOUGH_LUMBER);
 				} else if (this.getUIFoodCost() > 0 && this.getUIFoodCost() > p.getFoodCapLimit() - p.getFoodUsed()) {
-					receiver.activationCheckFailed(CommandStringErrorKeys.NOT_ENOUGH_FOOD);
+					receiver.activationCheckFailed(p.getFoodErrorKey(this.getUIFoodCost()));
 				} else {
 					innerCheckExtraCastConditions(game, unit, orderId, receiver);
 				}

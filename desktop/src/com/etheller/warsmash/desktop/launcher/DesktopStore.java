@@ -46,7 +46,13 @@ final class DesktopStore implements LauncherStore {
 		return new Edit() {
 			@Override
 			public Edit putString(final String key, final String value) {
-				DesktopStore.this.preferences.putString(key, value);
+				// As on Android, no value is no setting.
+				if (value == null) {
+					DesktopStore.this.preferences.remove(key);
+				}
+				else {
+					DesktopStore.this.preferences.putString(key, value);
+				}
 				return this;
 			}
 

@@ -38,7 +38,8 @@ public class CAbilityBlink extends CAbilityPointTargetSpellBase {
 	@Override
 	protected void innerCheckCanTarget(final CSimulation game, final CUnit unit, final int orderId,
 			final AbilityPointTarget target, final AbilityTargetCheckReceiver<AbilityPointTarget> receiver) {
-		if (unit.distance(target) < minimumRange) {
+		// Measured (1.29): the minimum range counts from the caster's center to the point, not from its edge.
+		if (StrictMath.hypot(target.getX() - unit.getX(), target.getY() - unit.getY()) < minimumRange) {
 			receiver.targetCheckFailed(CommandStringErrorKeys.TARGET_IS_INSIDE_MINIMUM_RANGE);
 		}
 		else {
@@ -54,8 +55,8 @@ public class CAbilityBlink extends CAbilityPointTargetSpellBase {
 
 	/**
 	 * Measured (1.29): a point beyond the maximum range is taken at 4/5 of that range in its direction, and a point
-	 * on ground the caster cannot stand on (deep water, cliffs) is taken at the nearest place it can; the spell events
-	 * see that point. A point blocked only by a destructable (trees) cannot be targeted: null.
+	 * on ground the caster cannot stand on (deep water, cliffs, trees) is taken at the nearest place it can; the spell
+	 * events see that point.
 	 */
 	private AbilityPointTarget blinkPoint(final CSimulation game, final CUnit unit, final AbilityPointTarget target) {
 		float x = target.getX();
@@ -68,9 +69,6 @@ public class CAbilityBlink extends CAbilityPointTargetSpellBase {
 		}
 		final PathingGrid pathingGrid = game.getPathingGrid();
 		if (!pathingGrid.isPathable(x, y, unit.getMovementType())) {
-			if (unit.getMovementType().isPathable(pathingGrid.getTerrainPathing(x, y))) {
-				return null;
-			}
 			final float[] free = unit.findFreePoint(x, y, game);
 			x = free[0];
 			y = free[1];
@@ -85,7 +83,7 @@ public class CAbilityBlink extends CAbilityPointTargetSpellBase {
 	public boolean doEffect(final CSimulation simulation, final CUnit caster, final AbilityTarget target) {
 		final float casterX = caster.getX();
 		final float casterY = caster.getY();
-		simulation.spawnSpellEffectOnPoint(casterX, casterY, 0, getAlias(), CEffectType.AREA_EFFECT, 0).remove();
+		simulation.spawnSpellEffectOnPoint(casterX, casterY, 0, getAlias(), CEffectType.SPECIAL, 0).remove();
 		final AbilityPointTarget point = blinkPoint(simulation, caster,
 				new AbilityPointTarget(target.getX(), target.getY()));
 		if (point != null) {
@@ -94,7 +92,7 @@ public class CAbilityBlink extends CAbilityPointTargetSpellBase {
 		else {
 			caster.setPointAndCheckUnstuck(target.getX(), target.getY(), simulation);
 		}
-		simulation.spawnSpellEffectOnPoint(caster.getX(), caster.getY(), 0, getAlias(), CEffectType.SPECIAL, 0)
+		simulation.spawnSpellEffectOnPoint(caster.getX(), caster.getY(), 0, getAlias(), CEffectType.AREA_EFFECT, 0)
 				.remove();
 		return false;
 	}

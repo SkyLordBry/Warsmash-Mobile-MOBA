@@ -14,6 +14,8 @@ final class CUnitVisibilityState {
 	long seenByPlayers = 0;
 	int ultravisionSources = 0;
 	boolean hideMinimapIcon;
+	// The unit's own Hide Minimap Display field (BlzSetUnitBooleanField): 0 follows the unit type, 1 hides, 2 shows.
+	byte hideOnMinimapField;
 	long unselectablePlayers = 0;
 	long untargetablePlayers = 0;
 	@SavedTransient

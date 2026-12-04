@@ -25,8 +25,8 @@ public final class IconTexture {
 
 	public Texture get() {
 		if (!this.loaded) {
-			this.texture = this.gameUI.loadTexture(this.path);
-			if (this.texture == null) {
+			this.texture = this.path.isEmpty() ? null : this.gameUI.loadTexture(this.path);
+			if ((this.texture == null) && !this.path.isEmpty()) {
 				// Reforged campaign maps point units at versioned icons (BTNPriestV0.blp) that only the HD
 				// package has; the classic package keeps the same picture under the plain name.
 				final String unversioned = unversioned(this.path);

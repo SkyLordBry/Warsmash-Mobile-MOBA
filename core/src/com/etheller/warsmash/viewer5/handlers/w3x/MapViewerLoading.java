@@ -5,6 +5,7 @@ import java.io.InputStream;
 import java.util.ArrayDeque;
 import java.util.Arrays;
 import java.util.Collection;
+import java.util.Collections;
 import java.util.HashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -12,6 +13,7 @@ import java.util.Set;
 import com.badlogic.gdx.graphics.Color;
 import com.badlogic.gdx.math.Vector3;
 import com.etheller.warsmash.common.FetchDataTypeName;
+import com.etheller.warsmash.datasources.DataSource;
 import com.etheller.warsmash.parsers.w3x.War3Map;
 import com.etheller.warsmash.parsers.w3x.objectdata.Warcraft3MapObjectData;
 import com.etheller.warsmash.units.DataTable;
@@ -20,6 +22,7 @@ import com.etheller.warsmash.units.ObjectData;
 import com.etheller.warsmash.units.StandardObjectData;
 import com.etheller.warsmash.units.custom.WTS;
 import com.etheller.warsmash.units.manager.MutableObjectData.WorldEditorDataType;
+import com.etheller.warsmash.util.ImageUtils;
 import com.etheller.warsmash.util.Log;
 import com.etheller.warsmash.util.MappedData;
 import com.etheller.warsmash.util.War3ID;
@@ -111,38 +114,10 @@ final class MapViewerLoading {
 				viewer.animSoundsTable.readSLK(stream);
 			}
 		}
-		viewer.miscData = new DataTable(worldEditStrings);
-		try (InputStream miscDataTxtStream = viewer.dataSource.getResourceAsStream("UI\\MiscData.txt")) {
-			viewer.miscData.readTXT(miscDataTxtStream, true);
-		}
-		try (InputStream miscDataTxtStream = viewer.dataSource.getResourceAsStream("Units\\MiscData.txt")) {
-			viewer.miscData.readTXT(miscDataTxtStream, true);
-		}
-		try (InputStream miscDataTxtStream = viewer.dataSource.getResourceAsStream("Units\\MiscGame.txt")) {
-			viewer.miscData.readTXT(miscDataTxtStream, true);
-		}
-		try (InputStream miscDataTxtStream = viewer.dataSource.getResourceAsStream("UI\\MiscUI.txt")) {
-			viewer.miscData.readTXT(miscDataTxtStream, true);
-		}
-		try (InputStream miscDataTxtStream = viewer.dataSource.getResourceAsStream("UI\\SoundInfo\\MiscData.txt")) {
-			viewer.miscData.readTXT(miscDataTxtStream, true);
-		}
-		if (viewer.dataSource.has("war3mapMisc.txt")) {
-			try (InputStream miscDataTxtStream = viewer.dataSource.getResourceAsStream("war3mapMisc.txt")) {
-				viewer.miscData.readTXT(miscDataTxtStream, true);
-			}
-		}
+		viewer.miscData = readMiscData(viewer.dataSource, worldEditStrings);
+		viewer.simulationMiscData = viewer.dataSource.graphicsIndependent() == viewer.dataSource ? viewer.miscData
+				: readMiscData(viewer.dataSource.graphicsIndependent(), worldEditStrings);
 		viewer.misc = viewer.miscData.get("Misc");
-		// TODO Find the upkeep constants inside the assets files ?????
-		if (!viewer.misc.hasField("UpkeepUsage")) {
-			viewer.misc.setField("UpkeepUsage", "50,80,10000,10000,10000,10000,10000,10000,10000,10000");
-		}
-		if (!viewer.misc.hasField("UpkeepGoldTax")) {
-			viewer.misc.setField("UpkeepGoldTax", "0.00,0.30,0.60,0.60,0.60,0.60,0.60,0.60,0.60,0.60");
-		}
-		if (!viewer.misc.hasField("UpkeepLumberTax")) {
-			viewer.misc.setField("UpkeepLumberTax", "0.00,0.00,0.00,0.00,0.00,0.00,0.00,0.00,0.00,0.00");
-		}
 		final Element zFogElement = viewer.miscData.get("DefaultZFog");
 		if (zFogElement != null) {
 			viewer.defaultFogSettings = FogSettings.parse(zFogElement, viewer.getGameData().getGameVersion());
@@ -197,6 +172,37 @@ final class MapViewerLoading {
 		}
 	}
 
+	/**
+	 * The game's constants as these data have them. The simulation's come from the data without graphics packages, so
+	 * every graphics set plays by the same ones.
+	 */
+	static DataTable readMiscData(final DataSource data, final WorldEditStrings worldEditStrings) throws IOException {
+		final DataTable miscData = new DataTable(worldEditStrings);
+		for (final String file : new String[] { "UI\\MiscData.txt", "Units\\MiscData.txt", "Units\\MiscGame.txt",
+				"UI\\MiscUI.txt", "UI\\SoundInfo\\MiscData.txt" }) {
+			try (InputStream stream = data.getResourceAsStream(file)) {
+				miscData.readTXT(stream, true);
+			}
+		}
+		if (data.has("war3mapMisc.txt")) {
+			try (InputStream stream = data.getResourceAsStream("war3mapMisc.txt")) {
+				miscData.readTXT(stream, true);
+			}
+		}
+		final Element misc = miscData.get("Misc");
+		// TODO Find the upkeep constants inside the assets files ?????
+		if (!misc.hasField("UpkeepUsage")) {
+			misc.setField("UpkeepUsage", "50,80,10000,10000,10000,10000,10000,10000,10000,10000");
+		}
+		if (!misc.hasField("UpkeepGoldTax")) {
+			misc.setField("UpkeepGoldTax", "0.00,0.30,0.60,0.60,0.60,0.60,0.60,0.60,0.60,0.60");
+		}
+		if (!misc.hasField("UpkeepLumberTax")) {
+			misc.setField("UpkeepLumberTax", "0.00,0.00,0.00,0.00,0.00,0.00,0.00,0.00,0.00,0.00");
+		}
+		return miscData;
+	}
+
 	static TextTagConfig parseTextTagConfig(final Element misc, final String name) {
 		final Color color = War3MapViewer.parseColor(misc, name + "TextColor");
 		final String velocityKey = name + "TextVelocity";
@@ -219,7 +225,7 @@ final class MapViewerLoading {
 		for (final String key : viewer.lightningDataTable.keySet()) {
 			final War3ID typeId = War3ID.fromString(key);
 			final Element element = viewer.lightningDataTable.get(key);
-			final String textureFilePath = element.getField("Dir") + "\\" + element.getField("file");
+			final String textureFilePath = ImageUtils.tableTexturePath(element.getField("Dir"), element.getField("file"));
 			final float avgSegLen = element.getFieldFloatValue("AvgSegLen");
 			final float width = element.getFieldFloatValue("Width");
 			final float r = element.getFieldFloatValue("R");
@@ -285,10 +291,31 @@ final class MapViewerLoading {
 	 */
 	static void preloadSoundsAtStart(final War3MapViewer viewer, final Collection<String> interfaceSoundKeys) {
 		viewer.soundsToPreload = interfaceSoundKeys;
+		// The units the map file places are there already: their decoding runs while the opening steps are played.
+		queueSounds(viewer, interfaceSoundKeys, false);
 	}
 
 	static void preloadSounds(final War3MapViewer viewer, final Collection<String> interfaceSoundKeys) {
 		final long started = System.currentTimeMillis();
+		final int[] counts = queueSounds(viewer, interfaceSoundKeys, true);
+		Extensions.audio.finishLoading(War3MapViewer.SOUND_PRELOAD_WAIT_MILLIS);
+		logSoundsPreloaded(counts, started);
+	}
+
+	static void logSoundsPreloaded(final int[] counts, final long started) {
+		Log.info("Sounds preloaded for " + counts[0] + " unit types of the player, " + counts[1]
+				+ " they can make and " + counts[2] + " others in " + (System.currentTimeMillis() - started) + " ms");
+	}
+
+	/**
+	 * Starts the decoding of the sounds {@link #preloadSounds} waits for, without waiting. What is decoded already or
+	 * waited for is left alone, so it can be called again as the game makes more units. The answers of the other
+	 * players' units are asked for only when includeOthers is set: they are not heard before the player selects one.
+	 *
+	 * @return the unit types of the player, those they can make and the others
+	 */
+	static int[] queueSounds(final War3MapViewer viewer, final Collection<String> interfaceSoundKeys,
+			final boolean includeOthers) {
 		final Set<War3ID> own = new LinkedHashSet<>();
 		final Set<War3ID> others = new LinkedHashSet<>();
 		for (final CUnit unit : viewer.simulation.getUnits()) {
@@ -299,7 +326,7 @@ final class MapViewerLoading {
 		made.removeAll(own);
 		others.removeAll(own);
 		// Decoding them together lets what the loading screen has not decoded be done on all processors at once.
-		MapViewerPrewarm.prefetchSoundsOf(viewer, own, made, others);
+		MapViewerPrewarm.prefetchSoundsOf(viewer, own, made, includeOthers ? others : Collections.<War3ID>emptySet());
 		for (final String key : interfaceSoundKeys) {
 			viewer.uiSounds.getSound(key).prefetch();
 		}
@@ -316,19 +343,18 @@ final class MapViewerLoading {
 				soundset.what.preload();
 			}
 		}
-		for (final War3ID typeId : others) {
-			final UnitSoundset soundset = viewer.renderUnitTypeData.getSoundset(typeId);
-			if (soundset != null) {
-				soundset.what.preload();
+		if (includeOthers) {
+			for (final War3ID typeId : others) {
+				final UnitSoundset soundset = viewer.renderUnitTypeData.getSoundset(typeId);
+				if (soundset != null) {
+					soundset.what.preload();
+				}
 			}
 		}
 		for (final String key : interfaceSoundKeys) {
 			viewer.uiSounds.getSound(key).preload();
 		}
-		Extensions.audio.finishLoading(War3MapViewer.SOUND_PRELOAD_WAIT_MILLIS);
-		Log.info("Sounds preloaded for " + own.size() + " unit types of the player, " + made.size()
-				+ " they can make and " + others.size() + " others in " + (System.currentTimeMillis() - started)
-				+ " ms");
+		return new int[] { own.size(), made.size(), others.size() };
 	}
 
 	static void addMadeUnitTypes(final War3MapViewer viewer, final Set<War3ID> typeIds) {
@@ -354,5 +380,6 @@ final class MapViewerLoading {
 		// TODO condense ported MappedData from Ghostwolf and MutableObjectData from
 		// Retera
 
-	}
+	}
+
 }

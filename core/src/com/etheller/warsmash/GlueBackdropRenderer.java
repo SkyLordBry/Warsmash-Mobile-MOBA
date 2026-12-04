@@ -4,6 +4,7 @@ import java.io.InputStream;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.nio.IntBuffer;
+import java.util.Locale;
 
 import com.badlogic.gdx.ApplicationListener;
 import com.badlogic.gdx.Gdx;
@@ -38,11 +39,11 @@ import com.etheller.warsmash.viewer5.handlers.w3x.AnimationTokens.PrimaryTag;
 /**
  * The 3D glue scenes of the menus (the main menu backgrounds and the campaign backdrops) played on their own, the way
  * the engine's menu plays them behind its frames: the model's own camera, its fog, birth and then stand. A launcher
- * draws them behind its pages, a page scene and a smaller one beside it. The game data is opened on a worker thread;
+ * draws them behind its pages, one scene at a time. The game data is opened on a worker thread;
  * a scene shows once its model is loaded and drawn.
  */
 public class GlueBackdropRenderer implements ApplicationListener, CanvasProvider {
-	public static final int LAYERS = 2;
+	public static final int LAYERS = 1;
 	/** Frames drawn before a scene counts as shown, so that its textures are on screen. */
 	private static final int SHOWN_AFTER_FRAMES = 3;
 
@@ -330,7 +331,7 @@ public class GlueBackdropRenderer implements ApplicationListener, CanvasProvider
 			instance.setScene(layer.scene);
 			int birth = 0;
 			for (int i = 0; i < model.getSequences().size(); i++) {
-				if (model.getSequences().get(i).getName().toLowerCase().startsWith("birth")) {
+				if (model.getSequences().get(i).getName().toLowerCase(Locale.ROOT).startsWith("birth")) {
 					birth = i;
 					break;
 				}

@@ -1,6 +1,24 @@
 package com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilitybuilder.core;
 
 public class ABLocalStoreKeys {
+	/** A value nothing stored yet reads as 0 / false, as GetLocalStoreReal and the other JASS getters do. */
+	public static float storedFloat(final Object stored) {
+		return (stored instanceof Number) ? ((Number) stored).floatValue() : 0f;
+	}
+
+	public static int storedInteger(final Object stored) {
+		return (stored instanceof Number) ? ((Number) stored).intValue() : 0;
+	}
+
+	public static long storedLong(final Object stored) {
+		return (stored instanceof Number) ? ((Number) stored).longValue() : 0L;
+	}
+
+	public static boolean storedBoolean(final Object stored) {
+		return Boolean.TRUE.equals(stored);
+	}
+
+
 	// Core values
 	public static final String ABILITYEDITORDATA = "_abilityEditorData";
 	public static final String LEVELDATA = "_levelData";

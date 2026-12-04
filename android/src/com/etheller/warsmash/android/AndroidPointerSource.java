@@ -6,6 +6,7 @@ import android.view.MotionEvent;
 import com.etheller.warsmash.input.touch.ControlScheme;
 import com.etheller.warsmash.input.touch.PointerEvent;
 import com.etheller.warsmash.input.touch.TouchInputRouter;
+import com.etheller.warsmash.input.touch.VirtualCursor;
 
 /**
  * Turns finger and pen motion events into pointer events for the touch router. Mouse events are left to libGDX, so
@@ -15,6 +16,7 @@ import com.etheller.warsmash.input.touch.TouchInputRouter;
 final class AndroidPointerSource {
 	private final TouchInputRouter router;
 	private final float touchMajorScale;
+	private volatile AndroidMouseCapture mouseCapture;
 
 	/**
 	 * @param touchMajorScale factor from the device's raw TOUCH_MAJOR units to screen pixels, see
@@ -23,6 +25,10 @@ final class AndroidPointerSource {
 	AndroidPointerSource(final TouchInputRouter router, final float touchMajorScale) {
 		this.router = router;
 		this.touchMajorScale = touchMajorScale;
+	}
+
+	void setMouseCapture(final AndroidMouseCapture mouseCapture) {
+		this.mouseCapture = mouseCapture;
 	}
 
 	static boolean hasStylus() {
@@ -64,8 +70,11 @@ final class AndroidPointerSource {
 		final int tool = event.getToolType(event.getActionIndex());
 		if (tool == MotionEvent.TOOL_TYPE_MOUSE) {
 			TouchInputRouter.mouseUsed();
+			VirtualCursor.mouseAt(Math.round(event.getX()), Math.round(event.getY()));
+			noteMouse(event);
 			return false;
 		}
+		VirtualCursor.mouseGone();
 		if ((tool == MotionEvent.TOOL_TYPE_FINGER) && (this.router.scheme() != ControlScheme.TOUCH)) {
 			return false;
 		}
@@ -105,6 +114,13 @@ final class AndroidPointerSource {
 		}
 		if (event.getToolType(0) == MotionEvent.TOOL_TYPE_MOUSE) {
 			TouchInputRouter.mouseUsed();
+			if (event.getActionMasked() == MotionEvent.ACTION_HOVER_EXIT) {
+				VirtualCursor.mouseGone();
+			}
+			else {
+				VirtualCursor.mouseAt(Math.round(event.getX()), Math.round(event.getY()));
+				noteMouse(event);
+			}
 			return false;
 		}
 		switch (event.getActionMasked()) {
@@ -121,6 +137,13 @@ final class AndroidPointerSource {
 			return true;
 		default:
 			return false;
+		}
+	}
+
+	private void noteMouse(final MotionEvent event) {
+		final AndroidMouseCapture capture = this.mouseCapture;
+		if (capture != null) {
+			capture.mouseSeen(event);
 		}
 	}
 

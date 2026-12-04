@@ -4,7 +4,9 @@ import com.badlogic.gdx.math.Rectangle;
 import com.etheller.interpreter.ast.value.BooleanJassValue;
 import com.etheller.interpreter.ast.value.HandleJassType;
 import com.etheller.interpreter.ast.value.HandleJassValue;
+import com.etheller.interpreter.ast.value.IntegerJassValue;
 import com.etheller.interpreter.ast.value.RealJassValue;
+import com.etheller.interpreter.ast.value.StringJassValue;
 import com.etheller.interpreter.ast.value.visitor.BooleanJassValueVisitor;
 import com.etheller.interpreter.ast.value.visitor.IntegerJassValueVisitor;
 import com.etheller.interpreter.ast.value.visitor.ObjectJassValueVisitor;
@@ -35,6 +37,16 @@ final class CameraNatives extends CommonNatives {
 		registerCineFilter();
 	}
 
+	/** Until a script sets them, the camera bounds are the map's own. */
+	private Rectangle cameraBounds() {
+		final Rectangle bounds = meleeUI.getCameraManager().getCameraBounds();
+		if (bounds != null) {
+			return bounds;
+		}
+		final float[] map = war3MapViewer.terrain.getDefaultCameraBounds();
+		return new Rectangle(map[0], map[1], map[2] - map[0], map[3] - map[1]);
+	}
+
 	private void registerCamera() {
 		jassProgramVisitor.getJassNativeManager().createNative("GetCameraMargin",
 				(arguments, globalScope, triggerScope) -> {
@@ -54,26 +66,25 @@ final class CameraNatives extends CommonNatives {
 						return RealJassValue
 								.of(war3MapViewer.terrain.getDefaultCameraBounds()[1] - playableMapArea.y);
 					default:
-						throw new IllegalArgumentException(
-								"Must input one of these constants: [CAMERA_MARGIN_LEFT, CAMERA_MARGIN_RIGHT, CAMERA_MARGIN_TOP, CAMERA_MARGIN_BOTTOM]");
+						return RealJassValue.ZERO;
 					}
 				});
 		jassProgramVisitor.getJassNativeManager().createNative("GetCameraBoundMinX",
 				(arguments, globalScope, triggerScope) -> {
-					return RealJassValue.of(meleeUI.getCameraManager().getCameraBounds().getX());
+					return RealJassValue.of(cameraBounds().getX());
 				});
 		jassProgramVisitor.getJassNativeManager().createNative("GetCameraBoundMinY",
 				(arguments, globalScope, triggerScope) -> {
-					return RealJassValue.of(meleeUI.getCameraManager().getCameraBounds().getY());
+					return RealJassValue.of(cameraBounds().getY());
 				});
 		jassProgramVisitor.getJassNativeManager().createNative("GetCameraBoundMaxX",
 				(arguments, globalScope, triggerScope) -> {
-					final Rectangle cameraBounds = meleeUI.getCameraManager().getCameraBounds();
+					final Rectangle cameraBounds = cameraBounds();
 					return RealJassValue.of(cameraBounds.getX() + cameraBounds.getWidth());
 				});
 		jassProgramVisitor.getJassNativeManager().createNative("GetCameraBoundMaxY",
 				(arguments, globalScope, triggerScope) -> {
-					final Rectangle cameraBounds = meleeUI.getCameraManager().getCameraBounds();
+					final Rectangle cameraBounds = cameraBounds();
 					return RealJassValue.of(cameraBounds.getY() + cameraBounds.getHeight());
 				});
 		jassProgramVisitor.getJassNativeManager().createNative("SetCameraBounds",
@@ -97,6 +108,10 @@ final class CameraNatives extends CommonNatives {
 		jassProgramVisitor.getJassNativeManager().createNative("SetCameraTargetController",
 				(arguments, globalScope, triggerScope) -> {
 					final CUnit whichUnit = nullable(arguments, 0, ObjectJassValueVisitor.getInstance());
+					if (whichUnit == null) {
+						// Measured: a null unit leaves the camera following the unit it followed.
+						return null;
+					}
 					final float xoffset = arguments.get(1).visit(RealJassValueVisitor.getInstance()).floatValue();
 					final float yoffset = arguments.get(2).visit(RealJassValueVisitor.getInstance()).floatValue();
 					final boolean inheritOrientation = arguments.get(3)
@@ -199,6 +214,30 @@ final class CameraNatives extends CommonNatives {
 					meleeUI.getCameraManager().resetToGameCamera(forceDuration);
 					return null;
 				});
+		jassProgramVisitor.getJassNativeManager().createNative("SetCameraFieldControlledByInput",
+				(arguments, globalScope, triggerScope) -> {
+					final CCameraField field = nullable(arguments, 0, ObjectJassValueVisitor.getInstance());
+					final boolean controlled = arguments.get(1).visit(BooleanJassValueVisitor.getInstance());
+					if (field != null) {
+						meleeUI.getCameraManager().setFieldControlledByInput(field, controlled);
+					}
+					return null;
+				});
+		jassProgramVisitor.getJassNativeManager().createNative("GetCameraFieldControlledByInput",
+				(arguments, globalScope, triggerScope) -> {
+					final CCameraField field = nullable(arguments, 0, ObjectJassValueVisitor.getInstance());
+					return BooleanJassValue
+							.of((field == null) || meleeUI.getCameraManager().isFieldControlledByInput(field));
+				});
+		jassProgramVisitor.getJassNativeManager().createNative("BlzCameraSetCameraType",
+				(arguments, globalScope, triggerScope) -> {
+					meleeUI.getCameraManager()
+							.setCameraType(arguments.get(0).visit(IntegerJassValueVisitor.getInstance()));
+					return null;
+				});
+		jassProgramVisitor.getJassNativeManager().createNative("BlzCameraGetCameraType",
+				(arguments, globalScope, triggerScope) -> IntegerJassValue
+						.of(meleeUI.getCameraManager().getCameraType()));
 		jassProgramVisitor.getJassNativeManager().createNative("BlzSetCameraAllowsHotkeyTargetLock",
 				(arguments, globalScope, triggerScope) -> {
 					this.cameraAllowsHotkeyTargetLock = arguments.get(0)
@@ -244,6 +283,38 @@ final class CameraNatives extends CommonNatives {
 						cameraSetup.setField(cameraField, fieldValue);
 					}
 					return null;
+				});
+		jassProgramVisitor.getJassNativeManager().createNative("BlzCameraSetupSetLabel",
+				(arguments, globalScope, triggerScope) -> {
+					final CustomCameraSetup cameraSetup = nullable(arguments, 0,
+							ObjectJassValueVisitor.getInstance());
+					final String label = arguments.get(1).visit(StringJassValueVisitor.getInstance());
+					if (cameraSetup != null) {
+						cameraSetup.setLabel(label == null ? "" : label);
+					}
+					return null;
+				});
+		jassProgramVisitor.getJassNativeManager().createNative("BlzCameraSetupGetLabel",
+				(arguments, globalScope, triggerScope) -> {
+					final CustomCameraSetup cameraSetup = nullable(arguments, 0,
+							ObjectJassValueVisitor.getInstance());
+					return new StringJassValue(cameraSetup == null ? "" : cameraSetup.getLabel());
+				});
+		jassProgramVisitor.getJassNativeManager().createNative("BlzCameraSetupSetCameraType",
+				(arguments, globalScope, triggerScope) -> {
+					final CustomCameraSetup cameraSetup = nullable(arguments, 0,
+							ObjectJassValueVisitor.getInstance());
+					final int cameraType = arguments.get(1).visit(IntegerJassValueVisitor.getInstance());
+					if (cameraSetup != null) {
+						cameraSetup.setCameraType(cameraType);
+					}
+					return null;
+				});
+		jassProgramVisitor.getJassNativeManager().createNative("BlzCameraSetupGetCameraType",
+				(arguments, globalScope, triggerScope) -> {
+					final CustomCameraSetup cameraSetup = nullable(arguments, 0,
+							ObjectJassValueVisitor.getInstance());
+					return IntegerJassValue.of(cameraSetup == null ? 0 : cameraSetup.getCameraType());
 				});
 		jassProgramVisitor.getJassNativeManager().createNative("CameraSetupSetDestPosition",
 				(arguments, globalScope, triggerScope) -> {

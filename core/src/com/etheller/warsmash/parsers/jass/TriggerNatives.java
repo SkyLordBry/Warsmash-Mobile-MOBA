@@ -14,6 +14,7 @@ import com.etheller.interpreter.ast.value.IntegerJassValue;
 import com.etheller.interpreter.ast.value.RealJassValue;
 import com.etheller.interpreter.ast.value.visitor.BooleanJassValueVisitor;
 import com.etheller.interpreter.ast.value.visitor.CodeJassValueVisitor;
+import com.etheller.interpreter.ast.value.visitor.IntegerJassValueVisitor;
 import com.etheller.interpreter.ast.value.visitor.ObjectJassValueVisitor;
 import com.etheller.interpreter.ast.value.visitor.RealJassValueVisitor;
 import com.etheller.interpreter.ast.value.visitor.StringJassValueVisitor;
@@ -87,6 +88,9 @@ final class TriggerNatives extends CommonNatives {
 		jassProgramVisitor.getJassNativeManager().createNative("TriggerRegisterVariableEvent",
 				(arguments, globalScope, triggerScope) -> {
 					final Trigger trigger = arguments.get(0).visit(ObjectJassValueVisitor.<Trigger>getInstance());
+					if (trigger == null) {
+						return eventType.getNullValue();
+					}
 					final String varName = arguments.get(1).visit(StringJassValueVisitor.getInstance());
 					final CLimitOp limitOp = arguments.get(2).visit(ObjectJassValueVisitor.<CLimitOp>getInstance());
 					final Double limitval = arguments.get(3).visit(RealJassValueVisitor.getInstance());
@@ -97,6 +101,9 @@ final class TriggerNatives extends CommonNatives {
 		jassProgramVisitor.getJassNativeManager().createNative("TriggerRegisterTimerEvent",
 				(arguments, globalScope, triggerScope) -> {
 					final Trigger trigger = arguments.get(0).visit(ObjectJassValueVisitor.<Trigger>getInstance());
+					if (trigger == null) {
+						return eventType.getNullValue();
+					}
 					final Double timeout = arguments.get(1).visit(RealJassValueVisitor.getInstance());
 					final Boolean periodic = arguments.get(2).visit(BooleanJassValueVisitor.getInstance());
 					final CTimerNativeEvent timer = new CTimerNativeEvent(globalScope, trigger);
@@ -108,7 +115,13 @@ final class TriggerNatives extends CommonNatives {
 		jassProgramVisitor.getJassNativeManager().createNative("TriggerRegisterTimerExpireEvent",
 				(arguments, globalScope, triggerScope) -> {
 					final Trigger trigger = arguments.get(0).visit(ObjectJassValueVisitor.getInstance());
+					if (trigger == null) {
+						return eventType.getNullValue();
+					}
 					final CTimerJassBase timer = arguments.get(1).visit(ObjectJassValueVisitor.getInstance());
+					if (timer == null) {
+						return eventType.getNullValue();
+					}
 					timer.addEvent(trigger);
 					return newEvent(eventType, new CTimerExpireTriggerEvent(trigger, timer));
 				});
@@ -128,6 +141,9 @@ final class TriggerNatives extends CommonNatives {
 		jassProgramVisitor.getJassNativeManager().createNative("TriggerRegisterUnitStateEvent",
 				(arguments, globalScope, triggerScope) -> {
 					final Trigger whichTrigger = arguments.get(0).visit(ObjectJassValueVisitor.getInstance());
+					if (whichTrigger == null) {
+						return eventType.getNullValue();
+					}
 					final CUnit whichUnit = nullable(arguments, 1, ObjectJassValueVisitor.getInstance());
 					final Object whichState = nullable(arguments, 2, ObjectJassValueVisitor.getInstance());
 					final Object opcode = nullable(arguments, 3, ObjectJassValueVisitor.getInstance());
@@ -147,6 +163,9 @@ final class TriggerNatives extends CommonNatives {
 		jassProgramVisitor.getJassNativeManager().createNative("TriggerRegisterDialogEvent",
 				(arguments, globalScope, triggerScope) -> {
 					final Trigger trigger = arguments.get(0).visit(ObjectJassValueVisitor.getInstance());
+					if (trigger == null) {
+						return eventType.getNullValue();
+					}
 					final CScriptDialog dialog = arguments.get(1).visit(ObjectJassValueVisitor.getInstance());
 					if (dialog == null) {
 						return eventType.getNullValue();
@@ -156,6 +175,9 @@ final class TriggerNatives extends CommonNatives {
 		jassProgramVisitor.getJassNativeManager().createNative("TriggerRegisterDialogButtonEvent",
 				(arguments, globalScope, triggerScope) -> {
 					final Trigger trigger = arguments.get(0).visit(ObjectJassValueVisitor.getInstance());
+					if (trigger == null) {
+						return eventType.getNullValue();
+					}
 					final CScriptDialogButton dialogButton = arguments.get(1)
 							.visit(ObjectJassValueVisitor.getInstance());
 					if (dialogButton == null) {
@@ -166,6 +188,9 @@ final class TriggerNatives extends CommonNatives {
 		jassProgramVisitor.getJassNativeManager().createNative("TriggerRegisterGameEvent",
 				(arguments, globalScope, triggerScope) -> {
 					final Trigger trigger = arguments.get(0).visit(ObjectJassValueVisitor.<Trigger>getInstance());
+					if (trigger == null) {
+						return eventType.getNullValue();
+					}
 					final JassGameEventsWar3 gameEvent = arguments.get(1)
 							.visit(ObjectJassValueVisitor.getInstance());
 					return newEvent(eventType,
@@ -174,7 +199,13 @@ final class TriggerNatives extends CommonNatives {
 		jassProgramVisitor.getJassNativeManager().createNative("TriggerRegisterEnterRegion",
 				(arguments, globalScope, triggerScope) -> {
 					final Trigger trigger = arguments.get(0).visit(ObjectJassValueVisitor.<Trigger>getInstance());
+					if (trigger == null) {
+						return eventType.getNullValue();
+					}
 					final CRegion region = arguments.get(1).visit(ObjectJassValueVisitor.<CRegion>getInstance());
+					if (region == null) {
+						return eventType.getNullValue();
+					}
 					final TriggerBooleanExpression boolexpr = nullable(arguments, 2,
 							ObjectJassValueVisitor.<TriggerBooleanExpression>getInstance());
 					return newEvent(eventType,
@@ -183,11 +214,40 @@ final class TriggerNatives extends CommonNatives {
 		jassProgramVisitor.getJassNativeManager().createNative("TriggerRegisterLeaveRegion",
 				(arguments, globalScope, triggerScope) -> {
 					final Trigger trigger = arguments.get(0).visit(ObjectJassValueVisitor.<Trigger>getInstance());
+					if (trigger == null) {
+						return eventType.getNullValue();
+					}
 					final CRegion region = arguments.get(1).visit(ObjectJassValueVisitor.<CRegion>getInstance());
+					if (region == null) {
+						return eventType.getNullValue();
+					}
 					final TriggerBooleanExpression boolexpr = nullable(arguments, 2,
 							ObjectJassValueVisitor.<TriggerBooleanExpression>getInstance());
 					return newEvent(eventType,
 							region.add(new CRegionTriggerLeave(globalScope, trigger, boolexpr)));
+				});
+		// The button's ability and order; an order the script left empty matches every order of that ability.
+		jassProgramVisitor.getJassNativeManager().createNative("TriggerRegisterCommandEvent",
+				(arguments, globalScope, triggerScope) -> {
+					final Trigger trigger = arguments.get(0).visit(ObjectJassValueVisitor.<Trigger>getInstance());
+					if (trigger == null) {
+						return eventType.getNullValue();
+					}
+					final int abilityId = arguments.get(1).visit(IntegerJassValueVisitor.getInstance());
+					final String order = arguments.get(2).visit(StringJassValueVisitor.getInstance());
+					final int orderId = ((order == null) || order.isEmpty()) ? 0 : this.simulation.getAbilityData().getOrderId(order);
+					return newEvent(eventType, this.simulation.getCommandEvents().addCommandEvent(trigger,
+							new War3ID(abilityId), orderId));
+				});
+		jassProgramVisitor.getJassNativeManager().createNative("TriggerRegisterUpgradeCommandEvent",
+				(arguments, globalScope, triggerScope) -> {
+					final Trigger trigger = arguments.get(0).visit(ObjectJassValueVisitor.<Trigger>getInstance());
+					if (trigger == null) {
+						return eventType.getNullValue();
+					}
+					final int upgradeId = arguments.get(1).visit(IntegerJassValueVisitor.getInstance());
+					return newEvent(eventType,
+							this.simulation.getCommandEvents().addUpgradeEvent(trigger, new War3ID(upgradeId)));
 				});
 		jassProgramVisitor.getJassNativeManager().createNative("TriggerRegisterTrackableHitEvent",
 				(arguments, globalScope, triggerScope) -> {
@@ -210,18 +270,27 @@ final class TriggerNatives extends CommonNatives {
 		jassProgramVisitor.getJassNativeManager().createNative("TriggerRegisterPlayerEvent",
 				(arguments, globalScope, triggerScope) -> {
 					final Trigger whichTrigger = arguments.get(0).visit(ObjectJassValueVisitor.getInstance());
+					if (whichTrigger == null) {
+						return eventType.getNullValue();
+					}
 					final CPlayerJass whichPlayer = arguments.get(1).visit(ObjectJassValueVisitor.getInstance());
 					if (whichPlayer == null) {
 						return eventType.getNullValue();
 					}
 					final JassGameEventsWar3 whichPlayerEvent = arguments.get(2)
 							.visit(ObjectJassValueVisitor.getInstance());
+					if (whichPlayerEvent == null) {
+						return eventType.getNullValue();
+					}
 					return newEvent(eventType,
 							whichPlayer.addEvent(globalScope, whichTrigger, whichPlayerEvent));
 				});
 		jassProgramVisitor.getJassNativeManager().createNative("TriggerRegisterPlayerStateEvent",
 				(arguments, globalScope, triggerScope) -> {
 					final Trigger whichTrigger = arguments.get(0).visit(ObjectJassValueVisitor.getInstance());
+					if (whichTrigger == null) {
+						return eventType.getNullValue();
+					}
 					final CPlayerJass whichPlayer = arguments.get(1).visit(ObjectJassValueVisitor.getInstance());
 					final CPlayerState whichState = arguments.get(2).visit(ObjectJassValueVisitor.getInstance());
 					final CLimitOp opcode = arguments.get(3).visit(ObjectJassValueVisitor.getInstance());
@@ -235,6 +304,9 @@ final class TriggerNatives extends CommonNatives {
 		jassProgramVisitor.getJassNativeManager().createNative("TriggerRegisterPlayerAllianceChange",
 				(arguments, globalScope, triggerScope) -> {
 					final Trigger whichTrigger = arguments.get(0).visit(ObjectJassValueVisitor.getInstance());
+					if (whichTrigger == null) {
+						return eventType.getNullValue();
+					}
 					final CPlayerJass whichPlayer = arguments.get(1).visit(ObjectJassValueVisitor.getInstance());
 					final CAllianceType whichAlliance = arguments.get(2).visit(ObjectJassValueVisitor.getInstance());
 					if (!(whichPlayer instanceof CPlayer) || (whichAlliance == null)) {
@@ -246,6 +318,9 @@ final class TriggerNatives extends CommonNatives {
 		jassProgramVisitor.getJassNativeManager().createNative("TriggerRegisterPlayerUnitEvent",
 				(arguments, globalScope, triggerScope) -> {
 					final Trigger whichTrigger = arguments.get(0).visit(ObjectJassValueVisitor.getInstance());
+					if (whichTrigger == null) {
+						return eventType.getNullValue();
+					}
 					final CPlayer whichPlayer = arguments.get(1).visit(ObjectJassValueVisitor.getInstance());
 					final JassGameEventsWar3 whichPlayerEvent = arguments.get(2)
 							.visit(ObjectJassValueVisitor.getInstance());
@@ -296,12 +371,21 @@ final class TriggerNatives extends CommonNatives {
 		jassProgramVisitor.getJassNativeManager().createNative("TriggerRegisterDeathEvent",
 				(arguments, globalScope, triggerScope) -> {
 					final Trigger whichTrigger = arguments.get(0).visit(ObjectJassValueVisitor.getInstance());
+					if (whichTrigger == null) {
+						return eventType.getNullValue();
+					}
 					final CWidget whichWidget = arguments.get(1).visit(ObjectJassValueVisitor.getInstance());
+					if (whichWidget == null) {
+						return eventType.getNullValue();
+					}
 					return newEvent(eventType, whichWidget.addDeathEvent(globalScope, whichTrigger));
 				});
 		jassProgramVisitor.getJassNativeManager().createNative("TriggerRegisterUnitEvent",
 				(arguments, globalScope, triggerScope) -> {
 					final Trigger whichTrigger = arguments.get(0).visit(ObjectJassValueVisitor.getInstance());
+					if (whichTrigger == null) {
+						return eventType.getNullValue();
+					}
 					final CUnit whichWidget = nullable(arguments, 1, ObjectJassValueVisitor.getInstance());
 					final JassGameEventsWar3 whichPlayerEvent = arguments.get(2)
 							.visit(ObjectJassValueVisitor.getInstance());
@@ -341,13 +425,22 @@ final class TriggerNatives extends CommonNatives {
 		jassProgramVisitor.getJassNativeManager().createNative("TriggerRegisterOnTick",
 				(arguments, globalScope, triggerScope) -> {
 					final Trigger trigger = arguments.get(0).visit(ObjectJassValueVisitor.getInstance());
+					if (trigger == null) {
+						return eventType.getNullValue();
+					}
 					this.simulation.registerOnTickEvent(trigger);
 					return newEvent(eventType, new TickEventRegistration(this.environment, trigger));
 				});
 		jassProgramVisitor.getJassNativeManager().createNative("TriggerRegisterOnUnitTick",
 				(arguments, globalScope, triggerScope) -> {
 					final Trigger trigger = arguments.get(0).visit(ObjectJassValueVisitor.getInstance());
+					if (trigger == null) {
+						return eventType.getNullValue();
+					}
 					final CUnit unit = arguments.get(1).visit(ObjectJassValueVisitor.getInstance());
+					if (unit == null) {
+						return eventType.getNullValue();
+					}
 					unit.registerOnTickEvent(trigger);
 					return newEvent(eventType, new UnitTickEventRegistration(trigger, unit));
 				});
@@ -683,12 +776,12 @@ final class TriggerNatives extends CommonNatives {
 		jassProgramVisitor.getJassNativeManager().createNative("GetLevelingUnit",
 				(arguments, globalScope, triggerScope) -> {
 					return new HandleJassValue(unitType,
-							((CommonTriggerExecutionScope) triggerScope).getTriggeringUnit());
+							((CommonTriggerExecutionScope) triggerScope).getLevelingUnit());
 				});
 		jassProgramVisitor.getJassNativeManager().createNative("GetLearningUnit",
 				(arguments, globalScope, triggerScope) -> {
 					return new HandleJassValue(unitType,
-							((CommonTriggerExecutionScope) triggerScope).getTriggeringUnit());
+							((CommonTriggerExecutionScope) triggerScope).getLearningUnit());
 				});
 		jassProgramVisitor.getJassNativeManager().createNative("GetLearnedSkill",
 				(arguments, globalScope, triggerScope) -> {
@@ -773,11 +866,11 @@ final class TriggerNatives extends CommonNatives {
 		if (func == null) {
 			return null;
 		}
-		final Integer instructionPtr = func.getUserFunctionInstructionPtr();
-		TriggerBooleanExpression boolExpr = globalScope.getFunctionBoolExpr(instructionPtr);
+		final Object functionKey = func.getBoolExprKey();
+		TriggerBooleanExpression boolExpr = globalScope.getFunctionBoolExpr(functionKey);
 		if (boolExpr == null) {
 			boolExpr = handleIds.assign(new BoolExprCondition(func, globalScope));
-			globalScope.putFunctionBoolExpr(instructionPtr, boolExpr);
+			globalScope.putFunctionBoolExpr(functionKey, boolExpr);
 		}
 		return boolExpr;
 	}
@@ -796,45 +889,55 @@ final class TriggerNatives extends CommonNatives {
 				});
 		jassProgramVisitor.getJassNativeManager().createNative("DestroyTrigger",
 				(arguments, globalScope, triggerScope) -> {
-					final Trigger trigger = arguments.get(0).visit(ObjectJassValueVisitor.<Trigger>getInstance());
-					trigger.destroy();
-					handleIds.release(trigger);
+					final Trigger trigger = nullable(arguments, 0, ObjectJassValueVisitor.<Trigger>getInstance());
+					if (trigger != null) {
+						trigger.destroy();
+						handleIds.release(trigger);
+					}
 					return null;
 				});
 		jassProgramVisitor.getJassNativeManager().createNative("ResetTrigger",
 				(arguments, globalScope, triggerScope) -> {
-					final Trigger trigger = arguments.get(0).visit(ObjectJassValueVisitor.<Trigger>getInstance());
-					trigger.reset();
+					final Trigger trigger = nullable(arguments, 0, ObjectJassValueVisitor.<Trigger>getInstance());
+					if (trigger != null) {
+						trigger.reset();
+					}
 					return null;
 				});
 		jassProgramVisitor.getJassNativeManager().createNative("EnableTrigger",
 				(arguments, globalScope, triggerScope) -> {
-					final Trigger trigger = arguments.get(0).visit(ObjectJassValueVisitor.<Trigger>getInstance());
-					trigger.setEnabled(true);
+					final Trigger trigger = nullable(arguments, 0, ObjectJassValueVisitor.<Trigger>getInstance());
+					if (trigger != null) {
+						trigger.setEnabled(true);
+					}
 					return null;
 				});
 		jassProgramVisitor.getJassNativeManager().createNative("DisableTrigger",
 				(arguments, globalScope, triggerScope) -> {
-					final Trigger trigger = arguments.get(0).visit(ObjectJassValueVisitor.<Trigger>getInstance());
-					trigger.setEnabled(false);
+					final Trigger trigger = nullable(arguments, 0, ObjectJassValueVisitor.<Trigger>getInstance());
+					if (trigger != null) {
+						trigger.setEnabled(false);
+					}
 					return null;
 				});
 		jassProgramVisitor.getJassNativeManager().createNative("IsTriggerEnabled",
 				(arguments, globalScope, triggerScope) -> {
-					final Trigger trigger = arguments.get(0).visit(ObjectJassValueVisitor.<Trigger>getInstance());
-					return BooleanJassValue.of(trigger.isEnabled());
+					final Trigger trigger = nullable(arguments, 0, ObjectJassValueVisitor.<Trigger>getInstance());
+					return BooleanJassValue.of((trigger != null) && trigger.isEnabled());
 				});
 		jassProgramVisitor.getJassNativeManager().createNative("TriggerWaitOnSleeps",
 				(arguments, globalScope, triggerScope) -> {
-					final Trigger trigger = arguments.get(0).visit(ObjectJassValueVisitor.<Trigger>getInstance());
+					final Trigger trigger = nullable(arguments, 0, ObjectJassValueVisitor.<Trigger>getInstance());
 					final Boolean value = arguments.get(1).visit(BooleanJassValueVisitor.getInstance());
-					trigger.setWaitOnSleeps(value.booleanValue());
+					if (trigger != null) {
+						trigger.setWaitOnSleeps(value.booleanValue());
+					}
 					return null;
 				});
 		jassProgramVisitor.getJassNativeManager().createNative("IsTriggerWaitOnSleeps",
 				(arguments, globalScope, triggerScope) -> {
-					final Trigger trigger = arguments.get(0).visit(ObjectJassValueVisitor.<Trigger>getInstance());
-					return BooleanJassValue.of(trigger.isWaitOnSleeps());
+					final Trigger trigger = nullable(arguments, 0, ObjectJassValueVisitor.<Trigger>getInstance());
+					return BooleanJassValue.of((trigger != null) && trigger.isWaitOnSleeps());
 				});
 		jassProgramVisitor.getJassNativeManager().createNative("GetTriggeringTrigger",
 				(arguments, globalScope, triggerScope) -> {
@@ -847,21 +950,23 @@ final class TriggerNatives extends CommonNatives {
 				});
 		jassProgramVisitor.getJassNativeManager().createNative("GetTriggerEvalCount",
 				(arguments, globalScope, triggerScope) -> {
-					final Trigger trigger = arguments.get(0).visit(ObjectJassValueVisitor.<Trigger>getInstance());
-					return IntegerJassValue.of(trigger.getEvalCount());
+					final Trigger trigger = nullable(arguments, 0, ObjectJassValueVisitor.<Trigger>getInstance());
+					return IntegerJassValue.of((trigger == null) ? 0 : trigger.getEvalCount());
 				});
 		jassProgramVisitor.getJassNativeManager().createNative("GetTriggerExecCount",
 				(arguments, globalScope, triggerScope) -> {
-					final Trigger trigger = arguments.get(0).visit(ObjectJassValueVisitor.<Trigger>getInstance());
-					return IntegerJassValue.of(trigger.getExecCount());
+					final Trigger trigger = nullable(arguments, 0, ObjectJassValueVisitor.<Trigger>getInstance());
+					return IntegerJassValue.of((trigger == null) ? 0 : trigger.getExecCount());
 				});
 		jassProgramVisitor.getJassNativeManager().createNative("ExecuteFunc",
 				(arguments, globalScope, triggerScope) -> {
 					final String funcName = arguments.get(0).visit(StringJassValueVisitor.getInstance());
 					final Integer functionByName = globalScope.getUserFunctionInstructionPtr(funcName);
-					Log.info("ExecuteFunc (\"" + funcName + "\")");
 					if (functionByName != null) {
 						globalScope.runThreadUntilSleep(globalScope.createThread(functionByName, triggerScope));
+					}
+					else {
+						Log.info("ExecuteFunc (\"" + funcName + "\"): no such function");
 					}
 					return null;
 				});
@@ -871,22 +976,22 @@ final class TriggerNatives extends CommonNatives {
 		// funcs...)
 		// ============================================================================
 		jassProgramVisitor.getJassNativeManager().createNative("And", (arguments, globalScope, triggerScope) -> {
-			final TriggerBooleanExpression operandA = arguments.get(0)
-					.visit(ObjectJassValueVisitor.<TriggerBooleanExpression>getInstance());
-			final TriggerBooleanExpression operandB = arguments.get(1)
-					.visit(ObjectJassValueVisitor.<TriggerBooleanExpression>getInstance());
+			final TriggerBooleanExpression operandA = nullable(arguments, 0,
+					ObjectJassValueVisitor.<TriggerBooleanExpression>getInstance());
+			final TriggerBooleanExpression operandB = nullable(arguments, 1,
+					ObjectJassValueVisitor.<TriggerBooleanExpression>getInstance());
 			return new HandleJassValue(boolexprType, handleIds.assign(new BoolExprAnd(operandA, operandB)));
 		});
 		jassProgramVisitor.getJassNativeManager().createNative("Or", (arguments, globalScope, triggerScope) -> {
-			final TriggerBooleanExpression operandA = arguments.get(0)
-					.visit(ObjectJassValueVisitor.<TriggerBooleanExpression>getInstance());
-			final TriggerBooleanExpression operandB = arguments.get(1)
-					.visit(ObjectJassValueVisitor.<TriggerBooleanExpression>getInstance());
+			final TriggerBooleanExpression operandA = nullable(arguments, 0,
+					ObjectJassValueVisitor.<TriggerBooleanExpression>getInstance());
+			final TriggerBooleanExpression operandB = nullable(arguments, 1,
+					ObjectJassValueVisitor.<TriggerBooleanExpression>getInstance());
 			return new HandleJassValue(boolexprType, handleIds.assign(new BoolExprOr(operandA, operandB)));
 		});
 		jassProgramVisitor.getJassNativeManager().createNative("Not", (arguments, globalScope, triggerScope) -> {
-			final TriggerBooleanExpression operand = arguments.get(0)
-					.visit(ObjectJassValueVisitor.<TriggerBooleanExpression>getInstance());
+			final TriggerBooleanExpression operand = nullable(arguments, 0,
+					ObjectJassValueVisitor.<TriggerBooleanExpression>getInstance());
 			return new HandleJassValue(boolexprType, handleIds.assign(new BoolExprNot(operand)));
 		});
 		jassProgramVisitor.getJassNativeManager().createNative("Condition", (arguments, globalScope, triggerScope) -> {
@@ -920,9 +1025,12 @@ final class TriggerNatives extends CommonNatives {
 				});
 		jassProgramVisitor.getJassNativeManager().createNative("TriggerAddCondition",
 				(arguments, globalScope, triggerScope) -> {
-					final Trigger whichTrigger = arguments.get(0).visit(ObjectJassValueVisitor.<Trigger>getInstance());
-					final TriggerBooleanExpression condition = arguments.get(1)
-							.visit(ObjectJassValueVisitor.<TriggerBooleanExpression>getInstance());
+					final Trigger whichTrigger = nullable(arguments, 0, ObjectJassValueVisitor.<Trigger>getInstance());
+					final TriggerBooleanExpression condition = nullable(arguments, 1,
+							ObjectJassValueVisitor.<TriggerBooleanExpression>getInstance());
+					if (whichTrigger == null) {
+						return triggerconditionType.getNullValue();
+					}
 					final int index = whichTrigger.addCondition(condition);
 					return new HandleJassValue(triggerconditionType,
 							handleIds.assign(new TriggerCondition(condition, whichTrigger, index)));
@@ -932,22 +1040,28 @@ final class TriggerNatives extends CommonNatives {
 					final Trigger whichTrigger = arguments.get(0).visit(ObjectJassValueVisitor.<Trigger>getInstance());
 					final TriggerCondition condition = arguments.get(1)
 							.visit(ObjectJassValueVisitor.<TriggerCondition>getInstance());
-					if (condition.getTrigger() != whichTrigger) {
-						throw new IllegalArgumentException("Unable to remove condition, wrong trigger");
+					if ((whichTrigger == null) || (condition == null) || (condition.getTrigger() != whichTrigger)) {
+						return null;
 					}
-					whichTrigger.removeConditionAtIndex(condition.getConditionIndex());
+					// By the condition, not by its index: removing or clearing conditions moves the others.
+					whichTrigger.removeCondition(condition.getBoolexpr());
 					return null;
 				});
 		jassProgramVisitor.getJassNativeManager().createNative("TriggerClearConditions",
 				(arguments, globalScope, triggerScope) -> {
-					final Trigger whichTrigger = arguments.get(0).visit(ObjectJassValueVisitor.<Trigger>getInstance());
-					whichTrigger.clearConditions();
+					final Trigger whichTrigger = nullable(arguments, 0, ObjectJassValueVisitor.<Trigger>getInstance());
+					if (whichTrigger != null) {
+						whichTrigger.clearConditions();
+					}
 					return null;
 				});
 		jassProgramVisitor.getJassNativeManager().createNative("TriggerAddAction",
 				(arguments, globalScope, triggerScope) -> {
-					final Trigger whichTrigger = arguments.get(0).visit(ObjectJassValueVisitor.<Trigger>getInstance());
+					final Trigger whichTrigger = nullable(arguments, 0, ObjectJassValueVisitor.<Trigger>getInstance());
 					final CodeJassValue actionFunc = arguments.get(1).visit(CodeJassValueVisitor.getInstance());
+					if (whichTrigger == null) {
+						return triggeractionType.getNullValue();
+					}
 					final int actionIndex = whichTrigger.addAction(actionFunc);
 					return new HandleJassValue(triggeractionType,
 							handleIds.assign(new TriggerAction(whichTrigger, actionFunc, actionIndex)));

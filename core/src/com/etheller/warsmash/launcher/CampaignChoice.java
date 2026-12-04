@@ -23,6 +23,8 @@ public final class CampaignChoice {
 	public static final int SECTION_FORSAKEN = 2;
 	/** The campaigns of Forsaken Kingdom (Reforged 3.0), which the engine cannot play yet. */
 	public static final int FORSAKEN_CAMPAIGNS = 2;
+	/** The custom campaigns (.w3n) of the content folder, listed on a page of their own. */
+	public static final int SECTION_CUSTOM = 3;
 
 	/** A line of the campaign list: a gap, a section's header, an open campaign or a campaign still to come. */
 	public static final class ListLine {
@@ -46,6 +48,19 @@ public final class CampaignChoice {
 	/** The section of a campaign: the expansion's campaigns are named with "Ex". */
 	public static int section(final CampaignCatalog.Entry entry) {
 		return entry.getSection().toLowerCase(Locale.ROOT).endsWith("ex") ? SECTION_FROZEN : SECTION_REIGN;
+	}
+
+	/** The custom campaigns' list: their header, then each campaign; empty without any. */
+	public static List<ListLine> customCampaignList(final List<CampaignCatalog.Entry> custom) {
+		final List<ListLine> lines = new ArrayList<>();
+		if (custom.isEmpty()) {
+			return lines;
+		}
+		lines.add(new ListLine(ListLine.SECTION, SECTION_CUSTOM, null));
+		for (final CampaignCatalog.Entry entry : custom) {
+			lines.add(new ListLine(ListLine.CAMPAIGN, 0, entry));
+		}
+		return lines;
 	}
 
 	/**
@@ -129,9 +144,10 @@ public final class CampaignChoice {
 				&& (!entry.getData().isDefaultOpen() || CampaignCatalog.isMissionOpen(entry, 1, progress));
 	}
 
-	/** The furthest open mission of a campaign, -1 for none. */
-	public static int furthestMission(final CampaignCatalog.Entry entry, final CCampaignProgress.Snapshot progress) {
-		final List<CampaignMission> missions = entry.getData().getMissions();
+	/** The furthest open mission of a campaign in a version of the campaign maps, -1 for none. */
+	public static int furthestMission(final CampaignCatalog.Entry entry, final CCampaignProgress.Snapshot progress,
+			final boolean reforged) {
+		final List<CampaignMission> missions = entry.getMissions(reforged);
 		int furthest = -1;
 		for (int i = 0; i < missions.size(); i++) {
 			if (CampaignCatalog.isMissionOpen(entry, i, progress)) {
@@ -141,7 +157,44 @@ public final class CampaignChoice {
 		return furthest;
 	}
 
-	/** The campaign the page shows chosen: the one chosen last while it is open, else the progress's, else the first. */
+	/**
+	 * The campaign the Missions page shows: the one chosen last, a custom one while its file is there, else the
+	 * campaign page's.
+	 */
+	public static CampaignCatalog.Entry chosenCampaign(final GameCatalog.Campaigns campaigns, final Integer stored,
+			final String storedCustom) {
+		if ((stored != null) && (stored == CampaignCatalog.CUSTOM_CAMPAIGN)) {
+			final CampaignCatalog.Entry custom = chosenCustomCampaign(campaigns, storedCustom);
+			if (custom != null) {
+				return custom;
+			}
+		}
+		return chosenGameCampaign(campaigns, stored);
+	}
+
+	/** The game's campaign the campaign page shows chosen: the one chosen last while it is open, else the progress's. */
+	public static CampaignCatalog.Entry chosenGameCampaign(final GameCatalog.Campaigns campaigns,
+			final Integer stored) {
+		return chosenCampaign(campaigns.catalog, campaigns.progress,
+				(stored != null) && (stored == CampaignCatalog.CUSTOM_CAMPAIGN) ? null : stored);
+	}
+
+	/** The custom campaign the custom campaigns page shows chosen: the one chosen last while it is there, else null. */
+	public static CampaignCatalog.Entry chosenCustomCampaign(final GameCatalog.Campaigns campaigns,
+			final String storedCustom) {
+		return storedCustom == null ? null : campaigns.customCampaign(storedCustom);
+	}
+
+	/** The file name a custom campaign is chosen by in the launcher's settings; null for a game's campaign. */
+	public static String customChoice(final CampaignCatalog.Entry entry) {
+		return entry.isCustom() ? entry.getCustomFile().getName() : null;
+	}
+
+	/** The custom campaign a result or a request names, as {@link #customChoice} keeps it; null for none. */
+	public static String customChoice(final String customCampaign) {
+		return customCampaign == null ? null : new java.io.File(customCampaign).getName();
+	}
+
 	public static CampaignCatalog.Entry chosenCampaign(final CampaignCatalog catalog,
 			final CCampaignProgress.Snapshot progress, final Integer stored) {
 		final int menu = catalog.menuCampaignNumber(progress);
@@ -157,6 +210,17 @@ public final class CampaignChoice {
 			}
 		}
 		return null;
+	}
+
+	/**
+	 * The skin field of a campaign's background model for an edition: game data with a campaign list per edition keep a
+	 * model per edition under the same Background name (HumanBackdrop_V0 is the Reign of Chaos one, _V1 the Frozen Throne
+	 * one), and the engine's own game version would pick the wrong one for the other edition's list. The plain name is
+	 * to be given as the fallback, for data that name it without a version.
+	 */
+	public static String backdropField(final String background, final String edition) {
+		final int version = LauncherKeys.editionGameVersion(edition, -1);
+		return version < 0 ? background : background + "_V" + version;
 	}
 
 	/** The scene behind a campaign's pages: the recorded model its Background names. */
@@ -183,42 +247,8 @@ public final class CampaignChoice {
 		}
 	}
 
-	/** Where each classic scene's model stands, as a part of the recording's width (measured from its frames). */
-	public static float modelX(final String scene) {
-		switch (scene) {
-		case "roc_prologue":
-			return 0.32f;
-		case "roc_human":
-			return 0.33f;
-		case "roc_undead":
-			return 0.40f;
-		case "roc_orc":
-			return 0.31f;
-		case "roc_nightelf":
-		case "tft_nightelf":
-			return 0.34f;
-		case "tft_human":
-			return 0.26f;
-		case "tft_undead":
-			return 0.23f;
-		case "tft_orc":
-			return 0.15f;
-		default:
-			return 0.5f;
-		}
-	}
-
-	/**
-	 * Where to crop a recorded scene so that its model stands in the middle of a narrower frame: the model's x (as a
-	 * part of the recording's width) moved as far as the recording allows.
-	 */
-	public static float modelFocus(final float modelX, final float frameAspect, final float sceneAspect) {
-		final float visible = frameAspect / sceneAspect;
-		if (visible >= 1) {
-			return 0.5f;
-		}
-		return Math.max(0, Math.min(1, (modelX - (visible / 2)) / (1 - visible)));
-	}
+	/** The classic recordings are 1920 x 810 pixels with a 3:4 pixel shape, so they play at 16:9 (like their posters). */
+	public static final float RECORDING_ASPECT = 16f / 9f;
 
 	/** A Reforged mission picture of the game data: a jpg in a campaign's own folder (lower case path). */
 	public static boolean missionPicture(final String lowerPath) {

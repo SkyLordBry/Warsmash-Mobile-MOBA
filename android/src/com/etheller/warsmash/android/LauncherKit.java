@@ -8,10 +8,8 @@ import android.graphics.Color;
 import android.graphics.ColorFilter;
 import android.graphics.ColorMatrix;
 import android.graphics.ColorMatrixColorFilter;
-import android.graphics.DashPathEffect;
 import android.graphics.Matrix;
 import android.graphics.Paint;
-import android.graphics.Path;
 import android.graphics.PixelFormat;
 import android.graphics.Rect;
 import android.graphics.RectF;
@@ -230,6 +228,45 @@ final class LauncherKit {
 			if (this.scrim != 0) {
 				canvas.drawColor(this.scrim);
 			}
+			canvas.restore();
+		}
+
+		@Override
+		public void setAlpha(final int alpha) {
+			this.paint.setAlpha(alpha);
+		}
+
+		@Override
+		public void setColorFilter(final ColorFilter colorFilter) {
+			this.paint.setColorFilter(colorFilter);
+		}
+
+		@Override
+		public int getOpacity() {
+			return PixelFormat.OPAQUE;
+		}
+	}
+
+	/** A scene's still where its placement puts it on the view. */
+	static final class PlacedDrawable extends Drawable {
+		private final Bitmap bitmap;
+		private final RectF place;
+		private final Paint paint = new Paint(Paint.FILTER_BITMAP_FLAG);
+
+		/** @param place the picture's place on the view, in the view's pixels */
+		PlacedDrawable(final Bitmap bitmap, final RectF place) {
+			this.bitmap = bitmap;
+			this.place = place;
+		}
+
+		@Override
+		public void draw(final Canvas canvas) {
+			final Rect bounds = getBounds();
+			canvas.save();
+			canvas.clipRect(bounds);
+			canvas.drawColor(Color.BLACK);
+			canvas.translate(bounds.left, bounds.top);
+			canvas.drawBitmap(this.bitmap, null, this.place, this.paint);
 			canvas.restore();
 		}
 
@@ -716,222 +753,17 @@ final class LauncherKit {
 		}
 	}
 
-	/** A number in a dark blue disc with a bronze rim, as the numbered steps and problems of Help show. */
-	static Drawable disc() {
-		final GradientDrawable disc = new GradientDrawable();
-		disc.setShape(GradientDrawable.OVAL);
-		disc.setColor(Color.rgb(0x00, 0x00, 0x39));
-		disc.setStroke(3, BRONZE);
-		return disc;
-	}
-
-	/**
-	 * The Help pictograms, drawn rather than taken from any game: a hand and the gesture's mark in gold, laid out on a
-	 * 120 x 116 grid.
-	 */
-	static final class Pictogram extends Drawable {
-		enum Kind {
-			TAP, DRAG, HOLD, SHIFT, TWO, PINCH, MINIMAP, COMPUTER, ZIP, FOLDER
+	/** A colour code's colour, opaque and, where it would vanish on the launcher's dark pages, lightened. */
+	private static int legible(final int colour) {
+		int r = Color.red(colour);
+		int g = Color.green(colour);
+		int b = Color.blue(colour);
+		if (((0.2126f * r) + (0.7152f * g) + (0.0722f * b)) < 90) {
+			r += (255 - r) * 0.6f;
+			g += (255 - g) * 0.6f;
+			b += (255 - b) * 0.6f;
 		}
-
-		private static final int MARK = Color.rgb(0xFC, 0xD3, 0x12);
-		private static final int HAND = Color.rgb(0xE6, 0xE8, 0xEF);
-		private final Kind kind;
-		private final Typeface font;
-		private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
-
-		Pictogram(final Kind kind, final Typeface font) {
-			this.kind = kind;
-			this.font = font;
-		}
-
-		@Override
-		public void draw(final Canvas canvas) {
-			final Rect bounds = getBounds();
-			final float unit = Math.min(bounds.width() / 120f, bounds.height() / 116f);
-			canvas.save();
-			canvas.translate(bounds.left + ((bounds.width() - (120 * unit)) / 2),
-					bounds.top + ((bounds.height() - (116 * unit)) / 2) + (6 * unit));
-			canvas.scale(unit, unit);
-			this.paint.setStrokeCap(Paint.Cap.ROUND);
-			this.paint.setStrokeJoin(Paint.Join.ROUND);
-			switch (this.kind) {
-			case COMPUTER:
-				stroke(MARK, 5);
-				canvas.drawRect(18, 8, 102, 66, this.paint);
-				canvas.drawLine(60, 66, 60, 84, this.paint);
-				canvas.drawLine(36, 88, 84, 88, this.paint);
-				stroke(HAND, 4);
-				canvas.drawRect(44, 22, 76, 52, this.paint);
-				canvas.drawLine(52, 22, 52, 52, this.paint);
-				break;
-			case ZIP:
-				stroke(MARK, 5);
-				canvas.drawRoundRect(new RectF(64, 0, 104, 96), 8, 8, this.paint);
-				canvas.drawLine(78, 84, 90, 84, this.paint);
-				stroke(HAND, 5);
-				canvas.drawRect(10, 26, 42, 66, this.paint);
-				canvas.drawLine(26, 26, 26, 66, this.paint);
-				stroke(MARK, 5);
-				canvas.drawLine(46, 46, 60, 46, this.paint);
-				canvas.drawLine(52, 38, 60, 46, this.paint);
-				canvas.drawLine(52, 54, 60, 46, this.paint);
-				break;
-			case FOLDER:
-				stroke(MARK, 5);
-				final Path folder = new Path();
-				folder.moveTo(12, 24);
-				folder.lineTo(46, 24);
-				folder.lineTo(54, 34);
-				folder.lineTo(108, 34);
-				folder.lineTo(108, 90);
-				folder.lineTo(12, 90);
-				folder.close();
-				canvas.drawPath(folder, this.paint);
-				stroke(Color.rgb(0x6F, 0xCF, 0x6F), 7);
-				canvas.drawLine(40, 62, 54, 76, this.paint);
-				canvas.drawLine(54, 76, 82, 48, this.paint);
-				break;
-			default:
-				gesture(canvas);
-				hand(canvas);
-				break;
-			}
-			canvas.restore();
-		}
-
-		private void stroke(final int color, final float width) {
-			this.paint.setStyle(Paint.Style.STROKE);
-			this.paint.setColor(color);
-			this.paint.setStrokeWidth(width);
-			this.paint.setPathEffect(null);
-		}
-
-		private void ring(final Canvas canvas, final float r) {
-			stroke(MARK, 4);
-			canvas.drawCircle(45, 30, r, this.paint);
-		}
-
-		private void arrow(final Canvas canvas, final float from, final float to) {
-			stroke(MARK, 5);
-			canvas.drawLine(from, 30, to, 30, this.paint);
-			canvas.drawLine(to - 10, 22, to, 30, this.paint);
-			canvas.drawLine(to - 10, 38, to, 30, this.paint);
-		}
-
-		private void label(final Canvas canvas, final String text, final float x, final float y, final float size) {
-			this.paint.setStyle(Paint.Style.FILL);
-			this.paint.setColor(MARK);
-			this.paint.setTypeface(this.font);
-			this.paint.setTextSize(size);
-			canvas.drawText(text, x, y, this.paint);
-		}
-
-		private void gesture(final Canvas canvas) {
-			switch (this.kind) {
-			case TAP:
-				ring(canvas, 12);
-				break;
-			case DRAG:
-				ring(canvas, 9);
-				arrow(canvas, 58, 100);
-				stroke(MARK, 3);
-				this.paint.setPathEffect(new DashPathEffect(new float[] { 5, 4 }, 0));
-				canvas.drawRect(60, 10, 104, 50, this.paint);
-				this.paint.setPathEffect(null);
-				break;
-			case HOLD:
-				this.paint.setStyle(Paint.Style.FILL);
-				this.paint.setColor(Color.argb(0x59, 0xFC, 0xD3, 0x12));
-				canvas.drawCircle(45, 30, 14, this.paint);
-				ring(canvas, 14);
-				label(canvas, "1s", 66, 22, 16);
-				break;
-			case SHIFT:
-				stroke(MARK, 4);
-				canvas.drawRoundRect(new RectF(70, 8, 110, 38), 4, 4, this.paint);
-				// An arrow drawn as the Shift key's sign; the game font has no such glyph.
-				final Path shift = new Path();
-				shift.moveTo(90, 13);
-				shift.lineTo(100, 24);
-				shift.lineTo(94, 24);
-				shift.lineTo(94, 33);
-				shift.lineTo(86, 33);
-				shift.lineTo(86, 24);
-				shift.lineTo(80, 24);
-				shift.close();
-				stroke(MARK, 2.5f);
-				canvas.drawPath(shift, this.paint);
-				ring(canvas, 10);
-				break;
-			case TWO:
-				ring(canvas, 9);
-				stroke(MARK, 4);
-				canvas.drawCircle(68, 30, 9, this.paint);
-				arrow(canvas, 80, 106);
-				break;
-			case PINCH:
-				stroke(MARK, 5);
-				canvas.drawLine(30, 14, 44, 28, this.paint);
-				canvas.drawLine(44, 18, 44, 28, this.paint);
-				canvas.drawLine(44, 28, 34, 28, this.paint);
-				canvas.drawLine(100, 14, 86, 28, this.paint);
-				canvas.drawLine(86, 18, 86, 28, this.paint);
-				canvas.drawLine(86, 28, 96, 28, this.paint);
-				break;
-			case MINIMAP:
-				stroke(MARK, 4);
-				canvas.drawRect(62, 4, 108, 50, this.paint);
-				stroke(HAND, 3);
-				canvas.drawRect(74, 16, 88, 26, this.paint);
-				ring(canvas, 10);
-				break;
-			default:
-				break;
-			}
-		}
-
-		private void hand(final Canvas canvas) {
-			stroke(HAND, 6);
-			final Path finger = new Path();
-			finger.moveTo(38, 92);
-			finger.lineTo(38, 46);
-			finger.quadTo(38, 38, 45, 38);
-			finger.quadTo(52, 38, 52, 46);
-			finger.lineTo(52, 70);
-			canvas.drawPath(finger, this.paint);
-			final Path palm = new Path();
-			palm.moveTo(52, 64);
-			palm.quadTo(52, 56, 59, 56);
-			palm.quadTo(66, 56, 66, 64);
-			palm.lineTo(66, 74);
-			palm.moveTo(66, 66);
-			palm.quadTo(66, 60, 72, 60);
-			palm.quadTo(78, 60, 78, 68);
-			palm.lineTo(78, 84);
-			palm.quadTo(78, 100, 62, 104);
-			palm.lineTo(46, 104);
-			palm.quadTo(38, 102, 34, 94);
-			palm.lineTo(24, 76);
-			palm.quadTo(22, 70, 28, 68);
-			palm.quadTo(33, 67, 38, 74);
-			canvas.drawPath(palm, this.paint);
-		}
-
-		@Override
-		public void setAlpha(final int alpha) {
-			this.paint.setAlpha(alpha);
-		}
-
-		@Override
-		public void setColorFilter(final ColorFilter colorFilter) {
-			this.paint.setColorFilter(colorFilter);
-		}
-
-		@Override
-		public int getOpacity() {
-			return PixelFormat.TRANSLUCENT;
-		}
+		return Color.rgb(r, g, b);
 	}
 
 	/**
@@ -944,7 +776,7 @@ final class LauncherKit {
 			final int start = text.length();
 			text.append(run.text);
 			if (run.colour != 0) {
-				text.setSpan(new ForegroundColorSpan(run.colour), start, text.length(),
+				text.setSpan(new ForegroundColorSpan(legible(run.colour)), start, text.length(),
 						Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
 			}
 		}

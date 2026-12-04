@@ -7,9 +7,11 @@ import java.util.List;
 import com.badlogic.gdx.Gdx;
 import com.badlogic.gdx.Input;
 import com.badlogic.gdx.utils.viewport.Viewport;
+import com.etheller.warsmash.datasources.GraphicsSettings;
 import com.etheller.warsmash.input.touch.TouchInputRouter;
 import com.etheller.warsmash.launcher.CustomFolderChooser;
 import com.etheller.warsmash.launcher.LauncherOptions;
+import com.etheller.warsmash.launcher.RenderScaleStore;
 import com.etheller.warsmash.parsers.fdf.GameUI;
 import com.etheller.warsmash.parsers.fdf.datamodel.FrameClass;
 import com.etheller.warsmash.parsers.fdf.datamodel.FrameDefinition;
@@ -73,7 +75,9 @@ final class GameOptionsDialog {
 	private ScrollBarFrame keyScroll;
 	private CheckBoxFrame tooltips;
 	private CheckBoxFrame healthBars;
+	private CheckBoxFrame formationToggle;
 	private CheckBoxFrame cinematicPortraits;
+	private CheckBoxFrame newHeroBars;
 	private CheckBoxFrame mobileControls;
 	private CheckBoxFrame mobileHaptics;
 	private GlueTextButtonFrame targetPriorityButton;
@@ -83,8 +87,11 @@ final class GameOptionsDialog {
 	private CheckBoxFrame vSync;
 	private int particles;
 	private int unitShadows;
+	private int renderScale;
 	/** The choice in {@link LauncherOptions#FRAME_CAPS}. */
 	private int frameCap;
+	private PopupMenuFrame renderScaleMenu;
+	private PopupMenuFrame frameCapMenu;
 
 	private CheckBoxFrame sound;
 	private ScrollBarFrame soundVolume;
@@ -227,19 +234,26 @@ final class GameOptionsDialog {
 		this.healthBars = (CheckBoxFrame) frame("HealthBarsCheckBox");
 		// A finger scrolls by dragging, so this slider sets that speed; only the edge scrolling can be turned off.
 		enable(this.mouseScroll, this.catchCursor || TouchInputRouter.isActive());
-		enable(this.mouseScrollDisable, this.catchCursor);
+		enable(this.mouseScrollDisable, this.catchCursor || TouchInputRouter.isActive());
 		enable(this.keyScroll,
 				!TouchInputRouter.isActive() || Gdx.input.isPeripheralAvailable(Input.Peripheral.HardwareKeyboard));
 		disableCheckBox("SubgroupCheckBox");
-		disableCheckBox("FormationToggleCheckBox");
+		this.formationToggle = (CheckBoxFrame) frame("FormationToggleCheckBox");
 		hide("CustomKeysLabel", "CustomKeysValue", "DifficultyLabel", "DifficultyValue");
 		// Reforged has this choice in its own options screen; the panel gets it in the place of the hidden lines.
 		this.cinematicPortraits = addCheckBox("CinematicPortraitsCheckBox", "HealthBarsCheckBox",
-				"OPTIONS_SHOW_CINE_PORTRAITS", "Show Portraits in Cinematics");
-		this.mobileControls = addCheckBox("MobileControlsCheckBox", "CinematicPortraitsCheckBox",
+				"OPTIONS_SHOW_CINE_PORTRAITS",
+				this.rootFrame.smashString("SMASH_SHOW_CINE_PORTRAITS", "Show Portraits in Cinematics"));
+		this.newHeroBars = addCheckBox("NewHeroBarsCheckBox", "CinematicPortraitsCheckBox",
+				"OPTIONS_NEW_HERO_BARS",
+				this.rootFrame.smashString("SMASH_NEW_HERO_BARS", "New hero bars"));
+		this.mobileControls = addCheckBox("MobileControlsCheckBox",
+				this.newHeroBars != null ? "NewHeroBarsCheckBox" : "CinematicPortraitsCheckBox",
 				"OPTIONS_MOBILE_CONTROLS", "Mobile Controls (joystick)");
-		this.mobileHaptics = addCheckBox("MobileHapticsCheckBox", "MobileControlsCheckBox", "OPTIONS_MOBILE_HAPTICS",
-				"Button Vibration");
+		this.mobileHaptics = addCheckBox("MobileHapticsCheckBox",
+				this.mobileControls != null ? "MobileControlsCheckBox"
+						: (this.newHeroBars != null ? "NewHeroBarsCheckBox" : "CinematicPortraitsCheckBox"),
+				"OPTIONS_MOBILE_HAPTICS", "Button Vibration");
 		addTargetPriorityRow();
 		addCustomFolderRow();
 	}
@@ -292,7 +306,8 @@ final class GameOptionsDialog {
 		final CustomFolderChooser chooser = CustomFolderChooser.Holder.get();
 		final UIFrame above = this.targetPriorityButton != null ? this.targetPriorityButton
 				: frame(this.mobileHaptics != null ? "MobileHapticsCheckBox"
-						: this.mobileControls != null ? "MobileControlsCheckBox" : "CinematicPortraitsCheckBox");
+						: this.mobileControls != null ? "MobileControlsCheckBox"
+								: (this.newHeroBars != null ? "NewHeroBarsCheckBox" : "CinematicPortraitsCheckBox"));
 		final FrameDefinition buttonTemplate = this.rootFrame.getTemplates().getFrame("EscMenuButtonTemplate");
 		final FrameDefinition labelTemplate = this.rootFrame.getTemplates().getFrame("EscMenuLabelTextTemplate");
 		if ((chooser == null) || !this.host.offersCustomFolder() || (above == null) || !(above.getParent() instanceof AbstractUIFrame)
@@ -310,7 +325,8 @@ final class GameOptionsDialog {
 		button.addSetPoint(new SetPoint(FramePoint.TOPLEFT, above, FramePoint.BOTTOMLEFT, 0,
 				GameUI.convertY(this.uiViewport, -0.004f)));
 		if (button.getButtonText() instanceof StringFrame) {
-			this.rootFrame.setText((StringFrame) button.getButtonText(), "Custom Content Folder...");
+			this.rootFrame.setText((StringFrame) button.getButtonText(),
+					this.rootFrame.smashString("SMASH_CUSTOM_CONTENT_FOLDER", "Custom Content Folder..."));
 		}
 		panel.add(button);
 
@@ -332,8 +348,8 @@ final class GameOptionsDialog {
 		}));
 	}
 
-	private static String customFolderText(final File folder) {
-		return folder == null ? "None chosen" : folder.getPath();
+	private String customFolderText(final File folder) {
+		return folder == null ? this.rootFrame.smashString("SMASH_NONE_CHOSEN", "None chosen") : folder.getPath();
 	}
 
 	/**
@@ -369,40 +385,52 @@ final class GameOptionsDialog {
 	private void createVideoControls() {
 		this.gamma = (ScrollBarFrame) frame("GammaSlider");
 		this.vSync = (CheckBoxFrame) frame("VSyncCheckBox");
-		enable(this.vSync, GameOptions.isVSyncAdjustable());
+		if (GameOptions.isVSyncAdjustable()) {
+			enable(this.vSync, true);
+		}
+		else {
+			// The screen's own refresh always syncs here and the screen has one fixed mode, so these lines are left
+			// out and the ones below move up.
+			this.vSync = null;
+			hide("VSyncLabel", "VSyncCheckBox", "WindowModeLabel", "EscOptionsWindowModeMenu", "ResolutionLabel",
+					"EscOptionsResolutionMenu");
+			final UIFrame particlesLabel = frame("ParticlesLabel");
+			final UIFrame gammaLabel = frame("GammaLabel");
+			if ((particlesLabel != null) && (gammaLabel != null)) {
+				particlesLabel.addSetPoint(new SetPoint(FramePoint.TOPLEFT, gammaLabel, FramePoint.BOTTOMLEFT, 0,
+						GameUI.convertY(this.uiViewport, -0.03f)));
+			}
+		}
 		setUpPopup("EscOptionsParticlesMenu", index -> this.particles = index);
 		setUpPopup("EscOptionsShadowsMenu", index -> this.unitShadows = index);
-		disablePopup("EscOptionsWindowModeMenu", this.rootFrame.getTemplates().getDecoratedString(
-				Gdx.graphics.isFullscreen() ? "WINDOW_MODE_FULLSCREEN" : "WINDOW_MODE_WINDOWED"));
-		disablePopup("EscOptionsResolutionMenu", Gdx.graphics.getWidth() + " x " + Gdx.graphics.getHeight());
-		disablePopup("EscOptionsLightsMenu", "");
-		setUpFrameCapPopup();
+		if (GameOptions.isVSyncAdjustable()) {
+			disablePopup("EscOptionsWindowModeMenu", this.rootFrame.getTemplates().getDecoratedString(
+					Gdx.graphics.isFullscreen() ? "WINDOW_MODE_FULLSCREEN" : "WINDOW_MODE_WINDOWED"));
+			disablePopup("EscOptionsResolutionMenu", Gdx.graphics.getWidth() + " x " + Gdx.graphics.getHeight());
+		}
+		// The panel has no lines for these two; the lights and occlusion lines, which no setting backs, make room.
+		final List<String> scales = new ArrayList<>();
+		for (final int percent : GraphicsSettings.RENDER_SCALES) {
+			scales.add(percent + "%");
+		}
+		if (RenderScaleStore.Holder.get() != null) {
+			this.renderScaleMenu = reuseLine("EscOptionsLightsMenu", "LightsLabel",
+					this.rootFrame.smashString("SMASH_RENDER_SCALE", "Render scale:"), scales,
+					index -> this.renderScale = index);
+		}
+		else {
+			disablePopup("EscOptionsLightsMenu", "");
+		}
+		final List<String> caps = new ArrayList<>();
+		for (final int fps : LauncherOptions.FRAME_CAPS) {
+			caps.add(fps == 0 ? this.rootFrame.smashString("SMASH_NO_LIMIT", "No limit") : fps + " FPS");
+		}
+		this.frameCapMenu = reuseLine("EscOptionsOcclusionMenu", "OcclusionLabel",
+				this.rootFrame.smashString("SMASH_FRAME_RATE_LIMIT", "Frame rate limit:"), caps,
+				index -> this.frameCap = index);
 		hide("ModelDetailLabel", "ModelDetailValue", "AnimQualityLabel", "AnimQualityValue", "TextureQualityLabel",
 				"TextureQualityValue", "ResolutionLabel", "ResolutionValue", "SpellFilterLabel", "SpellFilterValue",
 				"SpellDetailLabel", "SpellDetailValue", "GammaValue");
-	}
-
-	/**
-	 * The engine has no occlusion choice: its line of the panel chooses the frame rate limit instead, a popup with the
-	 * caps of {@link LauncherOptions#FRAME_CAPS}.
-	 */
-	private void setUpFrameCapPopup() {
-		final PopupMenuFrame popup = (PopupMenuFrame) frame("EscOptionsOcclusionMenu");
-		if ((popup == null) || !(popup.getPopupMenuFrame() instanceof MenuFrame)) {
-			return;
-		}
-		final List<MenuItem> items = new ArrayList<>();
-		for (final int cap : LauncherOptions.FRAME_CAPS) {
-			items.add(new MenuItem(cap == 0 ? this.rootFrame.getTemplates().getDecoratedString("OFF")
-					: Integer.toString(cap), -2));
-		}
-		((MenuFrame) popup.getPopupMenuFrame()).setItems(this.uiViewport, items);
-		popup.getPopupMenuFrame().positionBounds(this.rootFrame, this.uiViewport);
-		final UIFrame label = frame("OcclusionLabel");
-		if (label instanceof StringFrame) {
-			this.rootFrame.setText((StringFrame) label, "Frame Rate Limit");
-		}
-		setUpPopup("EscOptionsOcclusionMenu", index -> this.frameCap = index);
 	}
 
 	private void createSoundControls() {
@@ -501,6 +529,26 @@ final class GameOptionsDialog {
 		this.rootFrame.setText((StringFrame) ((GlueTextButtonFrame) popup.getPopupTitleFrame()).getButtonText(), text);
 	}
 
+	/** A line of the panel that offers no choice, turned into one with these values; null when the data lacks it. */
+	private PopupMenuFrame reuseLine(final String popupName, final String labelName, final String label,
+			final List<String> values, final IndexListener listener) {
+		final PopupMenuFrame popup = (PopupMenuFrame) frame(popupName);
+		if ((popup == null) || !(popup.getPopupMenuFrame() instanceof MenuFrame)) {
+			return null;
+		}
+		final UIFrame labelFrame = frame(labelName);
+		if (labelFrame instanceof StringFrame) {
+			this.rootFrame.setText((StringFrame) labelFrame, label);
+		}
+		final List<MenuItem> items = new ArrayList<>();
+		for (final String value : values) {
+			items.add(new MenuItem(value, -2));
+		}
+		((MenuFrame) popup.getPopupMenuFrame()).setItems(this.uiViewport, items);
+		setUpPopup(popupName, listener);
+		return popup;
+	}
+
 	private void disablePopup(final String name, final String shownValue) {
 		final PopupMenuFrame popup = (PopupMenuFrame) frame(name);
 		if (popup == null) {
@@ -560,7 +608,9 @@ final class GameOptionsDialog {
 		check(this.mouseScrollDisable, options.isMouseScrollDisabled());
 		check(this.tooltips, options.isEnhancedTooltips());
 		check(this.healthBars, options.isAlwaysShowStatusBars());
+		check(this.formationToggle, options.isFormationToggle());
 		check(this.cinematicPortraits, options.isCinematicPortraits());
+		check(this.newHeroBars, options.isNewHeroBars());
 		check(this.mobileControls, options.isMobileControls());
 		check(this.mobileHaptics, options.isMobileHaptics());
 		this.targetPriority = options.getTargetPriority();
@@ -574,7 +624,9 @@ final class GameOptionsDialog {
 		options.setMouseScrollDisabled(checked(this.mouseScrollDisable, options.isMouseScrollDisabled()));
 		options.setEnhancedTooltips(checked(this.tooltips, options.isEnhancedTooltips()));
 		options.setAlwaysShowStatusBars(checked(this.healthBars, options.isAlwaysShowStatusBars()));
+		options.setFormationToggle(checked(this.formationToggle, options.isFormationToggle()));
 		options.setCinematicPortraits(checked(this.cinematicPortraits, options.isCinematicPortraits()));
+		options.setNewHeroBars(checked(this.newHeroBars, options.isNewHeroBars()));
 		options.setMobileControls(checked(this.mobileControls, options.isMobileControls()));
 		options.setMobileHaptics(checked(this.mobileHaptics, options.isMobileHaptics()));
 		options.setTargetPriority(this.targetPriority);
@@ -588,8 +640,15 @@ final class GameOptionsDialog {
 		this.unitShadows = options.isUnitShadows() ? 1 : 0;
 		showPopupValue((PopupMenuFrame) frame("EscOptionsParticlesMenu"), this.particles);
 		showPopupValue((PopupMenuFrame) frame("EscOptionsShadowsMenu"), this.unitShadows);
-		this.frameCap = LauncherOptions.frameCapChoice(options.getFrameCap());
-		showPopupValue((PopupMenuFrame) frame("EscOptionsOcclusionMenu"), this.frameCap);
+		final RenderScaleStore store = RenderScaleStore.Holder.get();
+		if ((store != null) && (this.renderScaleMenu != null)) {
+			this.renderScale = GraphicsSettings.renderScaleChoice(store.percent());
+			showPopupValue(this.renderScaleMenu, this.renderScale);
+		}
+		if (this.frameCapMenu != null) {
+			this.frameCap = LauncherOptions.frameCapChoice(options.getFrameCap());
+			showPopupValue(this.frameCapMenu, this.frameCap);
+		}
 	}
 
 	private void writeVideo() {
@@ -598,7 +657,16 @@ final class GameOptionsDialog {
 		options.setVSync(checked(this.vSync, options.isVSync()));
 		options.setParticles(this.particles);
 		options.setUnitShadows(this.unitShadows != 0);
-		options.setFrameCap(LauncherOptions.FRAME_CAPS[this.frameCap]);
+		final RenderScaleStore store = RenderScaleStore.Holder.get();
+		if ((store != null) && (this.renderScaleMenu != null)) {
+			final int percent = GraphicsSettings.RENDER_SCALES[this.renderScale];
+			if (percent != GraphicsSettings.RENDER_SCALES[GraphicsSettings.renderScaleChoice(store.percent())]) {
+				store.set(percent);
+			}
+		}
+		if (this.frameCapMenu != null) {
+			options.setFrameCap(LauncherOptions.FRAME_CAPS[this.frameCap]);
+		}
 	}
 
 	private void readSound() {

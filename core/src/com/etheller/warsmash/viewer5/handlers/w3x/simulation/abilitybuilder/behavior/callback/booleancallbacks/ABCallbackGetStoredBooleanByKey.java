@@ -17,12 +17,10 @@ public class ABCallbackGetStoredBooleanByKey extends ABCondition {
 	@Override
 	public Boolean callback(CSimulation game, CUnit caster, Map<String, Object> localStore, final int castId) {
 		if ((this.instanceValue == null) || this.instanceValue.callback(game, caster, localStore, castId)) {
-			return (Boolean) localStore.get(ABLocalStoreKeys
-					.combineUserInstanceKey(this.key.callback(game, caster, localStore, castId), castId));
+			return ABLocalStoreKeys.storedBoolean(localStore.get(ABLocalStoreKeys.combineUserInstanceKey(this.key.callback(game, caster, localStore, castId), castId)));
 		}
 		else {
-			return (Boolean) localStore
-					.get(ABLocalStoreKeys.combineUserKey(this.key.callback(game, caster, localStore, castId), castId));
+			return ABLocalStoreKeys.storedBoolean(localStore.get(ABLocalStoreKeys.combineUserKey(this.key.callback(game, caster, localStore, castId), castId)));
 		}
 	}
 

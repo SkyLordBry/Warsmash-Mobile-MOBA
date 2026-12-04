@@ -96,4 +96,46 @@ class CrashReportTest {
 		assertTrue(text.contains("Error\nnone"));
 		assertFalse(text.contains("Last error the game logged"));
 	}
+
+	@Test
+	void onlyCrashLogsAreShareable() {
+		assertTrue(CrashReport.isShareable("crash-20251109-010000.txt"));
+		assertFalse(CrashReport.isShareable("log-20251109-010000.txt"));
+		assertFalse(CrashReport.isShareable("crash-../x.txt"));
+		assertFalse(CrashReport.isShareable("other.txt"));
+	}
+
+	@Test
+	void processExitHasItsOwnSections() {
+		final CrashReport.Details details = new CrashReport.Details();
+		details.time = 1762650000000L;
+		details.exit = "Reason: LOW_MEMORY\nStatus or signal: 9";
+		details.exitTrace = "backtrace";
+		final String text = CrashReport.text(details, UTC);
+		assertTrue(text.contains("Reason: LOW_MEMORY"));
+		assertTrue(text.contains("backtrace"));
+		assertFalse(text.contains("\nError\n"));
+	}
+
+	@Test
+	void memoryNotesAreInBothKindsOfLog() {
+		final CrashReport.Details details = new CrashReport.Details();
+		details.time = 1762650000000L;
+		details.memory = "10:00:00.000 load start | avail=900MB threshold=200MB low=false";
+		details.exit = "Reason: LOW_MEMORY";
+		assertTrue(CrashReport.text(details, UTC).contains("Memory (newest last)\n10:00:00.000 load start"));
+		details.exit = null;
+		details.error = new IllegalStateException("x");
+		assertTrue(CrashReport.text(details, UTC).contains("threshold=200MB"));
+		details.memory = null;
+		assertFalse(CrashReport.text(details, UTC).contains("Memory (newest last)"));
+	}
+
+	@Test
+	void binaryTraceKeepsReadableRuns() {
+		final byte[] bytes = { 0, 1, 'a', 'b', 'c', 'd', 'e', 0, 'x', 'y', 0 };
+		assertEquals("abcde\n", CrashReport.traceText(bytes, bytes.length));
+		final byte[] plain = "hello".getBytes();
+		assertEquals("hello", CrashReport.traceText(plain, plain.length));
+	}
 }

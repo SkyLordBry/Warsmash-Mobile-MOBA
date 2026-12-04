@@ -11,7 +11,6 @@ import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.targeting
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.types.definitions.impl.AbilityFields;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.types.definitions.impl.AbstractCAbilityTypeDefinition;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.combat.CAttackType;
-import com.etheller.warsmash.viewer5.handlers.w3x.simulation.combat.CSpellDamageFlags;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.combat.projectile.CEffect;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.orders.OrderIds;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.timers.CTimer;
@@ -103,13 +102,16 @@ public class CAbilityManaBurn extends CAbilityTargetSpellBase {
 		@Override
 		public boolean update(final CSimulation game) {
 			final int gameTurnTick = game.getGameTurnTick();
-			if (gameTurnTick >= boltDelayEndTick) {
+			if ((gameTurnTick >= boltDelayEndTick) && !targetUnit.isRemovedFromGame()
+					&& !game.isRemovalPending(targetUnit)) {
 				final float targetMana = targetUnit.getMana();
 				final float manaDamage = StrictMath.min(targetMana, this.maxManaDrained);
 				targetUnit.setMana(targetMana - manaDamage);
 				targetUnit.damage(game, caster, DAMAGE_FLAGS, CAttackType.SPELLS, CDamageType.FIRE,
 						CWeaponSoundTypeJass.WHOKNOWS.name(), manaDamage);
 				game.spawnTextTag(targetUnit, caster.getPlayerIndex(), TextTagConfigType.MANA_BURN, (int) manaDamage);
+			}
+			if (gameTurnTick >= boltDelayEndTick) {
 				this.boltDelayEndTick = Integer.MAX_VALUE;
 			}
 			final boolean done = gameTurnTick >= boltLifetimeEndTick;

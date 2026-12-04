@@ -18,12 +18,10 @@ public class ABCallbackGetStoredFloatByKey extends ABFloatCallback {
 	public Float callback(final CSimulation game, final CUnit caster, final Map<String, Object> localStore,
 			final int castId) {
 		if ((this.instanceValue == null) || this.instanceValue.callback(game, caster, localStore, castId)) {
-			return (Float) localStore.get(ABLocalStoreKeys
-					.combineUserInstanceKey(this.key.callback(game, caster, localStore, castId), castId));
+			return ABLocalStoreKeys.storedFloat(localStore.get(ABLocalStoreKeys.combineUserInstanceKey(this.key.callback(game, caster, localStore, castId), castId)));
 		}
 		else {
-			return (Float) localStore
-					.get(ABLocalStoreKeys.combineUserKey(this.key.callback(game, caster, localStore, castId), castId));
+			return ABLocalStoreKeys.storedFloat(localStore.get(ABLocalStoreKeys.combineUserKey(this.key.callback(game, caster, localStore, castId), castId)));
 		}
 	}
 

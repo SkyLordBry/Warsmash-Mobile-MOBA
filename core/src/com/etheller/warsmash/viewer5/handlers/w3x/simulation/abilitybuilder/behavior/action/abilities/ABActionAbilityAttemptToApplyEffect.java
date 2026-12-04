@@ -42,11 +42,10 @@ public class ABActionAbilityAttemptToApplyEffect implements ABSingleAction {
 		if (theAbility instanceof AbilityBuilderActiveAbility) {
 			AbilityBuilderActiveAbility active = ((AbilityBuilderActiveAbility) theAbility);
 			int orderId = active.getBaseOrderId();
-			final BooleanAbilityActivationReceiver activationReceiver = BooleanAbilityActivationReceiver.INSTANCE.reset();
+			final BooleanAbilityActivationReceiver activationReceiver = new BooleanAbilityActivationReceiver();
 			active.checkCanUse(game, theCaster, theOrderingPlayerIndex, orderId, false, activationReceiver);
 			if (activationReceiver.isOk()) {
-				final BooleanAbilityTargetCheckReceiver<CWidget> booleanTargetReceiver = BooleanAbilityTargetCheckReceiver
-						.<CWidget>getInstance().reset();
+				final BooleanAbilityTargetCheckReceiver<CWidget> booleanTargetReceiver = new BooleanAbilityTargetCheckReceiver<CWidget>();
 				active.checkCanTarget(game, theCaster, theOrderingPlayerIndex, orderId,
 						Boolean.TRUE.equals(
 								localStore.get(ABLocalStoreKeys.combineKey(ABLocalStoreKeys.ISAUTOCAST, castId))),

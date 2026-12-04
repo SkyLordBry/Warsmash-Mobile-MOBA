@@ -1,7 +1,6 @@
 package com.etheller.warsmash.viewer5.handlers.w3x.simulation;
 
 import java.util.ArrayList;
-import java.util.Iterator;
 import java.util.List;
 import com.etheller.interpreter.ast.scope.GlobalScope;
 import com.etheller.interpreter.ast.scope.TriggerExecutionScope;
@@ -94,6 +93,23 @@ final class CUnitUpdate {
 		}
 	}
 
+	/** Fires the enter and leave events a unit has waiting. */
+	static void deliverRegionEvents(final CUnit self, final CSimulation game) {
+		if ((self.pendingRegionEvents == null) || self.pendingRegionEvents.isEmpty()) {
+			return;
+		}
+		final List<PendingRegionEvent> events = self.pendingRegionEvents;
+		self.pendingRegionEvents = null;
+		for (final PendingRegionEvent event : events) {
+			if (event.enter) {
+				game.getRegionManager().onUnitEnterRegion(self, event.region, event.triggers);
+			}
+			else {
+				game.getRegionManager().onUnitLeaveRegion(self, event.region);
+			}
+		}
+	}
+
 	/**
 	 * Updates one tick of simulation logic and return true if it's time to remove
 	 * this unit from the game.
@@ -114,16 +130,7 @@ final class CUnitUpdate {
 		}
 		updateDrawnFacing(self, CTimer.currentTime(game));
 		if ((self.pendingRegionEvents != null) && !self.pendingRegionEvents.isEmpty()) {
-			final List<PendingRegionEvent> events = self.pendingRegionEvents;
-			self.pendingRegionEvents = null;
-			for (final PendingRegionEvent event : events) {
-				if (event.enter) {
-					game.getRegionManager().onUnitEnterRegion(self, event.region);
-				}
-				else {
-					game.getRegionManager().onUnitLeaveRegion(self, event.region);
-				}
-			}
+			deliverRegionEvents(self, game);
 		}
 		// Mana regeneration and stat changes write the fields directly; they reach the state events here. Measured: the
 		// original writes a dying unit's life once more a moment after its death.
@@ -147,10 +154,15 @@ final class CUnitUpdate {
 			CUnitAggro.updatePost(self, game);
 		}
 		if (self.isDead()) {
+			for (int i = self.abilities.size() - 1; i >= 0; i--) {
+				if (i < self.abilities.size()) {
+					self.abilities.get(i).onTickWhileDead(game, self);
+				}
+			}
 			if (!self.death.falseDeath) {
 				final int gameTurnTick = game.getGameTurnTick();
 				if (!self.death.corpse) {
-					if ((self.placement.collisionRectangle != null) && !self.death.freshCorpse) {
+					if ((self.placement.collisionRectangle != null) && !CWorldCollision.isInDeadTrees(self)) {
 						// Moved this here because doing it on "kill" was able to happen in some cases
 						// while also iterating over the units that are in the collision system, and
 						// then it hit the "writing while iterating" problem.
@@ -159,6 +171,9 @@ final class CUnitUpdate {
 						// its death animation, so the corpse can be used from the moment of death.
 						if (self.isRaisable() && self.isDecays() && !self.unitType.isHero() && !self.isHidden()) {
 							self.death.freshCorpse = true;
+							game.getWorldCollision().addUnit(self);
+						}
+						else if (!self.isHidden()) {
 							game.getWorldCollision().addUnit(self);
 						}
 					}
@@ -170,7 +185,9 @@ final class CUnitUpdate {
 							// start final phase immediately for "cant raise" case
 						}
 						if (!self.unitType.isHero()) {
-							if (!self.isDecays()) {
+							// Measured: a building raised on top of another (the Haunted Gold Mine) leaves no ruin;
+							// it is gone when its death animation ends, where other buildings decay.
+							if (!self.isDecays() || self.unitType.isCanBeBuiltOnThem()) {
 								// if we dont raise AND dont decay, then now that death anim is over
 								// we just delete the unit
 								return true;
@@ -241,15 +258,18 @@ final class CUnitUpdate {
 						} else {
 							popoutWorker(self, game);
 						}
-						final Iterator<CAbility> abilityIterator = self.abilities.iterator();
-						while (abilityIterator.hasNext()) {
-							final CAbility ability = abilityIterator.next();
+						CAbility buildInProgress = null;
+						for (final CAbility ability : self.abilities) {
 							if (ability instanceof CAbilityBuildInProgress) {
-								abilityIterator.remove();
+								buildInProgress = ability;
 							} else {
 								ability.setDisabled(false, CAbilityDisableType.CONSTRUCTION);
 								ability.setIconShowing(true);
 							}
+						}
+						if (buildInProgress != null) {
+							// Through the unit, so its handle is freed and the command card hears of it.
+							self.remove(game, buildInProgress);
 						}
 						self.checkDisabledAbilities(game, false);
 						final CPlayer player = game.getPlayer(self.playerIndex);
@@ -395,6 +415,8 @@ final class CUnitUpdate {
 									self.production.rallyPoint.visit(UseAbilityOnTargetByIdVisitor.INSTANCE.reset(game,
 											revivingHero, revivingHero.playerIndex, rallyOrderId));
 								}
+								revivingHero.fireHeroReviveEvents(game, JassGameEventsWar3.EVENT_UNIT_HERO_REVIVE_FINISH,
+										JassGameEventsWar3.EVENT_PLAYER_HERO_REVIVE_FINISH);
 								CUnitProduction.shiftBuildQueue(self, game, 0);
 								CUnitProduction.fireBuildQueueStartEvents(self, game);
 								self.stateNotifier.queueChanged();
@@ -473,12 +495,17 @@ final class CUnitUpdate {
 					if (!self.hidden && game.castsSpellsByItself(self.playerIndex)) {
 						self.tryCreepCast(game);
 					}
-					// Autocast spells (Heal, Slow, Spell Steal) are also cast in the middle of a fight, not only
-					// by idle units.
-					if ((self.orders.currentBehavior instanceof CBehaviorAttack) && self.auto.autoCast
-							&& (self.autocastAbility != null)
-							&& ((game.getGameTurnTick() % CUnitAcquisition.AUTOCAST_COMBAT_SCAN_TICKS) == 0)) {
-						self.autoAcquireAutocastTargets(game, self.movement.moveDisabled);
+					// Autocast spells (Heal, Slow) are also cast in the middle of a fight, not only by idle units. Spell
+					// Steal is not when the unit was only called into the fight by a neighbour.
+					if (self.orders.currentBehavior instanceof CBehaviorAttack) {
+						if (self.auto.autoCast && (self.autocastAbility != null)
+								&& (self.autocastAbility.autocastsWhenCalledIntoFight() || !self.aggro.fightFromHelpCall)
+								&& ((game.getGameTurnTick() % CUnitAcquisition.AUTOCAST_COMBAT_SCAN_TICKS) == 0)) {
+							self.autoAcquireAutocastTargets(game, self.movement.moveDisabled);
+						}
+					}
+					else {
+						self.aggro.fightFromHelpCall = false;
 					}
 					if (self.orders.currentBehavior != null) {
 						final CUnit target = self.orders.currentBehavior.visit(BehaviorTargetUnitVisitor.INSTANCE);

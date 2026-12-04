@@ -66,7 +66,6 @@ final class Gui {
 	boolean justPressed;
 	boolean justReleased;
 	boolean rightReleased;
-	boolean doubleClicked;
 	boolean mouseDown;
 	int wheel;
 	private Object pressedId;
@@ -184,7 +183,6 @@ final class Gui {
 		this.justPressed = false;
 		this.justReleased = false;
 		this.rightReleased = false;
-		this.doubleClicked = false;
 		this.wheel = 0;
 		this.typed.setLength(0);
 		this.keys.clear();
@@ -420,8 +418,15 @@ final class Gui {
 		return (clip == null) || inside(this.mouseX, this.mouseY, clip[0], clip[1], clip[2], clip[3]);
 	}
 
+	/**
+	 * The tooltip of the place the mouse is over. A place without a control has no hover of its own, so the tip names
+	 * it, which is also what restarts the wait when the mouse moves to another such place.
+	 */
 	void tip(final String text) {
 		this.tooltip = text;
+		if ((text != null) && (this.hoverId == null)) {
+			this.hoverId = text;
+		}
 	}
 
 	// ---------------------------------------------------------------- clipping
@@ -634,8 +639,12 @@ final class Gui {
 	}
 
 	private BitmapFont sized(final float size) {
+		return sized(size, null);
+	}
+
+	private BitmapFont sized(final float size, final String text) {
 		final int pixels = Math.max(6, Math.round(size * this.b.scale));
-		final BitmapFont font = this.art.font(pixels, this.bold);
+		final BitmapFont font = this.art.font(pixels, this.bold, text);
 		font.getData().setScale(1f / this.b.scale);
 		return font;
 	}
@@ -652,13 +661,7 @@ final class Gui {
 		final List<SmallCaps.Run> runs = SmallCaps.runs(GlueText.plain(value));
 		final float smaller = size * SmallCaps.SCALE;
 		final float[] widths = new float[runs.size()];
-		float total = 0;
-		for (int i = 0; i < widths.length; i++) {
-			// A bar on both sides keeps the spaces at the ends of a run, which a laid out line drops.
-			final float at = runs.get(i).small ? smaller : size;
-			widths[i] = width('|' + runs.get(i).text + '|', at) - (2 * width("|", at));
-			total += widths[i];
-		}
+		final float total = smallCapsWidths(runs, size, widths);
 		final float lift = (sized(size).getCapHeight() - sized(smaller).getCapHeight()) / 2;
 		float left = align == Align.center ? x + ((w - total) / 2) : align == Align.right ? (x + w) - total : x;
 		for (int i = 0; i < widths.length; i++) {
@@ -668,9 +671,46 @@ final class Gui {
 		}
 	}
 
+	/** The width of a text in small capitals in design pixels; each run's own width goes in the array. */
+	private float smallCapsWidths(final List<SmallCaps.Run> runs, final float size, final float[] widths) {
+		final float smaller = size * SmallCaps.SCALE;
+		float total = 0;
+		for (int i = 0; i < widths.length; i++) {
+			final float at = runs.get(i).small ? smaller : size;
+			widths[i] = runWidth(runs.get(i).text, at);
+			total += widths[i];
+		}
+		return total;
+	}
+
+	/**
+	 * The width of a run with the spaces at its ends, which a laid out line drops. The letters are measured as they
+	 * stand, not between signs, which the font kerns against them.
+	 */
+	private float runWidth(final String run, final float size) {
+		int start = 0;
+		int end = run.length();
+		while ((start < end) && (run.charAt(start) == ' ')) {
+			start++;
+		}
+		while ((end > start) && (run.charAt(end - 1) == ' ')) {
+			end--;
+		}
+		final int spaces = run.length() - (end - start);
+		final float space = spaces == 0 ? 0 : width("I I", size) - (2 * width("I", size));
+		return (end > start ? width(run.substring(start, end), size) : 0) + (spaces * space);
+	}
+
+	/** The width of a text set in small capitals. */
+	float smallCapsWidth(final String value, final float size) {
+		final List<SmallCaps.Run> runs = SmallCaps.runs(GlueText.plain(value));
+		return smallCapsWidths(runs, size, new float[runs.size()]);
+	}
+
 	/** The width of a text in design pixels. */
 	float width(final String text, final float size) {
-		this.layout.setText(sized(size), GlueText.plain(text));
+		final String plain = GlueText.plain(text);
+		this.layout.setText(sized(size, plain), plain);
 		return this.layout.width;
 	}
 
@@ -683,8 +723,8 @@ final class Gui {
 		if ((value == null) || value.isEmpty()) {
 			return false;
 		}
-		final BitmapFont font = sized(size);
 		final String plain = GlueText.plain(value);
+		final BitmapFont font = sized(size, plain);
 		this.layout.setText(font, plain);
 		final boolean cut = this.layout.width > (w + 0.5f);
 		final float top = y + ((h - font.getCapHeight()) / 2) - (font.getAscent() * 0.15f);
@@ -755,9 +795,9 @@ final class Gui {
 		if ((value == null) || value.isEmpty()) {
 			return;
 		}
-		final BitmapFont font = sized(size);
-		pushClip(x - size, y, w + (2 * size), h);
 		final String plain = GlueText.plain(value);
+		final BitmapFont font = sized(size, plain);
+		pushClip(x - size, y, w + (2 * size), h);
 		font.setColor(0, 0, 0, 0.9f);
 		final float shadow = Math.max(1 / this.b.scale, size * 0.06f);
 		font.draw(this.batch, plain, x + shadow, y + shadow, w, align, true);
@@ -1317,8 +1357,15 @@ final class Gui {
 	private void drawTooltip(final String text) {
 		final float size = this.b.tablet ? 30 : 22;
 		final float pad = size * 0.5f;
-		final float w = Math.min(this.b.width * 0.5f, width(text, size) + (2 * pad));
-		final float h = size * 1.8f;
+		// A tip of several lines, such as what each gesture of a control scheme does, keeps one line per line.
+		final String[] lines = text.split("\n");
+		float widest = 0;
+		for (final String line : lines) {
+			widest = Math.max(widest, width(line, size));
+		}
+		final float lineH = size * 1.4f;
+		final float w = Math.min(this.b.width * 0.75f, widest + (2 * pad));
+		final float h = lines.length == 1 ? size * 1.8f : (lines.length * lineH) + (2 * pad);
 		float x = this.mouseX + (size * 0.8f);
 		float y = this.mouseY + (size * 1.2f);
 		if ((x + w) > this.b.width) {
@@ -1329,6 +1376,12 @@ final class Gui {
 		}
 		fill(x, y, w, h, 0xF0000000);
 		outline(x, y, w, h, 2, this.palette.line | 0xFF000000);
-		text(text, x + pad, y, w - (2 * pad), h, size, this.palette.text, Align.left);
+		if (lines.length == 1) {
+			text(text, x + pad, y, w - (2 * pad), h, size, this.palette.text, Align.left);
+			return;
+		}
+		for (int i = 0; i < lines.length; i++) {
+			text(lines[i], x + pad, y + pad + (i * lineH), w - (2 * pad), lineH, size, this.palette.text, Align.left);
+		}
 	}
 }

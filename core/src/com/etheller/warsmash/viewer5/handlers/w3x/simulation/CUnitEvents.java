@@ -81,7 +81,7 @@ final class CUnitEvents {
 			game.spellEffectEvent(self, ability);
 			final CUnit targetUnit = (target == null) ? null : target.visit(AbilityTargetVisitor.UNIT);
 			if (targetUnit != null) {
-				targetUnit.onSpellEffect(game, self);
+				targetUnit.onSpellEffect(game, self, ability);
 			}
 		}
 		if (target == null) {
@@ -221,15 +221,34 @@ final class CUnitEvents {
 	}
 
 	static void firePickUpItemEvents(final CUnit self, final CSimulation game, final CItem item) {
+		firePickUpItemEvents(self, game, item, null);
+	}
+
+	static void firePickUpItemEvents(final CUnit self, final CSimulation game, final CItem item,
+			final CItem absorbingItem) {
 		final List<CWidgetEvent> eventList = self.getEventList(JassGameEventsWar3.EVENT_UNIT_PICKUP_ITEM);
 		if (eventList != null) {
 			for (int i = eventList.size() - 1; i >= 0; i--) {
 				CWidgetEvent event = eventList.get(i);
 				event.fire(self, CommonTriggerExecutionScope.unitPickupItemScope(
-						JassGameEventsWar3.EVENT_UNIT_PICKUP_ITEM, event.getTrigger(), self, item));
+						JassGameEventsWar3.EVENT_UNIT_PICKUP_ITEM, event.getTrigger(), self, item, absorbingItem));
 			}
 		}
-		game.getPlayer(self.playerIndex).firePickUpItemEvents(self, item, game);
+		game.getPlayer(self.playerIndex).firePickUpItemEvents(self, item, game, absorbingItem);
+	}
+
+	static void fireStackItemEvents(final CUnit self, final CSimulation game, final CItem source, final CItem target,
+			final int targetPreviousCharges) {
+		final List<CWidgetEvent> eventList = self.getEventList(JassGameEventsWar3.EVENT_UNIT_STACK_ITEM);
+		if (eventList != null) {
+			for (int i = eventList.size() - 1; i >= 0; i--) {
+				final CWidgetEvent event = eventList.get(i);
+				event.fire(self, CommonTriggerExecutionScope.unitStackItemScope(
+						JassGameEventsWar3.EVENT_UNIT_STACK_ITEM, event.getTrigger(), self, source, target,
+						targetPreviousCharges));
+			}
+		}
+		game.getPlayer(self.playerIndex).fireStackItemEvents(self, source, target, targetPreviousCharges);
 	}
 
 	static void fireUseItemEvents(final CUnit self, final CSimulation game, final CItem item) {
@@ -254,7 +273,44 @@ final class CUnitEvents {
 		game.getPlayer(self.playerIndex).fireItemEvents(self, item, playerEvent);
 	}
 
+	/**
+	 * Measured on 1.29: while the order events of an order run, that order is the unit's current order, for a
+	 * structure's train, research, upgrade or cancel order too.
+	 */
 	static void fireOrderEvents(final CUnit self, final CSimulation game, final COrderNoTarget order) {
+		final int previousOrderId = self.getEventOrderId();
+		self.setEventOrderId(order.getOrderId());
+		try {
+			fireNoTargetOrderEvents(self, game, order);
+		}
+		finally {
+			self.setEventOrderId(previousOrderId);
+		}
+	}
+
+	static void fireOrderEvents(final CUnit self, final CSimulation game, final COrderTargetPoint order) {
+		final int previousOrderId = self.getEventOrderId();
+		self.setEventOrderId(order.getOrderId());
+		try {
+			firePointOrderEvents(self, game, order);
+		}
+		finally {
+			self.setEventOrderId(previousOrderId);
+		}
+	}
+
+	static void fireOrderEvents(final CUnit self, final CSimulation game, final COrderTargetWidget order) {
+		final int previousOrderId = self.getEventOrderId();
+		self.setEventOrderId(order.getOrderId());
+		try {
+			fireTargetOrderEvents(self, game, order);
+		}
+		finally {
+			self.setEventOrderId(previousOrderId);
+		}
+	}
+
+	private static void fireNoTargetOrderEvents(final CUnit self, final CSimulation game, final COrderNoTarget order) {
 		final List<CWidgetEvent> eventList = self.getEventList(JassGameEventsWar3.EVENT_UNIT_ISSUED_ORDER);
 		if (eventList != null) {
 			for (int i = eventList.size() - 1; i >= 0; i--) {
@@ -266,7 +322,7 @@ final class CUnitEvents {
 		game.getPlayer(self.playerIndex).fireOrderEvents(self, game, order);
 	}
 
-	static void fireOrderEvents(final CUnit self, final CSimulation game, final COrderTargetPoint order) {
+	private static void firePointOrderEvents(final CUnit self, final CSimulation game, final COrderTargetPoint order) {
 		final List<CWidgetEvent> eventList = self.getEventList(JassGameEventsWar3.EVENT_UNIT_ISSUED_POINT_ORDER);
 		if (eventList != null) {
 			final AbilityPointTarget target = order.getTarget(game);
@@ -281,7 +337,7 @@ final class CUnitEvents {
 		game.getPlayer(self.playerIndex).fireOrderEvents(self, game, order);
 	}
 
-	static void fireOrderEvents(final CUnit self, final CSimulation game, final COrderTargetWidget order) {
+	private static void fireTargetOrderEvents(final CUnit self, final CSimulation game, final COrderTargetWidget order) {
 		final List<CWidgetEvent> eventList = self.getEventList(JassGameEventsWar3.EVENT_UNIT_ISSUED_TARGET_ORDER);
 		if (eventList != null) {
 			final CWidget target = order.getTarget(game);
@@ -351,30 +407,34 @@ final class CUnitEvents {
 	}
 
 	static void fireHeroLevelEvents(final CUnit self, final CSimulation game) {
+		final CPlayer player = game.getPlayer(self.playerIndex);
+		// Measured on 1.29: the player's level triggers run before the hero's own.
+		player.fireHeroLevelEvents(self);
 		final List<CWidgetEvent> eventList = self.getEventList(JassGameEventsWar3.EVENT_UNIT_HERO_LEVEL);
 		if (eventList != null) {
 			for (int i = eventList.size() - 1; i >= 0; i--) {
 				final CWidgetEvent event = eventList.get(i);
-				event.fire(self, CommonTriggerExecutionScope.playerHeroRevivableScope(
-						JassGameEventsWar3.EVENT_UNIT_HERO_LEVEL, event.getTrigger(), self));
+				event.fire(self, CommonTriggerExecutionScope.heroLevelScope(JassGameEventsWar3.EVENT_UNIT_HERO_LEVEL,
+						event.getTrigger(), self, player));
 			}
 		}
-		game.getPlayer(self.playerIndex).fireHeroLevelEvents(self);
 	}
 
 	static void fireHeroSkillEvents(final CUnit self, final CSimulation game, final War3ID skill, final int skillLevel) {
+		final CPlayer player = game.getPlayer(self.playerIndex);
+		// Measured on 1.29: the player's skill triggers run before the hero's own.
+		player.firePlayerUnitEvents(self,
+				(eventType, trigger, unit) -> CommonTriggerExecutionScope.heroSkillScope(eventType, trigger, unit,
+						skill.getValue(), skillLevel, player),
+				JassGameEventsWar3.EVENT_PLAYER_HERO_SKILL);
 		final List<CWidgetEvent> eventList = self.getEventList(JassGameEventsWar3.EVENT_UNIT_HERO_SKILL);
 		if (eventList != null) {
 			for (int i = eventList.size() - 1; i >= 0; i--) {
 				final CWidgetEvent event = eventList.get(i);
 				event.fire(self, CommonTriggerExecutionScope.heroSkillScope(JassGameEventsWar3.EVENT_UNIT_HERO_SKILL,
-						event.getTrigger(), self, skill.getValue(), skillLevel));
+						event.getTrigger(), self, skill.getValue(), skillLevel, player));
 			}
 		}
-		game.getPlayer(self.playerIndex).firePlayerUnitEvents(self,
-				(eventType, trigger, unit) -> CommonTriggerExecutionScope.heroSkillScope(eventType, trigger, unit,
-						skill.getValue(), skillLevel),
-				JassGameEventsWar3.EVENT_PLAYER_HERO_SKILL);
 	}
 
 	static void fireLoadedEvents(final CUnit self, final CSimulation game, final CUnit transport) {
@@ -429,6 +489,41 @@ final class CUnitEvents {
 			for (final CWidgetEvent event : new ArrayList<>(eventList)) {
 				event.fire(self, CommonTriggerExecutionScope.unitResearchFinishScope(unitEventType,
 						event.getTrigger(), self, researched, player));
+			}
+		}
+	}
+
+	/**
+	 * Measured on 1.29: the revive events of a hero run the player's triggers first, then the hero's own, and see the
+	 * hero as the triggering and the reviving unit.
+	 */
+	static void fireHeroReviveEvents(final CUnit hero, final CSimulation game,
+			final JassGameEventsWar3 unitEventType, final JassGameEventsWar3 playerEventType) {
+		final CPlayer player = game.getPlayer(hero.playerIndex);
+		player.firePlayerUnitEvents(hero, (eventType, trigger, unit) -> CommonTriggerExecutionScope
+				.heroReviveScope(eventType, trigger, unit, player), playerEventType);
+		final List<CWidgetEvent> eventList = hero.getEventList(unitEventType);
+		if (eventList != null) {
+			for (final CWidgetEvent event : new ArrayList<>(eventList)) {
+				event.fire(hero, CommonTriggerExecutionScope.heroReviveScope(unitEventType, event.getTrigger(), hero,
+						player));
+			}
+		}
+	}
+
+	/**
+	 * Measured on 1.29: a dead hero becomes revivable when its death animation is over; the player's triggers run
+	 * first, then the hero's own.
+	 */
+	static void fireHeroRevivableEvents(final CUnit hero, final CSimulation game) {
+		final CPlayer player = game.getPlayer(hero.playerIndex);
+		player.firePlayerUnitEvents(hero, (eventType, trigger, unit) -> CommonTriggerExecutionScope
+				.heroRevivableScope(eventType, trigger, unit, player), JassGameEventsWar3.EVENT_PLAYER_HERO_REVIVABLE);
+		final List<CWidgetEvent> eventList = hero.getEventList(JassGameEventsWar3.EVENT_UNIT_HERO_REVIVABLE);
+		if (eventList != null) {
+			for (final CWidgetEvent event : new ArrayList<>(eventList)) {
+				event.fire(hero, CommonTriggerExecutionScope.heroRevivableScope(
+						JassGameEventsWar3.EVENT_UNIT_HERO_REVIVABLE, event.getTrigger(), hero, player));
 			}
 		}
 	}

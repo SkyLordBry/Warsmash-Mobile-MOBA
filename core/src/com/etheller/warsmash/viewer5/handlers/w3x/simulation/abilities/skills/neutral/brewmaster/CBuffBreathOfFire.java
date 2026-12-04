@@ -11,7 +11,7 @@ import com.etheller.warsmash.viewer5.handlers.w3x.simulation.trigger.enumtypes.C
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.trigger.enumtypes.CWeaponSoundTypeJass;
 
 /**
- * Burning from Breath of Fire: damage per second while the buff lasts.
+ * Burning from Breath of Fire (or the chill of Breath of Frost): damage per second while the buff lasts.
  */
 public class CBuffBreathOfFire extends CBuffTimed {
 	private static final CSpellDamageFlags DAMAGE_FLAGS = new CSpellDamageFlags();
@@ -19,19 +19,26 @@ public class CBuffBreathOfFire extends CBuffTimed {
 
 	private final CUnit source;
 	private final float damagePerSecond;
+	private final CDamageType damageType;
 	private int nextBurnTick;
 	private int burnsLeft;
 
 	public CBuffBreathOfFire(final int handleId, final War3ID alias, final float duration, final CUnit source,
 			final float damagePerSecond) {
+		this(handleId, alias, duration, source, damagePerSecond, CDamageType.FIRE);
+	}
+
+	public CBuffBreathOfFire(final int handleId, final War3ID alias, final float duration, final CUnit source,
+			final float damagePerSecond, final CDamageType damageType) {
 		super(handleId, alias, alias, duration);
 		this.source = source;
 		this.damagePerSecond = damagePerSecond;
+		this.damageType = damageType;
 	}
 
 	@Override
 	protected void onBuffAdd(final CSimulation game, final CUnit unit) {
-		// 1.29 burns on the first tick after ignition and then once per second, one burn per second of duration
+		// 1.29 burns on the first tick after ignition and then once per second, one burn per second of duration;
 		this.nextBurnTick = game.getGameTurnTick();
 		this.burnsLeft = Math.max(1, StrictMath.round(getDurationMax() / BURN_INTERVAL));
 	}
@@ -45,7 +52,7 @@ public class CBuffBreathOfFire extends CBuffTimed {
 		if ((this.burnsLeft > 0) && (game.getGameTurnTick() >= this.nextBurnTick)) {
 			this.nextBurnTick += ticks(BURN_INTERVAL);
 			this.burnsLeft--;
-			unit.damage(game, this.source, DAMAGE_FLAGS, CAttackType.SPELLS, CDamageType.FIRE,
+			unit.damage(game, this.source, DAMAGE_FLAGS, CAttackType.SPELLS, this.damageType,
 					CWeaponSoundTypeJass.WHOKNOWS.name(), this.damagePerSecond * BURN_INTERVAL);
 			if (unit.isDead()) {
 				return;

@@ -17,6 +17,7 @@ import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CUnit;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CUnitTypeRequirement;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CWidget;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CItem;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.ScriptFieldOverlay;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.CAbilityCategory;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.generic.AbstractGenericSingleIconNoSmartActiveAbility;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.targeting.AbilityTarget;
@@ -50,7 +51,8 @@ public abstract class CAbilitySpellBase extends AbstractGenericSingleIconNoSmart
 	}
 
 	@Override
-	public final void populate(final GameObject worldEditorAbility, final int level) {
+	public final void populate(final GameObject abilityData, final int level) {
+		final GameObject worldEditorAbility = ScriptFieldOverlay.of(this, abilityData);
 		this.manaCost = worldEditorAbility.getFieldAsInteger(AbilityFields.MANA_COST + level, 0);
 		this.castRange = worldEditorAbility.getFieldAsFloat(AbilityFields.CAST_RANGE + level, 0);
 		this.cooldown = worldEditorAbility.getFieldAsFloat(AbilityFields.COOLDOWN + level, 0);
@@ -59,7 +61,7 @@ public abstract class CAbilitySpellBase extends AbstractGenericSingleIconNoSmart
 
 		this.targetsAllowed = CTargetType
 				.parseTargetTypeSet(worldEditorAbility.getFieldAsList(AbilityFields.TARGETS_ALLOWED + level));
-		if ((requiredLevel < 6) && !isPhysical() && !isUniversal()) {
+		if ((requiredLevel < 6) && !isPhysical() && !isUniversal() && isResistedByMagicImmunity()) {
 			this.targetsAllowed.add(CTargetType.NON_MAGIC_IMMUNE);
 		}
 		if (isPhysical() && !isUniversal()) {
@@ -198,7 +200,7 @@ public abstract class CAbilitySpellBase extends AbstractGenericSingleIconNoSmart
 		}
 		final float cooldownRemaining = getCooldownRemaining(game, unit);
 		if (cooldownRemaining > 0) {
-			final float cooldownLengthDisplay = unit.getCooldownLengthDisplayTicks(game, getCode())
+			final float cooldownLengthDisplay = unit.getCooldownLengthDisplayTicks(game, getCooldownKey())
 					* WarsmashConstants.SIMULATION_STEP_TIME;
 			receiver.cooldownNotYetReady(cooldownRemaining, cooldownLengthDisplay);
 		}
@@ -241,7 +243,15 @@ public abstract class CAbilitySpellBase extends AbstractGenericSingleIconNoSmart
 	}
 
 	public float getCooldownRemaining(final CSimulation game, final CUnit caster) {
-		return getCooldownRemaining(game, caster, getCode());
+		return getCooldownRemaining(game, caster, getCooldownKey());
+	}
+
+	/**
+	 * What the cooldown of the ability runs under: its own id, so abilities made from the same code each keep their own
+	 * (measured on 1.29); an item's ability runs under the code it is made from, which the items of a kind share.
+	 */
+	public War3ID getCooldownKey() {
+		return (this.item != null) ? getCode() : getAlias();
 	}
 
 	public static float getCooldownRemaining(final CSimulation game, final CUnit caster, final War3ID code) {
@@ -300,9 +310,22 @@ public abstract class CAbilitySpellBase extends AbstractGenericSingleIconNoSmart
 		return false;
 	}
 
+	/**
+	 * Whether the cast may begin once the caster is in range and facing the target: a spell that finds nothing to work
+	 * on (Force of Nature without a tree in its area) ends the order at that moment, before any mana or cooldown.
+	 */
+	public boolean canBeginCast(final CSimulation game, final CUnit caster, final AbilityTarget target) {
+		return true;
+	}
+
 	@Override
 	public boolean isUniversal() {
 		return false;
+	}
+
+	/** Whether a magic-immune unit refuses this spell as a target (most spells below level 6). */
+	protected boolean isResistedByMagicImmunity() {
+		return true;
 	}
 
 	@Override

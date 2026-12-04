@@ -73,7 +73,7 @@ public final class CAbilityUpgrade extends AbstractCAbility {
 								receiver.useOk();
 							}
 							else {
-								receiver.activationCheckFailed(CommandStringErrorKeys.NOT_ENOUGH_FOOD);
+								receiver.activationCheckFailed(player.getFoodErrorKey(foodNeeded));
 							}
 						}
 						else {

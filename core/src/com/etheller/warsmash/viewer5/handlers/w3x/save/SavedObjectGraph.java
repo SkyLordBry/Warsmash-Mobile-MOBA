@@ -12,6 +12,7 @@ import java.io.IOException;
 import java.io.ObjectInputStream;
 import java.io.ObjectOutputStream;
 import java.io.Serializable;
+import java.io.UncheckedIOException;
 import java.lang.reflect.Array;
 import java.lang.reflect.Field;
 import java.lang.reflect.Modifier;
@@ -35,7 +36,11 @@ import java.util.Map;
 import java.util.Set;
 import java.util.TreeMap;
 import java.util.TreeSet;
+import java.util.concurrent.BlockingQueue;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.LinkedBlockingQueue;
+import java.util.concurrent.TimeUnit;
+import java.util.zip.GZIPOutputStream;
 
 /**
  * Writes and reads a whole graph of game objects by their fields, so that the hundreds of ability, buff and behavior
@@ -65,6 +70,12 @@ public final class SavedObjectGraph {
 	private static final byte KIND_BYTE_BUFFER = 13;
 
 	private static final int DROPPED = -1;
+	/** Counts a damaged or forged file may not exceed, so that it fails as damaged instead of exhausting memory. */
+	private static final int MAX_OBJECTS = 1 << 26;
+	private static final int MAX_ARRAY = 1 << 26;
+	private static final int MAX_CLASSES = 1 << 20;
+	private static final int MAX_FIELDS = 1 << 16;
+	private static final int READ_CHUNK = 1 << 20;
 
 	private static final Map<Class<?>, List<Field>> FIELDS = new HashMap<>();
 	// What writing a class's fields needs, resolved once: the field array and a width code per field.
@@ -96,9 +107,16 @@ public final class SavedObjectGraph {
 		Object resolveExternal(String name);
 
 		void reportDropped(Class<?> holder, String field, Object object);
+
+		/**
+		 * An in-place object's save lacked these fields: they still hold what the new game gave them, which may not
+		 * fit the state the save puts back.
+		 */
+		default void inPlaceFieldsMissing(final Object object, final Set<String> fieldNames) {
+		}
 	}
 
-	private static List<Field> fieldsOf(final Class<?> type) {
+	static List<Field> fieldsOf(final Class<?> type) {
 		List<Field> fields = FIELDS.get(type);
 		if (fields == null) {
 			fields = new ArrayList<>();
@@ -173,7 +191,7 @@ public final class SavedObjectGraph {
 	public static final class Writer {
 		private final Rules rules;
 		private final DataOutput bodies;
-		private final ByteArrayOutputStream tableBytes = new Bytes(1 << 16);
+		private final Bytes tableBytes = new Bytes(1 << 16);
 		private final DataOutputStream table = new DataOutputStream(this.tableBytes);
 		private final IdentityIds ids = new IdentityIds(lastObjectCount);
 		private final Set<Object> external = Collections.newSetFromMap(new IdentityHashMap<>());
@@ -198,8 +216,16 @@ public final class SavedObjectGraph {
 
 		/** Goes after the bodies; a reader needs it first, so the caller stores it where it can be found. */
 		public byte[] finishTable() throws IOException {
+			return finishTableBytes().toByteArray();
+		}
+
+		/**
+		 * Like {@link #finishTable()}, without the copies of a table that runs to megabytes; the writer's own table
+		 * moves into the result, so this is to be called once.
+		 */
+		public Bytes finishTableBytes() throws IOException {
 			this.table.flush();
-			final ByteArrayOutputStream result = new ByteArrayOutputStream();
+			final Bytes result = new Bytes(1 << 16);
 			final DataOutputStream out = new DataOutputStream(result);
 			out.writeInt(this.nextId);
 			out.writeInt(this.classIds.size());
@@ -219,8 +245,9 @@ public final class SavedObjectGraph {
 					out.writeUTF(fieldKey(field));
 				}
 			}
-			out.write(this.tableBytes.toByteArray());
-			return result.toByteArray();
+			out.flush();
+			result.take(this.tableBytes);
+			return result;
 		}
 
 		public int objectCount() {
@@ -663,6 +690,115 @@ public final class SavedObjectGraph {
 	}
 
 	/**
+	 * Compresses the chunks of a {@link Bytes} on a thread of its own while they are still being written, so that the
+	 * save never holds more than a few chunks of what it writes. Chunks are handed back and forth, so the memory is a
+	 * fixed number of them whatever the size of the save.
+	 */
+	public static final class GzipPipe implements Bytes.Sink {
+		private static final int CHUNK = 1 << 18;
+		private static final int CHUNKS = 5;
+		private static final Chunk END = new Chunk(null, 0);
+
+		private static final class Chunk {
+			private final byte[] data;
+			private final int length;
+
+			private Chunk(final byte[] data, final int length) {
+				this.data = data;
+				this.length = length;
+			}
+		}
+
+		private final Bytes compressed = new Bytes(1 << 16);
+		private final BlockingQueue<Chunk> full = new LinkedBlockingQueue<>();
+		private final BlockingQueue<byte[]> free = new LinkedBlockingQueue<>();
+		private final Thread worker = new Thread(this::compress, "Save compression");
+		private volatile Throwable failure;
+		private int created;
+		private boolean over;
+
+		public GzipPipe() {
+			this.worker.setDaemon(true);
+			this.worker.start();
+		}
+
+		private void compress() {
+			try (GZIPOutputStream out = new GZIPOutputStream(this.compressed, 1 << 16)) {
+				while (true) {
+					final Chunk chunk = this.full.take();
+					if (chunk == END) {
+						break;
+					}
+					out.write(chunk.data, 0, chunk.length);
+					this.free.add(chunk.data);
+				}
+			}
+			catch (final Throwable t) {
+				this.failure = t;
+			}
+		}
+
+		private void check() throws IOException {
+			final Throwable t = this.failure;
+			if (t != null) {
+				throw new IOException("Compressing the save failed", t);
+			}
+		}
+
+		@Override
+		public byte[] next(final byte[] chunk, final int length) throws IOException {
+			if (chunk != null) {
+				this.full.add(new Chunk(chunk, length));
+			}
+			byte[] empty = this.free.poll();
+			if (empty != null) {
+				return empty;
+			}
+			if (this.created < CHUNKS) {
+				this.created++;
+				return new byte[CHUNK];
+			}
+			try {
+				while ((empty = this.free.poll(50, TimeUnit.MILLISECONDS)) == null) {
+					check();
+				}
+			}
+			catch (final InterruptedException e) {
+				Thread.currentThread().interrupt();
+				throw new IOException("Interrupted while saving", e);
+			}
+			return empty;
+		}
+
+		@Override
+		public void last(final byte[] chunk, final int length) throws IOException {
+			this.full.add(new Chunk(chunk, length));
+		}
+
+		/** The compressed bytes, once everything written has been taken in. */
+		public Bytes finish() throws IOException {
+			this.full.add(END);
+			try {
+				this.worker.join();
+			}
+			catch (final InterruptedException e) {
+				Thread.currentThread().interrupt();
+				throw new IOException("Interrupted while saving", e);
+			}
+			check();
+			this.over = true;
+			return this.compressed;
+		}
+
+		/** Stops the thread when the save is given up halfway; harmless after {@link #finish()}. */
+		public void abort() {
+			if (!this.over) {
+				this.worker.interrupt();
+			}
+		}
+	}
+
+	/**
 	 * Data output over {@link Bytes} that stores each value straight into its array; the bytes are those of
 	 * {@link DataOutputStream}, without a call per byte.
 	 */
@@ -757,52 +893,203 @@ public final class SavedObjectGraph {
 
 	/**
 	 * A byte buffer without the locking of {@link ByteArrayOutputStream}, which costs more than the copy itself when
-	 * a save writes millions of single values into it from one thread.
+	 * a save writes millions of single values into it from one thread. The bytes are kept in chunks: a buffer that
+	 * doubles in one array needs the old and the new array at once, which on a phone with a large map is more than
+	 * the heap has left.
 	 */
 	public static final class Bytes extends ByteArrayOutputStream {
+		private static final int MAX_CHUNK = 1 << 20;
+		private byte[][] chunks = new byte[8][];
+		// How much of each chunk is used: a value is never split between chunks, so a chunk can end short.
+		private int[] used = new int[8];
+		private int chunkCount;
+		private byte[] current;
+		private int position;
+		private int total;
+		private int nextSize;
+		private Sink sink;
+
+		/** Takes the chunks of a {@link Bytes} that does not keep them; see {@link Bytes#streamTo}. */
+		public interface Sink {
+			/** Takes a full chunk (null at the start) and gives the next empty one. */
+			byte[] next(byte[] full, int length) throws IOException;
+
+			void last(byte[] full, int length) throws IOException;
+		}
+
 		public Bytes(final int size) {
-			super(size);
+			super(1);
+			this.nextSize = Math.max(16, Math.min(size, MAX_CHUNK));
+		}
+
+		/**
+		 * From now on a chunk goes to the sink when it is full instead of being kept; the sink is also what hands out
+		 * the chunks, and a value written never needs more than eight bytes of one. Only for an empty buffer.
+		 */
+		void streamTo(final Sink sink) {
+			if (this.total != 0) {
+				throw new IllegalStateException("Streaming starts with an empty buffer");
+			}
+			this.sink = sink;
+		}
+
+		void finishStream() throws IOException {
+			if ((this.sink != null) && (this.current != null)) {
+				this.sink.last(this.current, this.position);
+				this.current = null;
+			}
 		}
 
 		private void grow(final int needed) {
-			if ((this.count + needed) > this.buf.length) {
-				this.buf = Arrays.copyOf(this.buf, Math.max(this.buf.length << 1, this.count + needed));
+			if ((this.current != null) && ((this.position + needed) <= this.current.length)) {
+				return;
 			}
+			if (this.sink != null) {
+				try {
+					this.current = this.sink.next(this.current, this.position);
+				}
+				catch (final IOException e) {
+					throw new UncheckedIOException(e);
+				}
+				this.position = 0;
+				return;
+			}
+			if (this.current != null) {
+				this.used[this.chunkCount - 1] = this.position;
+			}
+			if (this.chunkCount == this.chunks.length) {
+				this.chunks = Arrays.copyOf(this.chunks, this.chunkCount << 1);
+				this.used = Arrays.copyOf(this.used, this.chunkCount << 1);
+			}
+			this.current = new byte[Math.max(this.nextSize, needed)];
+			this.nextSize = Math.min(this.nextSize << 1, MAX_CHUNK);
+			this.chunks[this.chunkCount++] = this.current;
+			this.position = 0;
 		}
 
 		void put1(final int v) {
 			grow(1);
-			this.buf[this.count++] = (byte) v;
+			this.current[this.position++] = (byte) v;
+			this.total++;
 		}
 
 		void put2(final int v) {
 			grow(2);
-			this.buf[this.count++] = (byte) (v >>> 8);
-			this.buf[this.count++] = (byte) v;
+			final byte[] b = this.current;
+			int c = this.position;
+			b[c++] = (byte) (v >>> 8);
+			b[c++] = (byte) v;
+			this.position = c;
+			this.total += 2;
 		}
 
 		void put4(final int v) {
 			grow(4);
-			final byte[] b = this.buf;
-			int c = this.count;
+			final byte[] b = this.current;
+			int c = this.position;
 			b[c++] = (byte) (v >>> 24);
 			b[c++] = (byte) (v >>> 16);
 			b[c++] = (byte) (v >>> 8);
 			b[c++] = (byte) v;
-			this.count = c;
+			this.position = c;
+			this.total += 4;
 		}
 
 		@Override
 		public void write(final int b) {
-			grow(1);
-			this.buf[this.count++] = (byte) b;
+			put1(b);
 		}
 
 		@Override
 		public void write(final byte[] b, final int off, final int len) {
-			grow(len);
-			System.arraycopy(b, off, this.buf, this.count, len);
-			this.count += len;
+			int from = off;
+			int left = len;
+			while (left > 0) {
+				if ((this.current == null) || (this.position == this.current.length)) {
+					grow(1);
+				}
+				final int count = Math.min(left, this.current.length - this.position);
+				System.arraycopy(b, from, this.current, this.position, count);
+				this.position += count;
+				from += count;
+				left -= count;
+			}
+			this.total += len;
+		}
+
+		@Override
+		public int size() {
+			return this.total;
+		}
+
+		@Override
+		public void reset() {
+			this.chunks = new byte[8][];
+			this.used = new int[8];
+			this.chunkCount = 0;
+			this.current = null;
+			this.position = 0;
+			this.total = 0;
+		}
+
+		@Override
+		public void writeTo(final java.io.OutputStream out) throws IOException {
+			for (int i = 0; i < this.chunkCount; i++) {
+				out.write(this.chunks[i], 0, i == (this.chunkCount - 1) ? this.position : this.used[i]);
+			}
+		}
+
+		/** Moves the contents of the other buffer to the end of this one, which leaves it empty. */
+		void take(final Bytes other) {
+			if (this.current != null) {
+				this.used[this.chunkCount - 1] = this.position;
+			}
+			if (other.current != null) {
+				other.used[other.chunkCount - 1] = other.position;
+			}
+			for (int i = 0; i < other.chunkCount; i++) {
+				if (this.chunkCount == this.chunks.length) {
+					this.chunks = Arrays.copyOf(this.chunks, this.chunkCount << 1);
+					this.used = Arrays.copyOf(this.used, this.chunkCount << 1);
+				}
+				this.chunks[this.chunkCount] = other.chunks[i];
+				this.used[this.chunkCount] = other.used[i];
+				this.chunkCount++;
+			}
+			this.total += other.total;
+			// Nothing is written into the last chunk taken, but it is read up to its used part.
+			this.current = null;
+			this.position = this.chunkCount == 0 ? 0 : this.used[this.chunkCount - 1];
+			other.reset();
+		}
+
+		/**
+		 * Writes the contents like {@link #writeTo}, and lets go of each chunk once it is written, so that a buffer
+		 * being compressed does not stay whole while the compressed bytes grow. The buffer is empty afterwards.
+		 */
+		void writeToAndRelease(final java.io.OutputStream out) throws IOException {
+			for (int i = 0; i < this.chunkCount; i++) {
+				out.write(this.chunks[i], 0, i == (this.chunkCount - 1) ? this.position : this.used[i]);
+				this.chunks[i] = null;
+			}
+			reset();
+		}
+
+		@Override
+		public byte[] toByteArray() {
+			final byte[] all = new byte[this.total];
+			int at = 0;
+			for (int i = 0; i < this.chunkCount; i++) {
+				final int length = i == (this.chunkCount - 1) ? this.position : this.used[i];
+				System.arraycopy(this.chunks[i], 0, all, at, length);
+				at += length;
+			}
+			return all;
+		}
+
+		@Override
+		public String toString() {
+			return new String(toByteArray(), java.nio.charset.StandardCharsets.ISO_8859_1);
 		}
 	}
 
@@ -823,7 +1110,7 @@ public final class SavedObjectGraph {
 	}
 
 	private static Object javaDeserialize(final byte[] bytes) throws IOException {
-		try (ObjectInputStream in = new ObjectInputStream(new ByteArrayInputStream(bytes))) {
+		try (ObjectInputStream in = new SavedClassNames.Stream(new ByteArrayInputStream(bytes))) {
 			return in.readObject();
 		}
 		catch (final ClassNotFoundException exc) {
@@ -901,7 +1188,7 @@ public final class SavedObjectGraph {
 		final int classCount = in.readInt();
 		for (int i = 0; i < classCount; i++) {
 			final String name = in.readUTF();
-			final String[] fieldKeys = new String[in.readInt()];
+			final String[] fieldKeys = new String[boundedCount(in.readInt(), MAX_FIELDS)];
 			for (int j = 0; j < fieldKeys.length; j++) {
 				fieldKeys[j] = in.readUTF();
 			}
@@ -936,31 +1223,110 @@ public final class SavedObjectGraph {
 
 		public Reader(final Rules rules, final byte[] tableBytes, final DataInputStream bodies,
 				final int formatVersion) throws IOException {
+			this(rules, tableBytes, bodies, formatVersion, false);
+		}
+
+		/**
+		 * A reader that reads nothing of the objects yet: {@link #advance} does it in slices, a loading screen can
+		 * draw between.
+		 */
+		public static Reader incremental(final Rules rules, final byte[] tableBytes, final DataInputStream bodies,
+				final int formatVersion) throws IOException {
+			return new Reader(rules, tableBytes, bodies, formatVersion, true);
+		}
+
+		private DataInputStream tableIn;
+		private int nextAllocated = 1;
+		private int nextBody = 1;
+		private int rootId;
+		private boolean finishing;
+		private boolean rootRead;
+
+		private Reader(final Rules rules, final byte[] tableBytes, final DataInputStream bodies,
+				final int formatVersion, final boolean sliced) throws IOException {
 			this.rules = rules;
 			this.bodies = bodies;
-			readTable(new DataInputStream(new ByteArrayInputStream(tableBytes)), formatVersion);
+			this.tableIn = new DataInputStream(new ByteArrayInputStream(tableBytes));
+			readTable(this.tableIn, formatVersion);
+			if (!sliced) {
+				allocateSome(Long.MAX_VALUE);
+			}
+		}
+
+		private boolean allocateSome(final long end) throws IOException {
+			while (this.nextAllocated < this.objects.length) {
+				final int id = this.nextAllocated++;
+				final byte kind = this.tableIn.readByte();
+				this.kinds[id] = kind;
+				this.objects[id] = allocate(id, kind, this.tableIn);
+				if (((id & 31) == 0) && (System.nanoTime() >= end)) {
+					return false;
+				}
+			}
+			return true;
+		}
+
+		/**
+		 * Allocates the objects of the table, reads their bodies, in the order {@link #readRoot} does, for about
+		 * the time given, and when they are all read their deferred fills.
+		 *
+		 * @return whether the root is read
+		 */
+		public boolean advance(final long budgetNanos) throws IOException {
+			final long end = budgetNanos == Long.MAX_VALUE ? Long.MAX_VALUE : System.nanoTime() + budgetNanos;
+			if (!allocateSome(end)) {
+				return false;
+			}
+			if (this.nextBody == 1) {
+				this.rootId = this.bodies.readInt();
+			}
+			while (this.nextBody < this.objects.length) {
+				final int id = this.nextBody++;
+				readBody(id);
+				if (((id & 31) == 0) && (System.nanoTime() >= end)) {
+					return false;
+				}
+			}
+			if (!this.finishing) {
+				// What the bodies deferred is a slice of its own: its size is not known.
+				this.finishing = true;
+				if (budgetNanos != Long.MAX_VALUE) {
+					return false;
+				}
+			}
+			for (final Runnable fill : this.deferred) {
+				fill.run();
+			}
+			for (final Runnable hook : this.addedFieldHooks) {
+				hook.run();
+			}
+			this.rootRead = true;
+			return true;
+		}
+
+		/** The root of the objects {@link #advance} has read. */
+		public Object root() {
+			if (!this.rootRead) {
+				throw new IllegalStateException("The objects are not read");
+			}
+			return this.objects[this.rootId];
 		}
 
 		private void readTable(final DataInputStream in, final int formatVersion) throws IOException {
-			final int count = in.readInt();
+			final int count = boundedCount(in.readInt(), MAX_OBJECTS);
 			this.objects = new Object[count];
 			this.kinds = new byte[count];
 			this.classOfObject = new int[count];
-			final int classCount = in.readInt();
+			final int classCount = boundedCount(in.readInt(), MAX_CLASSES);
 			this.classes = new ClassInfo[classCount];
 			for (int i = 0; i < classCount; i++) {
 				final String name = in.readUTF();
-				final int fieldCount = in.readInt();
+				final int fieldCount = boundedCount(in.readInt(), MAX_FIELDS);
 				final String[] fieldNames = new String[fieldCount];
 				for (int j = 0; j < fieldCount; j++) {
 					fieldNames[j] = in.readUTF();
 				}
 				this.classes[i] = newClassInfo(name, fieldNames, formatVersion);
-			}
-			for (int id = 1; id < count; id++) {
-				final byte kind = in.readByte();
-				this.kinds[id] = kind;
-				this.objects[id] = allocate(id, kind, in);
 			}
 		}
 
@@ -971,9 +1337,7 @@ public final class SavedObjectGraph {
 					final Object external = this.rules.resolveExternal(in.readUTF());
 					return external;
 				case KIND_STRING:
-					final byte[] utf = new byte[in.readInt()];
-					in.readFully(utf);
-					return new String(utf, "UTF-8");
+					return new String(readBytes(in), "UTF-8");
 				case KIND_BOX:
 					return readBox(in);
 				case KIND_ENUM: {
@@ -985,7 +1349,8 @@ public final class SavedObjectGraph {
 				case KIND_ARRAY: {
 					final int classId = in.readInt();
 					this.classOfObject[id] = classId;
-					return Array.newInstance(this.classes[classId].type().getComponentType(), in.readInt());
+					return Array.newInstance(this.classes[classId].type().getComponentType(),
+							boundedCount(in.readInt(), MAX_ARRAY));
 				}
 				case KIND_LIST:
 				case KIND_HASH_COLLECTION:
@@ -998,11 +1363,10 @@ public final class SavedObjectGraph {
 				case KIND_BYTE_BUFFER: {
 					final boolean direct = in.readBoolean();
 					final boolean littleEndian = in.readBoolean();
-					final int capacity = in.readInt();
+					final int capacity = boundedCount(in.readInt(), MAX_ARRAY);
 					final int position = in.readInt();
 					final int limit = in.readInt();
-					final byte[] bytes = new byte[capacity];
-					in.readFully(bytes);
+					final byte[] bytes = readBytes(in, capacity);
 					final ByteBuffer buffer = direct ? ByteBuffer.allocateDirect(capacity) : ByteBuffer.allocate(capacity);
 					buffer.order(littleEndian ? ByteOrder.LITTLE_ENDIAN : ByteOrder.BIG_ENDIAN);
 					buffer.put(bytes);
@@ -1011,9 +1375,7 @@ public final class SavedObjectGraph {
 					return buffer;
 				}
 				case KIND_SERIALIZED: {
-					final byte[] bytes = new byte[in.readInt()];
-					in.readFully(bytes);
-					return javaDeserialize(bytes);
+					return javaDeserialize(readBytes(in));
 				}
 				case KIND_OBJECT: {
 					final int classId = in.readInt();
@@ -1036,9 +1398,7 @@ public final class SavedObjectGraph {
 				final Class keyType = classForName(in.readUTF());
 				return map ? new EnumMap(keyType) : EnumSet.noneOf(keyType);
 			}
-			final byte[] bytes = new byte[in.readInt()];
-			in.readFully(bytes);
-			return javaDeserialize(bytes);
+			return javaDeserialize(readBytes(in));
 		}
 
 		@SuppressWarnings({ "unchecked", "rawtypes" })
@@ -1071,17 +1431,9 @@ public final class SavedObjectGraph {
 		}
 
 		public Object readRoot() throws IOException {
-			final int rootId = this.bodies.readInt();
-			for (int id = 1; id < this.objects.length; id++) {
-				readBody(id);
+			while (!advance(Long.MAX_VALUE)) {
 			}
-			for (final Runnable fill : this.deferred) {
-				fill.run();
-			}
-			for (final Runnable hook : this.addedFieldHooks) {
-				hook.run();
-			}
-			return this.objects[rootId];
+			return root();
 		}
 
 		/** The objects of a type the save itself held (not the loading game's own, found by name). */
@@ -1101,7 +1453,11 @@ public final class SavedObjectGraph {
 			switch (this.kinds[id]) {
 			case KIND_EXTERNAL:
 				if (this.bodies.readBoolean()) {
-					readFields(object, classInfoOf(object));
+					final ClassInfo info = classInfoOf(object);
+					readFields(object, info);
+					if (!info.addedFieldNames().isEmpty()) {
+						this.rules.inPlaceFieldsMissing(object, Collections.unmodifiableSet(info.addedFieldNames));
+					}
 				}
 				break;
 			case KIND_ARRAY:
@@ -1109,7 +1465,7 @@ public final class SavedObjectGraph {
 				break;
 			case KIND_LIST: {
 				final Collection list = (Collection) object;
-				final int size = this.bodies.readInt();
+				final int size = boundedCount(this.bodies.readInt(), MAX_ARRAY);
 				for (int i = 0; i < size; i++) {
 					list.add(this.objects[this.bodies.readInt()]);
 				}
@@ -1148,7 +1504,7 @@ public final class SavedObjectGraph {
 		}
 
 		private void readCollectionContents(final Collection collection) throws IOException {
-			final int[] elements = new int[this.bodies.readInt()];
+			final int[] elements = new int[boundedCount(this.bodies.readInt(), MAX_ARRAY)];
 			for (int i = 0; i < elements.length; i++) {
 				elements[i] = this.bodies.readInt();
 			}
@@ -1160,7 +1516,7 @@ public final class SavedObjectGraph {
 		}
 
 		private void readMapContents(final Map map) throws IOException {
-			final int[] entries = new int[this.bodies.readInt() * 2];
+			final int[] entries = new int[boundedCount(this.bodies.readInt(), MAX_ARRAY) * 2];
 			for (int i = 0; i < entries.length; i++) {
 				entries[i] = this.bodies.readInt();
 			}
@@ -1192,8 +1548,11 @@ public final class SavedObjectGraph {
 					final Object object = components[i] == null ? holder : component(holder, components[i]);
 					if (type == int.class) {
 						final int value = this.bodies.readInt();
-						if (field != null) {
+						if ((field != null) && (field.getType() == int.class)) {
 							field.setInt(object, value);
+						}
+						else if (field != null) {
+							setIntegral(field, object, value);
 						}
 					}
 					else if (type == float.class) {
@@ -1210,8 +1569,11 @@ public final class SavedObjectGraph {
 					}
 					else if (type == long.class) {
 						final long value = this.bodies.readLong();
-						if (field != null) {
+						if ((field != null) && (field.getType() == long.class)) {
 							field.setLong(object, value);
+						}
+						else if (field != null) {
+							setIntegral(field, object, value);
 						}
 					}
 					else if (type == double.class) {
@@ -1222,32 +1584,63 @@ public final class SavedObjectGraph {
 					}
 					else if (type == short.class) {
 						final short value = this.bodies.readShort();
-						if (field != null) {
+						if ((field != null) && (field.getType() == short.class)) {
 							field.setShort(object, value);
+						}
+						else if (field != null) {
+							setIntegral(field, object, value);
 						}
 					}
 					else if (type == byte.class) {
 						final byte value = this.bodies.readByte();
-						if (field != null) {
+						if ((field != null) && (field.getType() == byte.class)) {
 							field.setByte(object, value);
+						}
+						else if (field != null) {
+							setIntegral(field, object, value);
 						}
 					}
 					else if (type == char.class) {
 						final char value = this.bodies.readChar();
-						if (field != null) {
+						if ((field != null) && (field.getType() == char.class)) {
 							field.setChar(object, value);
+						}
+						else if (field != null) {
+							setIntegral(field, object, value);
 						}
 					}
 					else {
 						final int id = this.bodies.readInt();
 						if ((id != DROPPED) && (field != null)) {
-							field.set(object, this.objects[id]);
+							final Object value = this.objects[id];
+							if ((value != null) && field.getType().isArray()
+									&& field.getType().getComponentType().isPrimitive()
+									&& (value.getClass() != field.getType())) {
+								// The array's values may be read after this field; it is copied once they are in.
+								this.deferred.add(0, () -> setConvertedArray(field, object, value));
+							}
+							else {
+								field.set(object, value);
+							}
 						}
 					}
 				}
 			}
 			catch (final IllegalAccessException | IllegalArgumentException exc) {
 				throw new IOException("Reading " + info.name, exc);
+			}
+		}
+
+		private static void setConvertedArray(final Field field, final Object holder, final Object saved) {
+			final Object converted = convertIntegralArray(saved, field.getType());
+			if (converted == null) {
+				throw new IllegalStateException(field + " cannot hold the saved values");
+			}
+			try {
+				field.set(holder, converted);
+			}
+			catch (final IllegalAccessException exc) {
+				throw new IllegalStateException(exc);
 			}
 		}
 
@@ -1327,9 +1720,40 @@ public final class SavedObjectGraph {
 		}
 	}
 
+	private static int boundedCount(final int count, final int max) throws IOException {
+		if ((count < 0) || (count > max)) {
+			throw new IOException("A saved count of " + count + " is out of range");
+		}
+		return count;
+	}
+
+	private static byte[] readBytes(final DataInputStream in) throws IOException {
+		return readBytes(in, boundedCount(in.readInt(), Integer.MAX_VALUE - 8));
+	}
+
+	/** Reads a counted block in pieces, so a count the file cannot back runs out of data before it takes the memory. */
+	private static byte[] readBytes(final DataInputStream in, final int length) throws IOException {
+		if (length <= READ_CHUNK) {
+			final byte[] bytes = new byte[length];
+			in.readFully(bytes);
+			return bytes;
+		}
+		final ByteArrayOutputStream out = new ByteArrayOutputStream(READ_CHUNK);
+		final byte[] piece = new byte[READ_CHUNK];
+		for (int left = length; left > 0;) {
+			final int size = Math.min(left, READ_CHUNK);
+			in.readFully(piece, 0, size);
+			out.write(piece, 0, size);
+			left -= size;
+		}
+		return out.toByteArray();
+	}
+
 	private static Class<?> classForName(final String name) throws IOException {
+		final String current = currentClassName(name);
+		SavedClassNames.require(current);
 		try {
-			return Class.forName(currentClassName(name), false, SavedObjectGraph.class.getClassLoader());
+			return Class.forName(current, false, SavedObjectGraph.class.getClassLoader());
 		}
 		catch (final ClassNotFoundException exc) {
 			throw new IOException("This engine has no class " + name, exc);
@@ -1376,8 +1800,10 @@ public final class SavedObjectGraph {
 					final String declaringClass = field.getDeclaringClass().getName();
 					current.put(declaringClass + "#" + field.getName(), field);
 					final SavedFormerly formerly = field.getAnnotation(SavedFormerly.class);
-					if (formerly != null) {
-						for (final String formerName : formerly.value()) {
+					final String[] formerNames = formerly != null ? formerly.value()
+							: FORMER_FIELD_NAMES.get(declaringClass + "#" + field.getName());
+					if (formerNames != null) {
+						for (final String formerName : formerNames) {
 							byFormerName.put(declaringClass + "#" + formerName, field);
 						}
 					}
@@ -1386,7 +1812,7 @@ public final class SavedObjectGraph {
 				final Class<?>[] storedTypes = new Class<?>[this.fieldKeys.length];
 				final Field[] components = new Field[this.fieldKeys.length];
 				final Set<Field> movedIntoComponents = new HashSet<>();
-				boolean removed = false;
+				boolean removedOwn = false;
 				for (int i = 0; i < this.fieldKeys.length; i++) {
 					final String[] parts = this.fieldKeys[i].split("#", 3);
 					if (parts.length != 3) {
@@ -1414,18 +1840,20 @@ public final class SavedObjectGraph {
 					}
 					final Class<?> primitive = PRIMITIVES.get(parts[2]);
 					if (field == null) {
-						removed = true;
+						removedOwn |= !declaredAbove(type, currentClassName(parts[0]));
 						storedTypes[i] = primitive != null ? primitive : Object.class;
 						continue;
 					}
 					checkTypeFits(field, parts[2], primitive);
 					fields[i] = field;
-					storedTypes[i] = field.getType();
+					storedTypes[i] = primitive != null ? primitive : field.getType();
 				}
 				if (type.isArray() || type.isEnum()) {
 					current.clear();
 				}
-				if ((removed || !current.isEmpty()) && isAnonymous(type)) {
+				// The fields of its superclasses are matched as any class's; only a difference in what the anonymous
+				// class itself holds can mean that its number now names another class.
+				if (isAnonymous(type) && (removedOwn || declaresAny(type, current.values()))) {
 					throw new IOException("The anonymous class " + this.name + " changed since the save");
 				}
 				this.addedFields = current.values().toArray(new Field[0]);
@@ -1478,6 +1906,68 @@ public final class SavedObjectGraph {
 		}
 	}
 
+	private static final Map<String, Class<?>> INTEGRAL_ARRAYS = new HashMap<>();
+	static {
+		for (final Class<?> array : new Class<?>[] { int[].class, long[].class, short[].class, byte[].class,
+				char[].class }) {
+			INTEGRAL_ARRAYS.put(array.getName(), array);
+		}
+	}
+
+	private static boolean isIntegral(final Class<?> type) {
+		return (type == int.class) || (type == long.class) || (type == short.class) || (type == byte.class)
+				|| (type == char.class);
+	}
+
+	/** Whether the whole number fits the primitive type. */
+	private static boolean fits(final Class<?> type, final long value) {
+		return (type == long.class) || ((type == int.class) && (value == (int) value))
+				|| ((type == short.class) && (value == (short) value))
+				|| ((type == byte.class) && (value == (byte) value))
+				|| ((type == char.class) && (value == (char) value));
+	}
+
+	private static Object boxed(final Class<?> type, final long value) {
+		if (type == long.class) {
+			return value;
+		}
+		if (type == int.class) {
+			return (int) value;
+		}
+		if (type == short.class) {
+			return (short) value;
+		}
+		if (type == byte.class) {
+			return (byte) value;
+		}
+		return (char) value;
+	}
+
+	/** A saved whole number put into a field of another width. */
+	static void setIntegral(final Field field, final Object object, final long value)
+			throws IllegalAccessException, IOException {
+		if (!fits(field.getType(), value)) {
+			throw new IOException(field + " cannot hold the saved " + value);
+		}
+		field.set(object, boxed(field.getType(), value));
+	}
+
+	/** A saved array of whole numbers copied into one of the field's width; null when a value does not fit. */
+	static Object convertIntegralArray(final Object saved, final Class<?> type) {
+		final Class<?> component = type.getComponentType();
+		final int length = java.lang.reflect.Array.getLength(saved);
+		final Object converted = java.lang.reflect.Array.newInstance(component, length);
+		for (int i = 0; i < length; i++) {
+			final Object element = java.lang.reflect.Array.get(saved, i);
+			final long value = element instanceof Character ? (Character) element : ((Number) element).longValue();
+			if (!fits(component, value)) {
+				return null;
+			}
+			java.lang.reflect.Array.set(converted, i, boxed(component, value));
+		}
+		return converted;
+	}
+
 	private static final Map<String, Class<?>> PRIMITIVES = new HashMap<>();
 	static {
 		for (final Class<?> primitive : new Class<?>[] { int.class, float.class, boolean.class, long.class, double.class,
@@ -1512,6 +2002,37 @@ public final class SavedObjectGraph {
 				"com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.skills.undead.dreadlord.CAbilityCarrionSwarmDummy");
 		FORMER_CLASS_NAMES.put("com.etheller.warsmash.viewer5.handlers.w3x.simulation.behaviors.test.CBehaviorCarrionSwarmDummy",
 				"com.etheller.warsmash.viewer5.handlers.w3x.simulation.behaviors.skills.undead.dreadlord.CBehaviorCarrionSwarmDummy");
+		FORMER_CLASS_NAMES.put("com.etheller.warsmash.viewer5.handlers.w3x.simulation.region.CRegion$1",
+				"com.etheller.warsmash.viewer5.handlers.w3x.simulation.region.CRegion$EnterRegistration");
+		FORMER_CLASS_NAMES.put("com.etheller.warsmash.viewer5.handlers.w3x.simulation.region.CRegion$2",
+				"com.etheller.warsmash.viewer5.handlers.w3x.simulation.region.CRegion$LeaveRegistration");
+		FORMER_CLASS_NAMES.put("com.etheller.warsmash.viewer5.handlers.w3x.ui.dialog.CScriptDialog$1",
+				"com.etheller.warsmash.viewer5.handlers.w3x.ui.dialog.CScriptDialog$EventRegistration");
+		FORMER_CLASS_NAMES.put("com.etheller.warsmash.viewer5.handlers.w3x.ui.dialog.CScriptDialogButton$1",
+				"com.etheller.warsmash.viewer5.handlers.w3x.ui.dialog.CScriptDialogButton$EventRegistration");
+		FORMER_CLASS_NAMES.put("com.etheller.interpreter.ast.scope.GlobalScope$1",
+				"com.etheller.interpreter.ast.scope.GlobalScope$ScriptVariableRegistration");
+		FORMER_CLASS_NAMES.put("com.etheller.interpreter.ast.scope.GlobalScope$2",
+				"com.etheller.interpreter.ast.scope.GlobalScope$GlobalVariableRegistration");
+		FORMER_CLASS_NAMES.put("com.etheller.interpreter.ast.scope.trigger.RemovableTriggerEvent$1",
+				"com.etheller.interpreter.ast.scope.trigger.RemovableTriggerEvent$DoNothing");
+		// The function value of the JASS instructions was the one class CodeJassValue before code of other languages.
+		FORMER_CLASS_NAMES.put("com.etheller.interpreter.ast.value.CodeJassValue",
+				"com.etheller.interpreter.ast.value.InstructionCodeJassValue");
+	}
+
+	/**
+	 * Earlier names of the fields of classes outside this module, which cannot carry {@link SavedFormerly}: the
+	 * captured values of the anonymous classes they were.
+	 */
+	private static final Map<String, String[]> FORMER_FIELD_NAMES = new HashMap<>();
+	static {
+		final String scriptVariable = "com.etheller.interpreter.ast.scope.GlobalScope$ScriptVariableRegistration#";
+		FORMER_FIELD_NAMES.put(scriptVariable + "named", new String[] { "val$named" });
+		FORMER_FIELD_NAMES.put(scriptVariable + "variableEvent", new String[] { "val$variableEvent" });
+		final String globalVariable = "com.etheller.interpreter.ast.scope.GlobalScope$GlobalVariableRegistration#";
+		FORMER_FIELD_NAMES.put(globalVariable + "assignableGlobal", new String[] { "val$assignableGlobal" });
+		FORMER_FIELD_NAMES.put(globalVariable + "variableEvent", new String[] { "val$variableEvent" });
 	}
 
 	/** For tables that carry no format, as the saves this engine writes. */
@@ -1553,6 +2074,25 @@ public final class SavedObjectGraph {
 
 	private static boolean isAnonymous(final Class<?> type) {
 		return ANONYMOUS_NAME.matcher(type.getName()).matches();
+	}
+
+	/** Whether the saved field's class is one of the type's superclasses, not the type itself or a class it lost. */
+	private static boolean declaredAbove(final Class<?> type, final String declaringClass) {
+		for (Class<?> above = type.getSuperclass(); above != null; above = above.getSuperclass()) {
+			if (above.getName().equals(declaringClass)) {
+				return true;
+			}
+		}
+		return false;
+	}
+
+	private static boolean declaresAny(final Class<?> type, final Collection<Field> fields) {
+		for (final Field field : fields) {
+			if (field.getDeclaringClass() == type) {
+				return true;
+			}
+		}
+		return false;
 	}
 
 	private static final java.util.regex.Pattern ANONYMOUS_NAME = java.util.regex.Pattern.compile(".*\\$\\d+(\\$.*)?");
@@ -1603,11 +2143,17 @@ public final class SavedObjectGraph {
 		if (type.getName().equals(savedTypeName)) {
 			return;
 		}
+		// Whole numbers whose width changed are read as saved and narrowed on the way in, refused if one does not fit.
+		if (INTEGRAL_ARRAYS.containsKey(savedTypeName) ? INTEGRAL_ARRAYS.containsValue(type)
+				: (isIntegral(savedPrimitive) && isIntegral(type))) {
+			return;
+		}
 		if ((savedPrimitive == null) && !type.isPrimitive()) {
 			final Class<?> savedType;
 			try {
-				savedType = Class.forName(currentClassName(savedTypeName), false,
-						SavedObjectGraph.class.getClassLoader());
+				final String currentName = currentClassName(savedTypeName);
+				SavedClassNames.require(currentName);
+				savedType = Class.forName(currentName, false, SavedObjectGraph.class.getClassLoader());
 			}
 			catch (final ClassNotFoundException exc) {
 				throw new IOException("The saved type " + savedTypeName + " of " + field + " is gone", exc);

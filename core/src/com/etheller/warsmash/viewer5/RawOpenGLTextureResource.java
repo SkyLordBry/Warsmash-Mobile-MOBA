@@ -8,7 +8,9 @@ import java.util.Locale;
 import com.badlogic.gdx.graphics.GL20;
 import com.badlogic.gdx.graphics.GL30;
 import com.etheller.warsmash.util.ArgbImage;
+import com.etheller.warsmash.util.DataErrors;
 import com.etheller.warsmash.util.Log;
+import com.etheller.warsmash.util.UploadStaging;
 import com.etheller.warsmash.viewer5.handlers.ResourceHandler;
 import com.etheller.warsmash.viewer5.handlers.blp.CompressedMips;
 import com.etheller.warsmash.viewer5.handlers.blp.MipLevels;
@@ -38,6 +40,23 @@ public abstract class RawOpenGLTextureResource extends Texture {
 	private final int minFilter = GL20.GL_LINEAR;
 	private ByteBuffer data;
 	private long uploadedBytes;
+	private boolean disposed;
+	/** The viewer's frame this texture was last drawn in, or uploaded in. */
+	private int lastUsedFrame;
+	/** Let go to keep the viewer's textures in their budget; read again when it is drawn next. */
+	private boolean evicted;
+	/** Its GL texture is drawn by something that holds the handle itself, so it is never let go. */
+	private boolean handleShared;
+	/** Read again after being let go and not uploaded yet. */
+	private boolean reloading;
+	/** A small level kept while the texture is let go, so that it is drawn blurred instead of not at all. */
+	private byte[] stub;
+	private int stubFormat;
+	private int stubWidth;
+	private int stubHeight;
+	private boolean stubSrgb;
+	/** Textures this small give nothing back when let go. */
+	private static final int STUB_SIZE = 32;
 
 	public RawOpenGLTextureResource(final ModelViewer viewer, final String extension, final PathSolver pathSolver,
 			final String fetchUrl, final ResourceHandler handler) {
@@ -50,22 +69,6 @@ public abstract class RawOpenGLTextureResource extends Texture {
 		gl.glTexParameteri(GL20.GL_TEXTURE_2D, GL20.GL_TEXTURE_MAG_FILTER, this.magFilter);
 	}
 
-	/** Set once the texture is deleted: an upload decoded in the background for it is dropped. */
-	private boolean disposed;
-
-	public boolean isDisposed() {
-		return this.disposed;
-	}
-
-	/**
-	 * One clear pixel, until the texture's own pixels are decoded: an effect or a particle drawn meanwhile shows
-	 * nothing, where a texture without pixels draws black.
-	 */
-	protected void updatePlaceholder() {
-		final ByteBuffer clear = ByteBuffer.allocateDirect(BYTES_PER_PIXEL).order(ByteOrder.nativeOrder());
-		update(1, 1, clear, false);
-	}
-
 	@Override
 	public void dispose() {
 		this.disposed = true;
@@ -76,12 +79,148 @@ public abstract class RawOpenGLTextureResource extends Texture {
 
 	@Override
 	protected void error(final Exception e) {
-		Log.error(e);
+		recordDecodeFailure(this.fetchUrl, e);
+		Log.error("Texture could not be decoded: " + this.fetchUrl, e);
+		showFallback();
+	}
+
+	/** The other format of the same texture, else the neutral value of its kind, in place of the empty texture a failed decode leaves. */
+	private void showFallback() {
+		if (this.disposed || isShadowTexture()) {
+			return;
+		}
+		try {
+			final MipLevels other = TextureFallback.alternate(this.viewer.dataSource, this.fetchUrl,
+					this.viewer.getTextureSizeRule());
+			if (other != null) {
+				update(other, false);
+			}
+			else {
+				update(1, 1, TextureFallback.neutral(TextureFallback.kindOf(this.fetchUrl)), false);
+				setFallback(true);
+			}
+			this.ok = true;
+		}
+		catch (final RuntimeException e) {
+			Log.error("Texture fallback failed: " + this.fetchUrl, e);
+		}
+	}
+
+	/** The file is there but could not be read as an image, which the missing file report does not cover. */
+	static void recordDecodeFailure(final String fetchUrl, final Exception e) {
+		DataErrors.record(DataErrors.BAD_TEXTURE, fetchUrl + " (" + e + ")");
+	}
+
+	/** Records that a texture was left empty without an exception to show for it. */
+	protected final void reportUnreadable(final String reason) {
+		DataErrors.report(DataErrors.BAD_TEXTURE, this.fetchUrl + " (" + reason + ")",
+				"Texture left empty: " + this.fetchUrl + " (" + reason + ")");
+		showFallback();
+	}
+
+	protected final boolean isDisposed() {
+		return this.disposed;
 	}
 
 	@Override
 	public void bind(final int unit) {
 		this.viewer.webGL.bindTexture(this, unit);
+	}
+
+	@Override
+	public void markDrawn() {
+		this.lastUsedFrame = this.viewer.frame;
+		if (this.evicted) {
+			this.evicted = false;
+			this.reloading = true;
+			this.viewer.reloadTexture(this);
+			if (this.stub != null) {
+				// until the levels arrive the stub is drawn, not nothing
+				setPending(false);
+			}
+		}
+	}
+
+	final int getLastUsedFrame() {
+		return this.lastUsedFrame;
+	}
+
+	/** Whether the texture can be let go now: loaded, with nothing else holding its pixels or its GL handle. */
+	final boolean isEvictable() {
+		return !this.disposed && !this.evicted && !this.reloading && !this.handleShared && this.ok && !isPending()
+				&& (this.width > STUB_SIZE || this.height > STUB_SIZE) && (this.uploadedBytes > 0) && (this.data == null) && (this.fetchUrl != null)
+				&& !this.fetchUrl.isEmpty() && !isShadowTexture();
+	}
+
+	/** Gives the texture's GPU memory back; it is read again when it is drawn next. */
+	final void evict() {
+		final GL20 gl = this.viewer.gl;
+		gl.glDeleteTexture(this.handle);
+		this.handle = gl.glGenTexture();
+		gl.glBindTexture(this.target, this.handle);
+		gl.glTexParameteri(GL20.GL_TEXTURE_2D, GL20.GL_TEXTURE_MIN_FILTER, this.minFilter);
+		gl.glTexParameteri(GL20.GL_TEXTURE_2D, GL20.GL_TEXTURE_MAG_FILTER, this.magFilter);
+		this.appliedWrapS = -1;
+		this.appliedWrapT = -1;
+		if (this.stub != null) {
+			final ByteBuffer blocks = ByteBuffer.allocateDirect(this.stub.length).order(ByteOrder.nativeOrder());
+			blocks.put(this.stub).flip();
+			if (this.stubFormat != 0) {
+				gl.glCompressedTexImage2D(GL20.GL_TEXTURE_2D, 0, this.stubFormat, this.stubWidth, this.stubHeight, 0,
+						blocks.remaining(), blocks);
+			}
+			else {
+				gl.glTexImage2D(GL20.GL_TEXTURE_2D, 0, this.stubSrgb ? GL30.GL_SRGB8_ALPHA8 : GL30.GL_RGBA8,
+						this.stubWidth, this.stubHeight, 0, GL20.GL_RGBA, GL20.GL_UNSIGNED_BYTE, blocks);
+			}
+			gl.glTexParameteri(GL20.GL_TEXTURE_2D, GL30.GL_TEXTURE_MAX_LEVEL, 0);
+			countUpload(this.stub.length);
+		}
+		else {
+			countUpload(0);
+			setPending(true);
+		}
+		this.evicted = true;
+	}
+
+	final boolean isEvicted() {
+		return this.evicted;
+	}
+
+	/** Reads a texture that was let go again now, in place of when it is drawn next. */
+	final void restore() {
+		this.evicted = false;
+		this.reloading = true;
+		this.lastUsedFrame = this.viewer.frame;
+		this.viewer.reloadTexture(this, false);
+		// Letting go without a kept stub marked the texture pending, which only a queued load clears; this one was read
+		// at once, so it is ready now and is not left drawn as nothing.
+		if (!this.reloading) {
+			setPending(false);
+		}
+	}
+
+	/** Keeps the largest level of at most {@link #STUB_SIZE} pixels to draw while the texture is let go. */
+	private void keepStub(final int format, final int levelWidth, final int levelHeight,
+			final ByteBuffer pixels, final boolean sRGBFix) {
+		final ByteBuffer copy = pixels.duplicate();
+		if (format == 0) {
+			copy.limit(Math.min(copy.limit(), copy.position() + (levelWidth * levelHeight * BYTES_PER_PIXEL)));
+		}
+		final byte[] bytes = new byte[copy.remaining()];
+		copy.get(bytes);
+		this.stub = bytes;
+		this.stubFormat = format;
+		this.stubWidth = levelWidth;
+		this.stubHeight = levelHeight;
+		this.stubSrgb = sRGBFix;
+	}
+
+	/** The file of a texture that was let go could not be read again: it stays empty, as a missing file does. */
+	final void reloadFailed() {
+		DataErrors.record(DataErrors.BAD_TEXTURE, this.fetchUrl + " (could not be read again)");
+		this.reloading = false;
+		setPending(false);
 	}
 
 	@Override
@@ -115,6 +254,7 @@ public abstract class RawOpenGLTextureResource extends Texture {
 
 	@Override
 	public int getGlHandle() {
+		this.handleShared = true;
 		return this.handle;
 	}
 
@@ -205,17 +345,39 @@ public abstract class RawOpenGLTextureResource extends Texture {
 	 * as they are; a chain that stops before one pixel ends the texture's levels there.
 	 */
 	public void update(final MipLevels levels, final boolean sRGBFix) {
+		final boolean keepsPixels = keepsPixels();
 		if (levels.count() <= 1) {
-			update(levels.getWidth(0), levels.getHeight(0), levels.getRgba(0), sRGBFix);
+			try {
+				update(levels.getWidth(0), levels.getHeight(0),
+						keepsPixels ? levels.getRgba(0) : levels.getRgbaForUpload(0), sRGBFix);
+			}
+			finally {
+				finishUpload(levels, keepsPixels);
+			}
 			return;
 		}
 		final GL20 gl = this.viewer.gl;
-		this.data = keepsPixels() ? levels.getRgba(0) : null;
+		this.data = keepsPixels ? levels.getRgba(0) : null;
 		gl.glBindTexture(GL20.GL_TEXTURE_2D, this.handle);
-		for (int level = 0; level < levels.count(); level++) {
-			gl.glTexImage2D(GL20.GL_TEXTURE_2D, level, sRGBFix ? GL30.GL_SRGB8_ALPHA8 : GL30.GL_RGBA8,
-					levels.getWidth(level), levels.getHeight(level), 0, GL20.GL_RGBA, GL20.GL_UNSIGNED_BYTE,
-					levels.getRgba(level));
+		try {
+			for (int level = 0; level < levels.count(); level++) {
+				gl.glTexImage2D(GL20.GL_TEXTURE_2D, level, sRGBFix ? GL30.GL_SRGB8_ALPHA8 : GL30.GL_RGBA8,
+						levels.getWidth(level), levels.getHeight(level), 0, GL20.GL_RGBA, GL20.GL_UNSIGNED_BYTE,
+						keepsPixels ? levels.getRgba(level) : levels.getRgbaForUpload(level));
+				UploadStaging.done();
+			}
+			if (this.viewer.hasTextureBudget()) {
+				for (int level = 0; level < levels.count(); level++) {
+					if (Math.max(levels.getWidth(level), levels.getHeight(level)) <= STUB_SIZE) {
+						keepStub(0, levels.getWidth(level), levels.getHeight(level),
+								keepsPixels ? levels.getRgba(level) : levels.getRgbaForUpload(level), sRGBFix);
+						break;
+					}
+				}
+			}
+		}
+		finally {
+			finishUpload(levels, keepsPixels);
 		}
 		gl.glTexParameteri(GL20.GL_TEXTURE_2D, GL30.GL_TEXTURE_MAX_LEVEL, levels.count() - 1);
 		gl.glTexParameteri(GL20.GL_TEXTURE_2D, GL20.GL_TEXTURE_MIN_FILTER, GL20.GL_LINEAR_MIPMAP_LINEAR);
@@ -232,10 +394,22 @@ public abstract class RawOpenGLTextureResource extends Texture {
 		final GL20 gl = this.viewer.gl;
 		this.data = null;
 		gl.glBindTexture(GL20.GL_TEXTURE_2D, this.handle);
-		for (int level = 0; level < levels.count(); level++) {
-			final ByteBuffer blocks = levels.getBuffer(level);
-			gl.glCompressedTexImage2D(GL20.GL_TEXTURE_2D, level, levels.getFormat(), levels.getWidth(level),
-					levels.getHeight(level), 0, blocks.remaining(), blocks);
+		try {
+			boolean stubKept = !this.viewer.hasTextureBudget();
+			for (int level = 0; level < levels.count(); level++) {
+				final ByteBuffer view = levels.getView(level);
+				final ByteBuffer blocks = view != null ? view : UploadStaging.of(levels.getBlocks(level));
+				gl.glCompressedTexImage2D(GL20.GL_TEXTURE_2D, level, levels.getFormat(), levels.getWidth(level),
+						levels.getHeight(level), 0, blocks.remaining(), blocks);
+				if (!stubKept && (Math.max(levels.getWidth(level), levels.getHeight(level)) <= STUB_SIZE)) {
+					keepStub(levels.getFormat(), levels.getWidth(level), levels.getHeight(level), blocks, false);
+					stubKept = true;
+				}
+				UploadStaging.done();
+			}
+		}
+		finally {
+			levels.free();
 		}
 		gl.glTexParameteri(GL20.GL_TEXTURE_2D, GL30.GL_TEXTURE_MAX_LEVEL, levels.count() - 1);
 		gl.glTexParameteri(GL20.GL_TEXTURE_2D, GL20.GL_TEXTURE_MIN_FILTER,
@@ -245,9 +419,19 @@ public abstract class RawOpenGLTextureResource extends Texture {
 		countUpload(levels.byteCount());
 	}
 
+	/** The levels are on the GPU now: what was decoded outside the Java heap for them is given back. */
+	private static void finishUpload(final MipLevels levels, final boolean keepsPixels) {
+		UploadStaging.done();
+		if (!keepsPixels) {
+			levels.free();
+		}
+	}
+
 	private void countUpload(final long bytes) {
 		this.viewer.addTextureBytes(bytes - this.uploadedBytes);
 		this.uploadedBytes = bytes;
+		this.reloading = false;
+		this.lastUsedFrame = this.viewer.frame;
 	}
 
 	/**
@@ -267,7 +451,15 @@ public abstract class RawOpenGLTextureResource extends Texture {
 		return this.data;
 	}
 
-	protected boolean keepsPixels() {
+	private boolean keepsPixels() {
+		return isShadowTexture();
+	}
+
+	/**
+	 * The terrain's shadow textures are read pixel by pixel into the shadow map, one pixel for one map cell, so they
+	 * are neither scaled down to the texture size limit nor stored as blocks.
+	 */
+	protected final boolean isShadowTexture() {
 		return (this.fetchUrl != null) && this.fetchUrl.toLowerCase(Locale.ROOT).contains("shadows");
 	}
 

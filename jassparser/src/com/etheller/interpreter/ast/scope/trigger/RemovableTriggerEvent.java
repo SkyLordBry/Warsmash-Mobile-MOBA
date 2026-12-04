@@ -15,10 +15,16 @@ public abstract class RemovableTriggerEvent {
 //	};
 
 	public static RemovableTriggerEvent doNothing(final Trigger trigger) {
-		return new RemovableTriggerEvent(trigger) {
-			@Override
-			public void remove() {
-			}
-		};
+		return new DoNothing(trigger);
+	}
+
+	private static final class DoNothing extends RemovableTriggerEvent {
+		private DoNothing(final Trigger trigger) {
+			super(trigger);
+		}
+
+		@Override
+		public void remove() {
+		}
 	}
 }

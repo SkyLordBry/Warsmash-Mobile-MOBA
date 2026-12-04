@@ -86,7 +86,7 @@ public class CAbilityMonsoon extends CAbilityPointTargetSpellBase {
 				(enumUnit) -> {
 					if (enumUnit.canReach(this.centerX, this.centerY, this.areaOfEffect)
 							&& enumUnit.canBeAreaTargetedBy(simulation, caster, CAreaTargetVisibility.NOT_HIDDEN_GHOST, getTargetsAllowed(),
-									BooleanAbilityTargetCheckReceiver.<CWidget>getInstance().reset())) {
+									new BooleanAbilityTargetCheckReceiver<CWidget>())) {
 						inArea.add(enumUnit);
 					}
 					return false;

@@ -11,6 +11,13 @@ public interface WarsmashBaseUI {
 	void render(SpriteBatch batch, GlyphLayout glyphLayout);
 
 	/**
+	 * Draws the frames over the minimap (the map's own windows, the multiboard), in a layer above the 3D models of the
+	 * console under them.
+	 */
+	default void renderUpper(final SpriteBatch batch, final GlyphLayout glyphLayout) {
+	}
+
+	/**
 	 * Draws the modal dialogs, in a layer above the interface's 3D models.
 	 */
 	default void renderModal(final SpriteBatch batch, final GlyphLayout glyphLayout) {

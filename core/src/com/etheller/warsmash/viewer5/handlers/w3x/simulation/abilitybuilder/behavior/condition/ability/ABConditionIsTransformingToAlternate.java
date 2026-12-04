@@ -11,7 +11,7 @@ public class ABConditionIsTransformingToAlternate extends ABCondition {
 
 	@Override
 	public Boolean callback(CSimulation game, CUnit caster, Map<String, Object> localStore, final int castId) {
-		return (Boolean) localStore.get(ABLocalStoreKeys.TRANSFORMINGTOALT +castId);
+		return Boolean.TRUE.equals(localStore.get(ABLocalStoreKeys.TRANSFORMINGTOALT +castId));
 	}
 
 }

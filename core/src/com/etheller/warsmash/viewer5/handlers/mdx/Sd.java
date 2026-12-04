@@ -1,6 +1,5 @@
 package com.etheller.warsmash.viewer5.handlers.mdx;
 
-import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -13,8 +12,9 @@ public abstract class Sd<TYPE> {
 	public int interpolationType;
 	public War3ID name;
 	public TYPE defval;
-	public SdSequence<TYPE> globalSequence;
-	public List<SdSequence<TYPE>> sequences;
+	/** The keys in each sequence of the model, or in the one global sequence the timeline runs on. */
+	public SdSequence<TYPE> sequences;
+	private boolean global;
 
 	public static final Map<War3ID, Integer> forcedInterpMap = new HashMap<>();
 
@@ -84,6 +84,7 @@ public abstract class Sd<TYPE> {
 
 	}
 
+	@SuppressWarnings("unchecked")
 	public Sd(final MdxModel model, final MdlxTimeline<TYPE> timeline, final SdArrayDescriptor<TYPE> arrayDescriptor) {
 		final List<Long> globalSequences = model.getGlobalSequences();
 		final int globalSequenceId = timeline.getGlobalSequenceId();
@@ -92,8 +93,6 @@ public abstract class Sd<TYPE> {
 		this.model = model;
 		this.name = timeline.getName();
 		this.defval = convertDefaultValue(defVals.get(timeline.getName()));
-		this.globalSequence = null;
-		this.sequences = new ArrayList<>();
 
 		// Allow to force an interpolation type.
 		// The game seems to do this with visibility tracks, where the type is
@@ -102,28 +101,28 @@ public abstract class Sd<TYPE> {
 		// type.
 		this.interpolationType = forcedInterp != null ? forcedInterp : timeline.getInterpolationType().ordinal();
 
-		final SdSequence.SharedKeys shared = SdSequence.sharedKeys(timeline);
-		if ((globalSequenceId != -1) && (globalSequences.size() > 0)) {
-			this.globalSequence = new SdSequence<TYPE>(this, 0, globalSequences.get(globalSequenceId).longValue(),
-					timeline, true, arrayDescriptor, shared);
+		final SdSequence.SharedKeys shared = SdSequence.sharedKeys(model, timeline);
+		// A track naming a global sequence the model does not have plays on the normal sequences.
+		if ((globalSequenceId >= 0) && (globalSequenceId < globalSequences.size())) {
+			this.global = true;
+			this.sequences = new SdSequence<TYPE>(this, new int[1],
+					new int[] { (int) globalSequences.get(globalSequenceId).longValue() }, timeline, true,
+					arrayDescriptor, shared);
 		}
 		else {
-			for (final Sequence sequence : model.getSequences()) {
-				final long[] interval = sequence.getInterval();
-
-				this.sequences.add(new SdSequence<TYPE>(this, interval[0], interval[1], timeline, false,
-						arrayDescriptor, shared));
-			}
+			final int[][] intervals = model.sequenceIntervals();
+			this.sequences = new SdSequence<TYPE>(this, intervals[0], intervals[1], timeline, false, arrayDescriptor,
+					shared);
 		}
 	}
 
 	public int getValue(final TYPE out, final int sequence, final int frame, final int counter) {
-		if (this.globalSequence != null) {
-			return this.globalSequence.getValue(out,
-					this.globalSequence.end == 0 ? 0 : counter % this.globalSequence.end);
+		if (this.global) {
+			final long end = this.sequences.getEnd(0);
+			return this.sequences.getValue(this, out, 0, end == 0 ? 0 : counter % end);
 		}
 		else if ((sequence != -1) && (this.sequences.size() > sequence)) {
-			return this.sequences.get(sequence).getValue(out, frame);
+			return this.sequences.getValue(this, out, sequence, frame);
 		}
 		else {
 			this.copy(out, this.defval);
@@ -133,12 +132,7 @@ public abstract class Sd<TYPE> {
 	}
 
 	public boolean isVariant(final int sequence) {
-		if (this.globalSequence != null) {
-			return !this.globalSequence.constant;
-		}
-		else {
-			return !this.sequences.get(sequence).constant;
-		}
+		return !this.sequences.isConstant(this.global ? 0 : sequence);
 	}
 
 	protected abstract TYPE convertDefaultValue(float[] defaultValue);

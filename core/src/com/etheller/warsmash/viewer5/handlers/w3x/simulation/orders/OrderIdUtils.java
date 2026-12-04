@@ -46,6 +46,38 @@ public class OrderIdUtils {
 		return orderId;
 	}
 
+	/** A name the game has no built-in order id for; the lookup is exact apart from the case, as for the built-in names. */
+	public static boolean isBuiltInName(final String orderString) {
+		return (orderString != null) && stringToOrderId.containsKey(orderString.toLowerCase(Locale.ROOT));
+	}
+
+	/**
+	 * The name of a map's own order (an ability's order string field), or null when the field is empty or holds a
+	 * built-in name. Field values come out of text files and may carry line ends.
+	 */
+	public static String customOrderName(final String fieldValue) {
+		if (fieldValue == null) {
+			return null;
+		}
+		final String name = fieldValue.trim().toLowerCase(Locale.ROOT);
+		if (name.isEmpty() || stringToOrderId.containsKey(name)) {
+			return null;
+		}
+		return name;
+	}
+
+	/**
+	 * The id a map's own order name has in every game, so that an ability can know its id from its data alone. It
+	 * stays above the built-in ids.
+	 */
+	public static int customOrderId(final String customOrderName) {
+		int hash = 0x811C9DC5;
+		for (int i = 0; i < customOrderName.length(); i++) {
+			hash = (hash ^ customOrderName.charAt(i)) * 0x01000193;
+		}
+		return 0x40000000 | (hash & 0x3FFFFFFF);
+	}
+
 	public static String getStringFromOrderId(final Integer orderId) {
 		final String name = orderIdToString.get(orderId);
 		// "_" names are placeholders for ids the game has no string for (1.29 OrderId2String gives null)

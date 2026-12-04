@@ -11,6 +11,7 @@ public final class GameResult {
 	public static final int FORMAT = 2;
 	/** The engine did not tell the campaign (a game that did not get as far, a result of an older format). */
 	public static final int CAMPAIGN_UNKNOWN = -2;
+	private static final int MAX_REASON = 160;
 
 	/**
 	 * victory, defeat, tie, quit (left the game to the menu), exit (closed the program), error (not started) or crash
@@ -20,9 +21,22 @@ public final class GameResult {
 	public String source;
 	/** The campaign the game played was a mission of, by the number scripts know it by. */
 	public int campaign = CAMPAIGN_UNKNOWN;
+	/** The custom campaign (.w3n) the game was a mission of, its file; null for none. */
+	public String customCampaign;
+	/** The map a won game named to go on to, which the launcher starts as the next mission; null for none. */
+	public String nextLevel;
+	/**
+	 * The won game went on to {@link #nextLevel} without a score screen (a cinematic's victory without its dialog):
+	 * the launcher starts that mission at once, as the original loads the next level, with no result page between.
+	 */
+	public boolean straightOn;
 	public String map;
 	public String profile;
 	public String loadFailure;
+	/** Why a game that did not start could not be loaded, as {@link #describeFailure} words it; null when not told. */
+	public String reason;
+	/** Which known cause kept the map from starting; {@link MapIssue#NONE} when none, or when not told. */
+	public MapIssue issue = MapIssue.NONE;
 	/** The race the player played, a random one as it was drawn; 0 when the engine did not tell. */
 	public int race;
 	public long finished;
@@ -50,8 +64,36 @@ public final class GameResult {
 		public int lumberHarvested;
 	}
 
+	private static MapIssue issueNamed(final String name) {
+		try {
+			return name == null ? MapIssue.NONE : MapIssue.valueOf(name);
+		}
+		catch (final IllegalArgumentException e) {
+			return MapIssue.NONE;
+		}
+	}
+
 	public boolean failed() {
 		return "error".equals(this.result) || (this.loadFailure != null);
+	}
+
+	/** The line a failed start is shown with: the map, and under it the reason when the engine gave one. */
+	public String failureText() {
+		final String shown = this.map == null ? "" : this.map;
+		return (this.reason == null) || this.reason.isEmpty() ? shown : shown + "\n" + this.reason;
+	}
+
+	/** The deepest cause of an exception in one short line, such as "NoSuchFileException: Data/data/data.003". */
+	public static String describeFailure(final Throwable failure) {
+		Throwable cause = failure;
+		while ((cause.getCause() != null) && (cause.getCause() != cause)) {
+			cause = cause.getCause();
+		}
+		final String message = cause.getMessage();
+		// A map start refused for a known cause says it in a sentence of its own.
+		final String text = (cause instanceof MapIssueException) && (message != null) ? message
+				: cause.getClass().getSimpleName() + ((message == null) || message.isEmpty() ? "" : ": " + message);
+		return text.length() > MAX_REASON ? text.substring(0, MAX_REASON - 3) + "..." : text;
 	}
 
 	public boolean crashed() {
@@ -77,10 +119,25 @@ public final class GameResult {
 		if (this.campaign != CAMPAIGN_UNKNOWN) {
 			json.addChild("campaign", new JsonValue(this.campaign));
 		}
+		if (this.customCampaign != null) {
+			json.addChild("customCampaign", new JsonValue(this.customCampaign));
+		}
+		if (this.nextLevel != null) {
+			json.addChild("nextLevel", new JsonValue(this.nextLevel));
+		}
+		if (this.straightOn) {
+			json.addChild("straightOn", new JsonValue(true));
+		}
 		json.addChild("map", text(this.map));
 		json.addChild("profile", text(this.profile));
 		if (this.loadFailure != null) {
 			json.addChild("loadFailure", new JsonValue(this.loadFailure));
+		}
+		if ((this.reason != null) && !this.reason.isEmpty()) {
+			json.addChild("reason", new JsonValue(this.reason));
+		}
+		if (this.issue != MapIssue.NONE) {
+			json.addChild("issue", new JsonValue(this.issue.name()));
 		}
 		if (this.race > 0) {
 			json.addChild("race", new JsonValue(this.race));
@@ -128,9 +185,14 @@ public final class GameResult {
 		result.result = json.getString("result", "quit");
 		result.source = json.getString("source", "");
 		result.campaign = json.getInt("campaign", CAMPAIGN_UNKNOWN);
+		result.customCampaign = json.has("customCampaign") ? json.getString("customCampaign", null) : null;
+		result.nextLevel = json.has("nextLevel") ? json.getString("nextLevel", null) : null;
+		result.straightOn = json.getBoolean("straightOn", false);
 		result.map = json.getString("map", "");
 		result.profile = json.getString("profile", "");
 		result.loadFailure = json.has("loadFailure") ? json.getString("loadFailure", null) : null;
+		result.reason = json.has("reason") ? json.getString("reason", null) : null;
+		result.issue = issueNamed(json.getString("issue", null));
 		result.race = json.getInt("race", 0);
 		result.finished = json.getLong("finished", 0);
 		result.mapName = json.getString("mapName", "");

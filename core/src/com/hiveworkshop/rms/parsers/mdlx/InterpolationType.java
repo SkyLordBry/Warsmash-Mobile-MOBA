@@ -12,6 +12,9 @@ public enum InterpolationType {
 	}
 
 	public static InterpolationType getType(final int whichValue) {
+		if ((whichValue < 0) || (whichValue >= VALUES.length)) {
+			throw new IllegalArgumentException("Unknown interpolation type " + whichValue);
+		}
 		return VALUES[whichValue];
 	}
 

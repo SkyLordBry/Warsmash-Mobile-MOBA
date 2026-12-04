@@ -1,10 +1,15 @@
 apply plugin: "com.android.application"
 
 android {
+    // The translations cover the launcher's visible texts; a text left out is shown in English.
+    lint {
+        disable "MissingTranslation"
+    }
     namespace = "com.etheller.warsmash.android"
     compileSdk = 36
     compileSdkMinor = 1
     buildToolsVersion = "36.1.0"
+    ndkVersion = "26.3.11579264"
 
     sourceSets {
         main {
@@ -24,8 +29,19 @@ android {
         applicationId = "com.veigar890.warsmash.moba"
         minSdk = 26
         targetSdk = 36
-        versionCode = 390
-        versionName = "0.3.90"
+        versionCode = 5132
+        versionName = "0.5.132"
+        // The ABIs of the libGDX natives below; the project's own small library is built for the same ones.
+        ndk {
+            abiFilters "armeabi-v7a", "arm64-v8a", "x86_64"
+        }
+    }
+
+    externalNativeBuild {
+        cmake {
+            path = "CMakeLists.txt"
+            version = "3.22.1"
+        }
     }
 
     // Release signing is read from a properties file kept outside the repository; without it the release APK stays unsigned.
@@ -72,7 +88,10 @@ configurations {
 
 dependencies {
     implementation project(":core")
+    implementation project(":lua")
     implementation "com.badlogicgames.gdx:gdx-backend-android:$gdxVersion"
+    // Installs the baseline profile (baseline-prof.txt next to the manifest) for sideloaded APKs, which no store compiles ahead of time.
+    implementation "androidx.profileinstaller:profileinstaller:1.4.1"
     for (abi in ["armeabi-v7a", "arm64-v8a", "x86_64"]) {
         natives "com.badlogicgames.gdx:gdx-platform:$gdxVersion:natives-$abi"
         natives "com.badlogicgames.gdx:gdx-freetype-platform:$gdxVersion:natives-$abi"

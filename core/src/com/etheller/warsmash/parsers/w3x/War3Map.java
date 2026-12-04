@@ -1,24 +1,27 @@
 package com.etheller.warsmash.parsers.w3x;
 
 import java.io.File;
-import java.io.FileInputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.nio.ByteBuffer;
 import java.nio.channels.SeekableByteChannel;
 import java.util.Arrays;
 import java.util.Collection;
+import java.util.Locale;
 import java.util.zip.Checksum;
 
-import org.apache.commons.io.IOUtils;
+import com.etheller.warsmash.util.FileReadChannel;
 import org.apache.commons.compress.utils.SeekableInMemoryByteChannel;
 
 import com.etheller.warsmash.datasources.CompoundDataSource;
 import com.etheller.warsmash.datasources.DataSource;
 import com.etheller.warsmash.datasources.FolderDataSource;
+import com.etheller.warsmash.datasources.GameLanguage;
 import com.etheller.warsmash.datasources.GraphicsSet;
+import com.etheller.warsmash.datasources.IndependentStream;
 import com.etheller.warsmash.datasources.LayeredDataSource;
 import com.etheller.warsmash.datasources.MpqDataSource;
+import com.etheller.warsmash.datasources.SubdirDataSource;
 import com.etheller.warsmash.parsers.w3x.doo.War3MapDoo;
 import com.etheller.warsmash.parsers.w3x.objectdata.Warcraft3MapRuntimeObjectData;
 import com.etheller.warsmash.parsers.w3x.unitsdoo.War3MapUnitsDoo;
@@ -40,7 +43,24 @@ public class War3Map implements DataSource {
 	private CompoundDataSource baseDataSource;
 	private DataSource dataSource;
 	private DataSource internalMpqContentsDataSource;
+	private DataSource mapContentsDataSource;
+	/** The files of the custom campaign the map is a mission of, or null. */
+	private DataSource campaignContentsDataSource;
 	private GraphicsSet graphics = GraphicsSet.CLASSIC;
+	/** A map of a data folder bigger than this is read from its file: held in the heap, a big map is too much on Android. */
+	private static final long IN_MEMORY_LIMIT = 16L << 20;
+
+	/** Reads the archive straight from the file, which keeps none of its contents in the heap. */
+	private static MpqDataSource openFromFile(final File file) throws IOException, MPQException {
+		final FileReadChannel sbc = new FileReadChannel(file);
+		try {
+			return new MpqDataSource(new MPQArchive(sbc), sbc);
+		}
+		catch (final IOException | MPQException | RuntimeException e) {
+			sbc.close();
+			throw e;
+		}
+	}
 
 	public War3Map(final DataSource dataSource, final String mapFileName) {
 		try {
@@ -49,10 +69,22 @@ public class War3Map implements DataSource {
 			// 2.) Setup a Data Source that will read assets
 			// from either the map or the game, giving the map priority.
 
-			SeekableByteChannel sbc;
-			sbc = new SeekableInMemoryByteChannel(dataSource.read(mapFileName).array());
-			this.internalMpqContentsDataSource = new MpqDataSource(new MPQArchive(sbc), sbc);
-			this.baseDataSource = new CompoundDataSource(Arrays.asList(dataSource, this.internalMpqContentsDataSource));
+			// A mission of the custom campaign being played is in the campaign's own archive.
+			final DataSource campaign = War3Campaign.playingContents();
+			this.campaignContentsDataSource = campaign;
+			final DataSource holder = (campaign != null) && campaign.has(mapFileName) ? campaign : dataSource;
+			final File onDisk = holder.fileOnDisk(mapFileName);
+			if ((onDisk != null) && (onDisk.length() > IN_MEMORY_LIMIT)) {
+				this.internalMpqContentsDataSource = openFromFile(onDisk);
+			}
+			else {
+				final SeekableByteChannel sbc = new SeekableInMemoryByteChannel(holder.read(mapFileName).array());
+				this.internalMpqContentsDataSource = new MpqDataSource(new MPQArchive(sbc), sbc);
+			}
+			this.mapContentsDataSource = LayeredDataSource.overMap(
+					localized(this.internalMpqContentsDataSource, GameLanguage.inGame()),
+					LayeredDataSource.graphicsOf(dataSource), GameLanguage.inGame());
+			this.baseDataSource = layered(dataSource, campaign, this.mapContentsDataSource);
 			this.dataSource = this.baseDataSource;
 			this.graphics = LayeredDataSource.graphicsOf(dataSource);
 		}
@@ -70,18 +102,13 @@ public class War3Map implements DataSource {
 				this.internalMpqContentsDataSource = new FolderDataSource(mapFileName.toPath());
 			}
 			else {
-				// Slightly complex. Here's the theory:
-				// 1.) Copy map into RAM
-				// 2.) Setup a Data Source that will read assets
-				// from either the map or the game, giving the map priority.
-				SeekableByteChannel sbc;
-				try (InputStream mapStream = new FileInputStream(mapFileName)) {
-					final byte[] mapData = IOUtils.toByteArray(mapStream);
-					sbc = new SeekableInMemoryByteChannel(mapData);
-					this.internalMpqContentsDataSource = new MpqDataSource(new MPQArchive(sbc), sbc);
-				}
+				this.internalMpqContentsDataSource = openFromFile(mapFileName);
 			}
-			this.baseDataSource = new CompoundDataSource(Arrays.asList(dataSource, this.internalMpqContentsDataSource));
+			this.mapContentsDataSource = LayeredDataSource.overMap(
+					localized(this.internalMpqContentsDataSource, GameLanguage.inGame()),
+					LayeredDataSource.graphicsOf(dataSource), GameLanguage.inGame());
+			this.campaignContentsDataSource = War3Campaign.playingContents();
+			this.baseDataSource = layered(dataSource, this.campaignContentsDataSource, this.mapContentsDataSource);
 			this.dataSource = this.baseDataSource;
 			this.graphics = LayeredDataSource.graphicsOf(dataSource);
 		}
@@ -91,6 +118,42 @@ public class War3Map implements DataSource {
 		catch (final MPQException e) {
 			throw new RuntimeException(e);
 		}
+	}
+
+	/**
+	 * The game data, then the files of the custom campaign being played (its object data and imports), then the map's
+	 * own files, each over the ones before.
+	 */
+	static CompoundDataSource layered(final DataSource game, final DataSource campaign,
+			final DataSource map) {
+		return new CompoundDataSource(
+				campaign == null ? Arrays.asList(game, map) : Arrays.asList(game, campaign, map));
+	}
+
+	/**
+	 * The files of a map archive with the ones of its language folder over them: a map of the Reforged campaigns keeps
+	 * its text in each language of the game in a "_Locales/xxXX.w3mod" folder. The files themselves when the language
+	 * is English or the map has no folder of it.
+	 */
+	public static DataSource localized(final DataSource contents, final String locale) {
+		final String folder = GameLanguage.mapFolder(locale);
+		if ((folder == null) || !hasFolder(contents, folder)) {
+			return contents;
+		}
+		return new CompoundDataSource(Arrays.asList(contents, new SubdirDataSource(contents, folder)));
+	}
+
+	private static boolean hasFolder(final DataSource contents, final String folder) {
+		if (contents.has(folder + "war3map.wts")) {
+			return true;
+		}
+		final String prefix = folder.replace('/', '\\').toLowerCase(Locale.ROOT);
+		for (final String path : contents.getListfile()) {
+			if (path.replace('/', '\\').toLowerCase(Locale.ROOT).startsWith(prefix)) {
+				return true;
+			}
+		}
+		return false;
 	}
 
 	public MpqDataSource getInternalMpqContentsDataSource() {
@@ -113,6 +176,10 @@ public class War3Map implements DataSource {
 	 */
 	public boolean hasJassScript() {
 		return has("Scripts\\war3map.j") || has("war3map.j");
+	}
+
+	public boolean hasLuaScript() {
+		return has("Scripts\\war3map.lua") || has("war3map.lua");
 	}
 
 	public War3MapW3e readEnvironment() throws IOException {
@@ -167,8 +234,21 @@ public class War3Map implements DataSource {
 	/** The map's object data over the standard data of the graphics the game data shows. */
 	public Warcraft3MapRuntimeObjectData readModifications(final WTS preloadedWTS) throws IOException {
 		final Warcraft3MapRuntimeObjectData changes = Warcraft3MapRuntimeObjectData.load(this.dataSource, true,
-				preloadedWTS, Warcraft3MapRuntimeObjectData.loadCampaignWTS(this.dataSource), this.graphics);
+				preloadedWTS, Warcraft3MapRuntimeObjectData.loadCampaignWTS(this.dataSource), this.graphics,
+				hasOwnAbilityData(), this.mapContentsDataSource);
 		return changes;
+	}
+
+	/** The steps of {@link #readModifications(WTS)}, which the caller runs one after the other. */
+	public Warcraft3MapRuntimeObjectData.Loading readModificationsInSteps(final WTS preloadedWTS) throws IOException {
+		return Warcraft3MapRuntimeObjectData.loadInSteps(this.dataSource, true,
+				preloadedWTS != null ? preloadedWTS : Warcraft3MapRuntimeObjectData.loadWTS(this.dataSource),
+				Warcraft3MapRuntimeObjectData.loadCampaignWTS(this.dataSource), this.graphics, hasOwnAbilityData(),
+				this.mapContentsDataSource);
+	}
+
+	private boolean hasOwnAbilityData() {
+		return this.internalMpqContentsDataSource.has("Units\\AbilityData.slk");
 	}
 
 	@Override
@@ -184,6 +264,11 @@ public class War3Map implements DataSource {
 	@Override
 	public File getDirectory(final String filepath) throws IOException {
 		return this.dataSource.getDirectory(filepath);
+	}
+
+	@Override
+	public IndependentStream.Opener opener(final String filepath) {
+		return this.dataSource.opener(filepath);
 	}
 
 	@Override
@@ -215,13 +300,23 @@ public class War3Map implements DataSource {
 		this.internalMpqContentsDataSource.close();
 	}
 
-	public DataSource getCompoundDataSource() {
-		return this.baseDataSource;
+	@Override
+	public DataSource graphicsIndependent() {
+		return this.dataSource.graphicsIndependent();
 	}
 
-	/** The files inside the map archive (or map folder) alone, without the game data under them. */
+	/** Only the files of the map itself, which hold more than the game's of the same name. */
 	public DataSource getMapContentsDataSource() {
-		return this.internalMpqContentsDataSource;
+		return this.mapContentsDataSource;
+	}
+
+	/** The files of the custom campaign the map is a mission of; null for a map of no custom campaign. */
+	public DataSource getCampaignContentsDataSource() {
+		return this.campaignContentsDataSource;
+	}
+
+	public DataSource getCompoundDataSource() {
+		return this.baseDataSource;
 	}
 
 	public void setDataSource(DataSource tilesetSource) {

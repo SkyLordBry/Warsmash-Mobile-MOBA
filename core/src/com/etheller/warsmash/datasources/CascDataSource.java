@@ -1,16 +1,15 @@
 package com.etheller.warsmash.datasources;
 
-import java.io.BufferedInputStream;
 import java.io.BufferedReader;
 import java.io.BufferedWriter;
 import java.io.ByteArrayInputStream;
-import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.FileInputStream;
 import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.InputStreamReader;
+import java.io.InterruptedIOException;
 import java.io.OutputStreamWriter;
 import java.io.Writer;
 import java.nio.ByteBuffer;
@@ -28,40 +27,47 @@ import java.util.Arrays;
 import java.util.Collection;
 import java.util.Collections;
 import java.util.HashMap;
-import java.util.HashSet;
 import java.util.Iterator;
 import java.util.LinkedList;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
-import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.FutureTask;
 import java.util.zip.GZIPInputStream;
 import java.util.zip.GZIPOutputStream;
 
+import com.badlogic.gdx.utils.IntSet;
 import com.etheller.warsmash.util.Log;
+import com.etheller.warsmash.util.PerfStats;
+import com.etheller.warsmash.util.StreamBytes;
 import com.hiveworkshop.blizzard.casc.info.Info;
 import com.hiveworkshop.blizzard.casc.io.WarcraftIIICASC;
 import com.hiveworkshop.blizzard.casc.io.WarcraftIIICASC.FileSystem;
+import com.hiveworkshop.blizzard.casc.vfs.VirtualFileSystem.PathResult;
 import com.hiveworkshop.json.JSONArray;
 import com.hiveworkshop.json.JSONObject;
 import com.hiveworkshop.json.JSONTokener;
 
 public class CascDataSource implements DataSource {
-	private final String[] prefixes;
-	private static final String NOT_READABLE = new String("<not readable>");
-	private final Map<String, String> readablePaths = new ConcurrentHashMap<>();
+	private final PathIndex.Prefix[] indexPrefixes;
 	private final Mount mount;
 	private Map<String, String> fileAliases = Collections.emptyMap();
+	/** The hash codes of the alias sources, so that a path without an alias is looked up without normalizing it. */
+	private IntSet aliasHashes = new IntSet();
 	private boolean closed;
 
 	public CascDataSource(final String warcraft3InstallPath, final String[] prefixes, final String product,
 			final boolean old131Format) {
-		this.prefixes = prefixes;
 		for (int i = 0; i < (prefixes.length / 2); i++) {
 			final String temp = prefixes[i];
 			prefixes[i] = prefixes[prefixes.length - i - 1];
 			prefixes[prefixes.length - i - 1] = temp;
+		}
+		this.indexPrefixes = new PathIndex.Prefix[prefixes.length];
+		for (int i = 0; i < prefixes.length; i++) {
+			this.indexPrefixes[i] = new PathIndex.Prefix(prefixes[i]);
 		}
 
 		try {
@@ -74,6 +80,10 @@ public class CascDataSource implements DataSource {
 			if (this.has("filealiases.json")) {
 				try (InputStream stream = this.getResourceAsStream("filealiases.json")) {
 					this.fileAliases = cachedFileAliases(stream);
+					this.aliasHashes = new IntSet(this.fileAliases.size());
+					for (final String source : this.fileAliases.keySet()) {
+						this.aliasHashes.add(source.hashCode());
+					}
 				}
 			}
 		}
@@ -119,6 +129,8 @@ public class CascDataSource implements DataSource {
 		}
 	}
 
+	private static final byte READABLE = 1;
+	private static final byte UNREADABLE = 2;
 	private static final int PARSED_ALIASES_KEPT = 4;
 	private static final int WRITE_CHUNK = 1 << 16;
 	/**
@@ -144,7 +156,7 @@ public class CascDataSource implements DataSource {
 	 * data, and parsing the same file for each took longer than reading the map.
 	 */
 	static Map<String, String> cachedFileAliases(final InputStream stream) throws IOException {
-		final byte[] bytes = readAll(stream);
+		final byte[] bytes = StreamBytes.readAll(stream);
 		synchronized (PARSED_ALIASES) {
 			for (final Iterator<ParsedAliases> iterator = PARSED_ALIASES.iterator(); iterator.hasNext();) {
 				final ParsedAliases parsed = iterator.next();
@@ -167,50 +179,110 @@ public class CascDataSource implements DataSource {
 		return readOnly;
 	}
 
-	private static byte[] readAll(final InputStream stream) throws IOException {
-		final ByteArrayOutputStream out = new ByteArrayOutputStream();
-		final byte[] buffer = new byte[8192];
-		int read;
-		while ((read = stream.read(buffer)) != -1) {
-			out.write(buffer, 0, read);
-		}
-		return out.toByteArray();
-	}
-
 	@Override
 	public InputStream getResourceAsStream(final String filepath) {
 		final String readable = findReadable(filepath);
 		return readable == null ? null : internalGetResourceAsStream(readable);
 	}
 
+	@Override
+	public IndependentStream.Opener opener(final String filepath) {
+		final String readable = findReadable(filepath);
+		return readable == null ? null : () -> internalGetResourceAsStream(readable);
+	}
+
 	/**
 	 * The path in the file system that a request is answered from: the first prefix (or no prefix) under which the
-	 * file can be read, or null. What is readable does not change while the storage is mounted, and the same paths
-	 * are asked for again by every source above this one.
+	 * file can be read, or null. What is readable does not change while the storage is mounted, and the lookups are
+	 * answered from the index of listed paths, so the answer is not kept for each path asked.
 	 */
 	private String findReadable(final String filepath) {
-		final String cached = this.readablePaths.get(filepath);
-		if (cached != null) {
-			return cached == NOT_READABLE ? null : cached;
-		}
-		String path = normalizePath(filepath);
-		final String resolvedAlias = this.fileAliases.get(path);
-		if (resolvedAlias != null) {
-			path = resolvedAlias;
-		}
-		String found = null;
-		for (final String prefix : this.prefixes) {
-			final String tempFilepath = prefix + "\\" + path;
-			if (isReadable(tempFilepath)) {
-				found = tempFilepath;
-				break;
+		final PathIndex.Query path = resolveAlias(filepath);
+		for (final PathIndex.Prefix prefix : this.indexPrefixes) {
+			if (isReadable(prefix, path)) {
+				return prefix.text + "\\" + normalizePath(path.path);
 			}
 		}
-		if ((found == null) && isReadable(path)) {
-			found = path;
+		if (isReadable(null, path)) {
+			return normalizePath(path.path);
 		}
-		this.readablePaths.put(filepath, found == null ? NOT_READABLE : found);
-		return found;
+		return null;
+	}
+
+	/**
+	 * The alias target of a path, or the path as asked. The index finds a path in any letter case and with either
+	 * separator, so it is not normalized unless some alias may apply to it.
+	 */
+	private PathIndex.Query resolveAlias(final String filepath) {
+		final PathIndex.Query query = query(filepath);
+		if (this.fileAliases.isEmpty()) {
+			return query;
+		}
+		final int hash = query.normalizedHash;
+		if ((hash != NOT_ASCII) && !this.aliasHashes.contains(hash)) {
+			return query;
+		}
+		final String resolvedAlias = this.fileAliases.get(normalizePath(filepath));
+		return resolvedAlias != null ? new PathIndex.Query(resolvedAlias) : query;
+	}
+
+	private boolean isFound(final String filepath) {
+		final PathIndex.Query path = resolveAlias(filepath);
+		for (final PathIndex.Prefix prefix : this.indexPrefixes) {
+			if (isReadable(prefix, path)) {
+				return true;
+			}
+		}
+		return isReadable(null, path);
+	}
+
+	static final int NOT_ASCII = 0;
+
+	/**
+	 * The query made last, on any thread. The data sources over a storage ask it and then the sources beside it for
+	 * the same path, so its hash is often wanted again at once. The query does not change, so a stale or another
+	 * thread's one does no harm: it is only used for the very same path.
+	 */
+	private static PathIndex.Query lastQuery;
+
+	private static PathIndex.Query query(final String path) {
+		PathIndex.Query query = lastQuery;
+		if ((query == null) || (query.path != path)) {
+			query = new PathIndex.Query(path);
+			lastQuery = query;
+		}
+		return query;
+	}
+
+	/**
+	 * The hash code of normalizePath(path) without making it, or NOT_ASCII for a path that is not plain ASCII (or
+	 * whose form happens to hash to it).
+	 */
+	static int normalizedHash(final String path) {
+		final PathIndex.Query query = lastQuery;
+		if ((query != null) && (query.path == path)) {
+			return query.normalizedHash;
+		}
+		return normalizedHashUncached(path);
+	}
+
+	static int normalizedHashUncached(final String path) {
+		int hash = 0;
+		final int length = path.length();
+		for (int i = 0; i < length; i++) {
+			char c = path.charAt(i);
+			if (c >= 128) {
+				return NOT_ASCII;
+			}
+			if ((c == '/') || (c == ':')) {
+				c = '\\';
+			}
+			else if ((c >= 'A') && (c <= 'Z')) {
+				c += 'a' - 'A';
+			}
+			hash = (31 * hash) + c;
+		}
+		return hash;
 	}
 
 	/** The path as the storage names files: lower case, with backslashes. */
@@ -242,13 +314,15 @@ public class CascDataSource implements DataSource {
 	private InputStream internalGetResourceAsStream(final String tempFilepath) {
 		try {
 			if (isReadable(tempFilepath)) {
-				final InputStream stream = this.mount.fileSystem.openFileStream(tempFilepath, STREAM_MIN_BYTES);
+				final PathResult file = this.mount.fileSystem.resolveStoredFile(tempFilepath);
+				final InputStream stream = this.mount.fileSystem.openFileStream(file, STREAM_MIN_BYTES);
 				if (stream != null) {
-					return new BufferedInputStream(stream, STREAM_BUFFER_BYTES);
+					return new IndependentStream.Buffered(stream, STREAM_BUFFER_BYTES);
 				}
-				final ByteBuffer buffer = this.mount.fileSystem.readFileData(tempFilepath);
+				final ByteBuffer buffer = this.mount.fileSystem.readFileData(file);
 				if (buffer.hasArray()) {
-					return new ByteArrayInputStream(buffer.array());
+					// The buffer is read for this request alone, so a reader of the whole file may keep its array.
+					return new StreamBytes.Owned(buffer.array());
 				}
 				final byte[] data = new byte[buffer.remaining()];
 				buffer.clear();
@@ -374,26 +448,24 @@ public class CascDataSource implements DataSource {
 
 	@Override
 	public boolean has(final String filepath) {
-		return findReadable(filepath) != null;
+		return isFound(filepath);
 	}
 
 	@Override
 	public String findFirst(final String... filepaths) {
-		final String[] resolvedPaths = new String[filepaths.length];
+		final PathIndex.Query[] resolvedPaths = new PathIndex.Query[filepaths.length];
 		for (int i = 0; i < filepaths.length; i++) {
-			final String filepath = normalizePath(filepaths[i]);
-			final String resolvedAlias = this.fileAliases.get(filepath);
-			resolvedPaths[i] = resolvedAlias != null ? resolvedAlias : filepath;
+			resolvedPaths[i] = resolveAlias(filepaths[i]);
 		}
-		for (final String prefix : this.prefixes) {
+		for (final PathIndex.Prefix prefix : this.indexPrefixes) {
 			for (int i = 0; i < resolvedPaths.length; i++) {
-				if (isReadable(prefix + "\\" + resolvedPaths[i])) {
+				if (isReadable(prefix, resolvedPaths[i])) {
 					return filepaths[i];
 				}
 			}
 		}
 		for (int i = 0; i < resolvedPaths.length; i++) {
-			if (isReadable(resolvedPaths[i])) {
+			if (isReadable(null, resolvedPaths[i])) {
 				return filepaths[i];
 			}
 		}
@@ -407,35 +479,41 @@ public class CascDataSource implements DataSource {
 	 * paths, as walking the file system for each of them was slow.
 	 */
 	private boolean isReadable(final String tempFilepath) {
-		if (!this.mount.paths.contains(listedForm(tempFilepath))) {
+		return isReadable(null, new PathIndex.Query(tempFilepath));
+	}
+
+	private boolean isReadable(final PathIndex.Prefix prefix, final PathIndex.Query path) {
+		final int index = this.mount.index.indexOf(prefix, path);
+		if (index == -1) {
 			return false;
 		}
-		final Boolean cached = this.mount.readableCache.get(tempFilepath);
-		if (cached != null) {
-			return cached;
+		final byte known = this.mount.readable[index];
+		if (known != 0) {
+			return known == READABLE;
 		}
+		final String prefixText = prefix == null ? null : prefix.text;
 		try {
-			final boolean readable = this.mount.fileSystem.isReadableFile(tempFilepath);
-			this.mount.readableCache.put(tempFilepath, readable);
+			final boolean readable = this.mount.fileSystem.isReadableFile(storedPath(prefixText, path.path));
+			this.mount.readable[index] = readable ? READABLE : UNREADABLE;
 			return readable;
 		}
 		catch (final IOException e) {
-			throw new RuntimeException("CASC parser error for: " + tempFilepath, e);
+			throw new RuntimeException("CASC parser error for: " + storedPath(prefixText, path.path), e);
 		}
 	}
 
-	/** The path as the file system lists it: lower case, and without the trailing separators it ignores. */
-	private static String listedForm(final String path) {
-		int end = path.length();
-		while ((end > 0) && (path.charAt(end - 1) == '\\')) {
-			end--;
-		}
-		return path.substring(0, end).toLowerCase(Locale.ROOT);
+	private static String storedPath(final String prefix, final String path) {
+		return prefix == null ? normalizePath(path) : prefix + "\\" + normalizePath(path);
 	}
 
 	@Override
 	public Collection<String> getListfile() {
 		return this.mount.listFile;
+	}
+
+	@Override
+	public Collection<String> getListfileByExtension(final String extension) {
+		return this.mount.pathsEndingWith(extension);
 	}
 
 	@Override
@@ -466,13 +544,29 @@ public class CascDataSource implements DataSource {
 		private final WarcraftIIICASC warcraftIIICASC;
 		final FileSystem fileSystem;
 		final List<String> listFile;
-		final Set<String> paths;
-		final Map<String, Boolean> readableCache = new ConcurrentHashMap<>();
+		final PathIndex index;
+		/** Whether each listed path can be read, once asked: 0 for not yet. Bytes are written whole, so no lock. */
+		final byte[] readable;
 		final Map<String, File> extractedFiles = new ConcurrentHashMap<>();
 		/** Paths of the extracted files, oldest first; guarded by this mount like the byte count. */
 		final ArrayDeque<String> extractionOrder = new ArrayDeque<>();
 		long extractedBytes;
 		private int users;
+		/** The listed paths of each extension asked for, in the order of the list; the list does not change. */
+		private final Map<String, List<String>> pathsByExtension = new ConcurrentHashMap<>();
+
+		List<String> pathsEndingWith(final String extension) {
+			return this.pathsByExtension.computeIfAbsent(extension.toLowerCase(Locale.ROOT), (key) -> {
+				final DataSource.PathFilter filter = DataSource.PathFilter.endingWith(extension);
+				final List<String> found = new ArrayList<>();
+				for (final String path : this.listFile) {
+					if (filter.test(path, 0)) {
+						found.add(path);
+					}
+				}
+				return Collections.unmodifiableList(found);
+			});
+		}
 
 		void trimExtracted(final String keep) {
 			while ((this.extractedBytes > EXTRACT_LIMIT_BYTES) && (this.extractionOrder.size() > 1)) {
@@ -493,19 +587,66 @@ public class CascDataSource implements DataSource {
 				final boolean old131Format) throws IOException {
 			this.key = key;
 			this.buildInfo = buildInfo;
-			// Plain reads are as fast as mapping here, and a mapping per read can exhaust a 32-bit address space.
-			this.warcraftIIICASC = new WarcraftIIICASC(installPath, false, product, old131Format);
+			final long opening = System.nanoTime();
+			// The saved list of paths does not need the storage, so it is read and indexed while the storage opens.
+			final FutureTask<Listed> saved = new FutureTask<>(() -> {
+				final List<String> paths = readSavedListFile(key, buildInfo);
+				return paths == null ? null : new Listed(paths);
+			});
+			final Thread reader = new Thread(saved, "casc-listfile");
+			reader.setDaemon(true);
+			reader.start();
+			try {
+				// Plain reads are as fast as mapping here, and a mapping per read can exhaust a 32-bit address space.
+				this.warcraftIIICASC = new WarcraftIIICASC(installPath, false, product, old131Format);
+			}
+			catch (final IOException | RuntimeException e) {
+				saved.cancel(true);
+				throw e;
+			}
+			final long storageOpened = System.nanoTime();
 			try {
 				this.fileSystem = this.warcraftIIICASC.getRootFileSystem();
-				this.listFile = Collections.unmodifiableList(listFile(key, buildInfo, this.fileSystem));
-				this.paths = new HashSet<>(this.listFile.size() * 2);
-				for (final String path : this.listFile) {
-					this.paths.add(path.toLowerCase(Locale.ROOT));
+				Listed listed = awaitSaved(saved);
+				final boolean listSaved = listed != null;
+				if (listed == null) {
+					final List<String> enumerated = this.fileSystem.enumerateFiles();
+					writeListFile(savedListFile(key), listFileStamp(key, buildInfo), enumerated);
+					listed = new Listed(PackedPaths.of(enumerated));
 				}
+				this.listFile = listed.paths;
+				this.index = listed.index;
+				this.readable = new byte[this.listFile.size()];
+				PerfStats.cascOpened(opening, storageOpened, System.nanoTime(), this.listFile.size(), listSaved);
 			}
 			catch (final IOException | RuntimeException e) {
 				this.warcraftIIICASC.close();
 				throw e;
+			}
+		}
+
+		private static final class Listed {
+			final List<String> paths;
+			final PathIndex index;
+
+			Listed(final List<String> paths) {
+				this.paths = Collections.unmodifiableList(paths);
+				this.index = new PathIndex(this.paths);
+			}
+		}
+
+		/** @return the saved list read in the background, or null when there is none to use */
+		private static Listed awaitSaved(final FutureTask<Listed> saved) throws IOException {
+			try {
+				return saved.get();
+			}
+			catch (final InterruptedException e) {
+				Thread.currentThread().interrupt();
+				throw new InterruptedIOException("interrupted while reading the list of paths");
+			}
+			catch (final ExecutionException e) {
+				// read again from the storage
+				return null;
 			}
 		}
 
@@ -559,32 +700,38 @@ public class CascDataSource implements DataSource {
 			}
 		}
 
-		private static List<String> listFile(final String key, final byte[] buildInfo, final FileSystem fileSystem)
-				throws IOException {
-			final String stamp = LISTFILE_FORMAT + "|" + key + "|" + hex(digest(buildInfo));
-			final File cached = new File(INDEX_FOLDER, hex(digest(key.getBytes(StandardCharsets.UTF_8))) + ".gz");
+		private static String listFileStamp(final String key, final byte[] buildInfo) {
+			return LISTFILE_FORMAT + "|" + key + "|" + hex(digest(buildInfo));
+		}
+
+		private static File savedListFile(final String key) {
+			return new File(INDEX_FOLDER, hex(digest(key.getBytes(StandardCharsets.UTF_8))) + ".gz");
+		}
+
+		/** @return the paths saved for this game data, or null when none are saved or they cannot be used */
+		private static List<String> readSavedListFile(final String key, final byte[] buildInfo) {
+			final String stamp = listFileStamp(key, buildInfo);
+			final File cached = savedListFile(key);
 			if (cached.isFile()) {
 				try (BufferedReader reader = new BufferedReader(new InputStreamReader(
-						new GZIPInputStream(new FileInputStream(cached), 65536), StandardCharsets.UTF_8))) {
+						new GZIPInputStream(new FileInputStream(cached), 65536), StandardCharsets.UTF_8), 65536)) {
 					if (stamp.equals(reader.readLine())) {
 						final int count = Integer.parseInt(reader.readLine());
-						final List<String> paths = new ArrayList<>(count);
+						final PackedPaths.Builder paths = new PackedPaths.Builder(count);
 						String line;
 						while ((line = reader.readLine()) != null) {
 							paths.add(line);
 						}
 						if (paths.size() == count) {
-							return paths;
+							return paths.build();
 						}
 					}
 				}
 				catch (final IOException | RuntimeException e) {
-					// read again from the storage below
+					// read again from the storage
 				}
 			}
-			final List<String> paths = fileSystem.enumerateFiles();
-			writeListFile(cached, stamp, paths);
-			return paths;
+			return null;
 		}
 
 		private static void writeListFile(final File target, final String stamp, final List<String> paths) {

@@ -8,9 +8,15 @@ import com.badlogic.gdx.Input;
 import com.badlogic.gdx.files.FileHandle;
 import com.badlogic.gdx.graphics.Color;
 import com.etheller.warsmash.input.touch.TouchInputRouter;
+import com.etheller.warsmash.launcher.RenderScaleStore;
 import com.etheller.warsmash.parsers.fdf.GameUI;
 import com.etheller.warsmash.parsers.fdf.datamodel.AnchorDefinition;
+import com.etheller.warsmash.parsers.fdf.datamodel.FrameClass;
+import com.etheller.warsmash.parsers.fdf.datamodel.FrameDefinition;
 import com.etheller.warsmash.parsers.fdf.datamodel.FramePoint;
+import com.etheller.warsmash.parsers.fdf.datamodel.SetPointDefinition;
+import com.etheller.warsmash.parsers.fdf.datamodel.fields.StringFrameDefinitionField;
+import com.etheller.warsmash.parsers.fdf.frames.AbstractUIFrame;
 import com.etheller.warsmash.parsers.fdf.frames.EditBoxFrame;
 import com.etheller.warsmash.parsers.fdf.frames.GlueTextButtonFrame;
 import com.etheller.warsmash.parsers.fdf.frames.SetPoint;
@@ -24,12 +30,9 @@ import com.etheller.warsmash.lan.LanPlay;
 import com.etheller.warsmash.util.Log;
 import com.etheller.warsmash.viewer5.handlers.w3x.War3MapViewer;
 import com.etheller.warsmash.viewer5.handlers.w3x.save.SavedGame;
-import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CSimulation;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.campaign.CSaveStorage;
-import com.etheller.warsmash.viewer5.handlers.w3x.simulation.players.CMapControl;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.players.CPlayer;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.trigger.JassGameEventsWar3;
-import com.etheller.warsmash.viewer5.handlers.w3x.simulation.trigger.enumtypes.CPlayerSlotState;
 import com.etheller.warsmash.viewer5.handlers.w3x.ui.command.FocusableFrame;
 
 /**
@@ -41,6 +44,7 @@ final class MeleeUIMenus {
 	private SimpleButtonFrame menuButton;
 	private SimpleButtonFrame alliesButton;
 	private boolean alliesButtonAvailable = true;
+	private boolean upperBarLocked;
 	private SimpleButtonFrame chatButton;
 	private boolean savingFromMenu;
 	private Runnable closeMenuAction;
@@ -83,7 +87,7 @@ final class MeleeUIMenus {
 		this.menuButton = (SimpleButtonFrame) this.ui.rootFrame.getFrameByName("UpperButtonBarMenuButton", 0);
 		this.alliesButton = (SimpleButtonFrame) this.ui.rootFrame.getFrameByName("UpperButtonBarAlliesButton", 0);
 		this.ui.allianceDialog = new MeleeAllianceDialog(this.ui.rootFrame, this.ui.uiViewport,
-				this.ui.war3MapViewer.simulation, this.ui.localPlayer, this.ui.war3MapViewer.getMapFileName(),
+				this.ui.war3MapViewer.simulation, this.ui.localPlayer, this.ui.war3MapViewer.isCampaignGame(),
 				this.ui.unitOrderListener);
 		this.ui.scoreScreen = new MeleeScoreScreen(this.ui.rootFrame, this.ui.uiViewport,
 				this.ui.war3MapViewer.simulation, this.ui.war3MapViewer.getAllObjectData(),
@@ -132,6 +136,11 @@ final class MeleeUIMenus {
 					@Override
 					public void sendCheat(final String cheat) {
 						MeleeUIMenus.this.ui.unitOrderListener.cheat(cheat);
+					}
+
+					@Override
+					public void playCheatMusic(final String musicName) {
+						MeleeUIMenus.this.ui.musicPlayer.playMusicOnce(musicName);
 					}
 
 					@Override
@@ -203,6 +212,8 @@ final class MeleeUIMenus {
 		final GlueTextButtonFrame returnButton = (GlueTextButtonFrame) this.ui.rootFrame.getFrameByName("ReturnButton",
 				0);
 
+		final GlueTextButtonFrame markButton = addMarkButton(escMenuInnerMainPanel, endGameButton);
+
 		final UIFrame escMenuInnerEndGamePanel = this.ui.rootFrame.getFrameByName("EndGamePanel", 0);
 		final GlueTextButtonFrame endGamePreviousButton = (GlueTextButtonFrame) this.ui.rootFrame
 				.getFrameByName("PreviousButton", 0);
@@ -245,6 +256,7 @@ final class MeleeUIMenus {
 		});
 		GameOptions.get().apply();
 		this.ui.war3MapViewer.setInterfaceStateKeeper(this.ui);
+		this.ui.war3MapViewer.setScriptDialogPause(this.ui::isScriptDialogPause);
 		this.ui.war3MapViewer.setLoadGameListener(this::loadSavedGame);
 		this.ui.war3MapViewer.setSaveGameListener(this::onGameSaved);
 		this.ui.gameMenu = new MeleeGameMenu(this.ui.rootFrame, this.ui.uiViewport, this.ui.smashEscMenu,
@@ -273,13 +285,20 @@ final class MeleeUIMenus {
 					@Override
 					public void closed() {
 					}
-				}, () -> this.ui.musicPlayer.optionsChanged(), this.ui.war3MapViewer.getGameData());
+				}, () -> {
+					this.ui.musicPlayer.optionsChanged();
+					// The world is redrawn at the new scale from the next frame.
+					final RenderScaleStore store = RenderScaleStore.Holder.get();
+					if (store != null) {
+						this.ui.war3MapViewer.setRenderScale(store.percent() / 100f);
+					}
+				}, this.ui.war3MapViewer.getGameData());
 		this.ui.openMenuAction = () -> this.menuButton.onClick(Input.Buttons.LEFT);
 		this.closeMenuAction = () -> returnButton.onClick(Input.Buttons.LEFT);
 		this.escMenuButtons = new GlueTextButtonFrame[] { pauseButton, saveGameButton, loadGameButton,
 				(GlueTextButtonFrame) this.ui.rootFrame.getFrameByName("OptionsButton", 0), helpButton, tipsButton,
 				endGameButton, returnButton, endGameRestartButton, endGameQuitButton, endGameExitButton,
-				endGamePreviousButton, confirmQuitQuitButton, confirmQuitCancelButton };
+				endGamePreviousButton, confirmQuitQuitButton, confirmQuitCancelButton, markButton };
 		this.escMenuBackAction = () -> {
 			if (escMenuInnerConfirmQuitPanel.isVisible()) {
 				confirmQuitCancelButton.onClick(Input.Buttons.LEFT);
@@ -314,6 +333,9 @@ final class MeleeUIMenus {
 						.setSaveAndLoadEnabled(!MeleeUIMenus.this.ui.war3MapViewer.isNetworkGame() && !replay);
 				endGameRestartButton.setEnabled(!MeleeUIMenus.this.ui.war3MapViewer.isNetworkGame()
 						&& !MeleeUIMenus.this.ui.war3MapViewer.isRestartMissionDisabled() && !replay);
+				if (markButton != null) {
+					markButton.setEnabled(!replay);
+				}
 				escMenuBackdrop.setVisible(true);
 				escMenuMainPanel.setVisible(true);
 				MeleeUIMenus.this.ui.smashEscMenu.setVisible(true);
@@ -325,13 +347,19 @@ final class MeleeUIMenus {
 			@Override
 			public void run() {
 				MeleeUIMenus.this.ui.war3MapViewer.setGamePaused(War3MapViewer.PauseSource.MENU, false);
-				setUpperButtonsEnabled(true);
+				setUpperButtonsEnabled(!isUpperBarLocked());
 				escMenuBackdrop.setVisible(false);
 				escMenuMainPanel.setVisible(false);
 				MeleeUIMenus.this.ui.smashEscMenu.setVisible(false);
 				escMenuInnerMainPanel.setVisible(false);
 			}
 		});
+		if (markButton != null) {
+			markButton.setOnClick(() -> {
+				returnButton.onClick(Input.Buttons.LEFT);
+				this.ui.markThisMoment();
+			});
+		}
 		endGameButton.setOnClick(new Runnable() {
 			@Override
 			public void run() {
@@ -394,6 +422,37 @@ final class MeleeUIMenus {
 		});
 	}
 
+	/**
+	 * Capture a Bug, under End Game, for a problem report: the main panel grows by the button, so Return to Game keeps
+	 * its gap at the bottom. Null when the menu's data lacks what the button is made from.
+	 */
+	private GlueTextButtonFrame addMarkButton(final UIFrame mainPanel, final GlueTextButtonFrame endGameButton) {
+		final FrameDefinition buttonTemplate = this.ui.rootFrame.getTemplates().getFrame("EscMenuButtonTemplate");
+		final FrameDefinition textTemplate = this.ui.rootFrame.getTemplates().getFrame("EscMenuButtonTextTemplate");
+		if ((endGameButton == null) || !(endGameButton.getParent() instanceof AbstractUIFrame) || (mainPanel == null)
+				|| (buttonTemplate == null) || (textTemplate == null)) {
+			return null;
+		}
+		final FrameDefinition text = new FrameDefinition(FrameClass.Frame, "TEXT", "MarkMomentButtonText");
+		text.inheritFrom(textTemplate, false);
+		text.set("Text", new StringFrameDefinitionField(
+				this.ui.rootFrame.smashString("SMASH_CAPTURE_A_BUG", "Capture a Bug")));
+		final FrameDefinition button = new FrameDefinition(FrameClass.Frame, "GLUETEXTBUTTON", "MarkMomentButton");
+		button.inheritFrom(buttonTemplate, true);
+		button.set("ButtonText", new StringFrameDefinitionField("MarkMomentButtonText"));
+		button.add(text);
+		button.add(new SetPointDefinition(FramePoint.TOP, endGameButton.getName(), FramePoint.BOTTOM, 0, -0.002f));
+		final AbstractUIFrame parent = (AbstractUIFrame) endGameButton.getParent();
+		final UIFrame made = this.ui.rootFrame.inflate(button, parent, null, true);
+		if (!(made instanceof GlueTextButtonFrame)) {
+			return null;
+		}
+		parent.add(made);
+		mainPanel.setHeight(mainPanel.getAssignedHeight() + endGameButton.getAssignedHeight()
+				+ GameUI.convertY(this.ui.uiViewport, 0.004f));
+		return (GlueTextButtonFrame) made;
+	}
+
 	void createTimeIndicator() {
 		// Create the Time Indicator (clock)
 		this.ui.timeIndicator = (SpriteFrame) this.ui.rootFrame.createFrame("TimeOfDayIndicator", this.ui.rootFrame, 0,
@@ -421,9 +480,19 @@ final class MeleeUIMenus {
 		}
 	}
 
+	/** With a dialog on the screen the upper bar is greyed out and does not answer, like under the game menu. */
+	boolean isUpperBarLocked() {
+		return this.ui.cinematics.isScriptDialogDim();
+	}
+
 	void updateAlliesButton() {
+		final boolean locked = isUpperBarLocked();
+		if (locked != this.upperBarLocked) {
+			this.upperBarLocked = locked;
+			setUpperButtonsEnabled(!locked && !this.ui.smashEscMenu.isVisible());
+		}
 		final boolean available = this.ui.allianceDialog.isAvailable() && !this.ui.smashEscMenu.isVisible()
-				&& !this.ui.war3MapViewer.isReplayPlayback();
+				&& !locked && !this.ui.war3MapViewer.isReplayPlayback();
 		if (available != this.alliesButtonAvailable) {
 			this.alliesButtonAvailable = available;
 			this.alliesButton.setEnabled(available);
@@ -446,7 +515,7 @@ final class MeleeUIMenus {
 
 	public void foodChanged() {
 		final CPlayer player = resourceBarPlayer();
-		final int foodCap = player.getFoodCap();
+		final int foodCap = player.getFoodCapShown();
 		if (foodCap == 0) {
 			this.ui.rootFrame.setText(this.ui.resourceBarSupplyText, Integer.toString(player.getFoodUsed()));
 			this.ui.resourceBarSupplyText.setColor(Color.WHITE);
@@ -562,14 +631,15 @@ final class MeleeUIMenus {
 	private void onGameSaved(final FileHandle file, final boolean saved) {
 		if (this.savingFromMenu) {
 			this.savingFromMenu = false;
-			this.ui.messages.displayTimedText(0, 0, 10, saved ? savedMessage() : "Could not save the game.");
+			this.ui.messages.displayTimedText(0, 0, 10, saved ? savedMessage()
+					: this.ui.rootFrame.smashString("SMASH_SAVE_FAILED", "Could not save the game."));
 		}
 	}
 
 	private String savedMessage() {
 		final String text = this.ui.rootFrame.getTemplates().getDecoratedString("GAME_SAVED");
 		// 1.29 GlobalStrings has no GAME_SAVED; the lookup then returns the key itself.
-		return "GAME_SAVED".equals(text) ? "Game saved." : text;
+		return "GAME_SAVED".equals(text) ? this.ui.rootFrame.smashString("SMASH_GAME_SAVED", "Game saved.") : text;
 	}
 
 	private void restartMission() {
@@ -687,7 +757,7 @@ final class MeleeUIMenus {
 	}
 
 	private void showChatLine(final String line) {
-		this.ui.messages.showGameMessage(line, MeleeUI.CHAT_MESSAGE_SECONDS);
+		this.ui.messages.showChatMessage(line, MeleeUI.CHAT_MESSAGE_SECONDS);
 	}
 
 	void toggleQuestDialog() {
@@ -711,6 +781,14 @@ final class MeleeUIMenus {
 		// The script LoadGame comes here without the list, and leaving the game cannot be taken back.
 		final SavedGame.Loadability state = SavedGame.loadability(file, this.ui.war3MapViewer);
 		if (state != SavedGame.Loadability.LOADABLE) {
+			if (byScript) {
+				// The map's scene already holds the game in cinematic mode waiting for this load; the game ends to the
+				// menu, which tells why, instead of staying in it.
+				SavedGame.scriptLoadRefused(file, state);
+				this.ui.war3MapViewer.setGamePaused(War3MapViewer.PauseSource.MENU, false);
+				this.ui.quitMission();
+				return;
+			}
 			this.ui.messages.displayTimedText(0, 0, 10,
 					this.ui.rootFrame.getTemplates().getDecoratedString(SavedGameDialog.reasonKey(state)));
 			return;

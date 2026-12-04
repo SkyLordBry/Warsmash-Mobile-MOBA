@@ -89,10 +89,7 @@ final class PlayerNatives extends CommonNatives {
 							.visit(ObjectJassValueVisitor.<List<CPlayerJass>>getInstance());
 					final CPlayerJass player = arguments.get(1)
 							.visit(ObjectJassValueVisitor.<CPlayerJass>getInstance());
-					if (force == null) {
-						throw new JassException(globalScope, "force is null", new NullPointerException());
-					}
-					if (player != null) {
+					if ((force != null) && (player != null)) {
 						force.add(player);
 					}
 					return null;
@@ -112,6 +109,9 @@ final class PlayerNatives extends CommonNatives {
 				(arguments, globalScope, triggerScope) -> {
 					final List<CPlayerJass> force = arguments.get(0)
 							.visit(ObjectJassValueVisitor.<List<CPlayerJass>>getInstance());
+					if (force == null) {
+						return null;
+					}
 					force.clear();
 					return null;
 				});
@@ -119,6 +119,10 @@ final class PlayerNatives extends CommonNatives {
 				(arguments, globalScope, triggerScope) -> {
 					final List<CPlayerJass> force = arguments.get(0)
 							.visit(ObjectJassValueVisitor.<List<CPlayerJass>>getInstance());
+					if (force == null) {
+						return null;
+					}
+					force.clear();
 					final TriggerBooleanExpression filter = nullable(arguments, 1,
 							ObjectJassValueVisitor.<TriggerBooleanExpression>getInstance());
 					for (int i = 0; i < this.simulation.getGameData().getMaxPlayers(); i++) {
@@ -138,6 +142,10 @@ final class PlayerNatives extends CommonNatives {
 				(arguments, globalScope, triggerScope) -> {
 					final List<CPlayerJass> force = arguments.get(0)
 							.visit(ObjectJassValueVisitor.<List<CPlayerJass>>getInstance());
+					if (force == null) {
+						return null;
+					}
+					force.clear();
 					final TriggerBooleanExpression filter = nullable(arguments, 1,
 							ObjectJassValueVisitor.<TriggerBooleanExpression>getInstance());
 					final Integer countLimit = arguments.get(2).visit(IntegerJassValueVisitor.getInstance());
@@ -159,6 +167,10 @@ final class PlayerNatives extends CommonNatives {
 				(arguments, globalScope, triggerScope) -> {
 					final List<CPlayerJass> force = arguments.get(0)
 							.visit(ObjectJassValueVisitor.<List<CPlayerJass>>getInstance());
+					if (force == null) {
+						return null;
+					}
+					force.clear();
 					final CPlayerJass player = nullable(arguments, 1,
 							ObjectJassValueVisitor.<CPlayerJass>getInstance());
 					final TriggerBooleanExpression filter = nullable(arguments, 2,
@@ -185,6 +197,10 @@ final class PlayerNatives extends CommonNatives {
 				(arguments, globalScope, triggerScope) -> {
 					final List<CPlayerJass> force = arguments.get(0)
 							.visit(ObjectJassValueVisitor.<List<CPlayerJass>>getInstance());
+					if (force == null) {
+						return null;
+					}
+					force.clear();
 					final CPlayerJass player = nullable(arguments, 1,
 							ObjectJassValueVisitor.<CPlayerJass>getInstance());
 					final TriggerBooleanExpression filter = nullable(arguments, 2,
@@ -212,8 +228,12 @@ final class PlayerNatives extends CommonNatives {
 					final List<CPlayerJass> force = arguments.get(0)
 							.visit(ObjectJassValueVisitor.<List<CPlayerJass>>getInstance());
 					final CodeJassValue callback = arguments.get(1).visit(CodeJassValueVisitor.getInstance());
+					if (force == null) {
+						return null;
+					}
 					try {
-						for (final CPlayerJass player : force) {
+						// The callback may add or remove players of the same force, as with ForGroup.
+						for (final CPlayerJass player : new ArrayList<>(force)) {
 							globalScope.runThreadUntilCompletion(globalScope.createThread(callback,
 									CommonTriggerExecutionScope.enumScope(triggerScope, player)));
 						}
@@ -292,7 +312,13 @@ final class PlayerNatives extends CommonNatives {
 		jassProgramVisitor.getJassNativeManager().createNative("RemovePlayer",
 				(arguments, globalScope, triggerScope) -> {
 					final CPlayer player = arguments.get(0).visit(ObjectJassValueVisitor.getInstance());
+					if (player == null) {
+						return null;
+					}
 					final CPlayerGameResult result = arguments.get(1).visit(ObjectJassValueVisitor.getInstance());
+					if (result == null) {
+						return null;
+					}
 					if ((player.getSlotState() != CPlayerSlotState.PLAYING) || (player.getRemovedResult() != null)) {
 						// The melee scripts remove an observer once more when the game ends, as a neutral result.
 						if (player.getRemovedResult() == null) {
@@ -301,6 +327,7 @@ final class PlayerNatives extends CommonNatives {
 						return null;
 					}
 					player.setRemovedResult(result);
+					player.setPlayerState(this.simulation, CPlayerState.GAME_RESULT, result.ordinal());
 					// Measured: a victory leaves the slot playing; a defeat or tie makes it left.
 					if (result != CPlayerGameResult.VICTORY) {
 						player.setSlotState(CPlayerSlotState.LEFT);
@@ -491,10 +518,9 @@ final class PlayerNatives extends CommonNatives {
 									count++;
 								}
 							}
-							else if (unit.isUprooted() && includeIncomplete) {
-								// Measured on 1.29: an uprooted ancient adds two to this count and none without
-								// incomplete structures.
-								count += 2;
+							else if (unit.isUprooted()) {
+								// Measured on 1.29: an uprooted ancient counts as one structure, complete or not.
+								count++;
 							}
 						}
 					}

@@ -25,6 +25,7 @@ public class TextAreaFrame extends ControlFrame implements ScrollBarFrame.Scroll
 	private GameUI gameUI;
 	private Viewport viewport;
 	private ScrollBarFrame scrollBarFrame;
+	private boolean autoScroll;
 
 	public TextAreaFrame(final String name, final UIFrame parent, final Viewport viewport) {
 		super(name, parent);
@@ -99,7 +100,15 @@ public class TextAreaFrame extends ControlFrame implements ScrollBarFrame.Scroll
 			// TODO this is not performant
 			this.listItems.remove(0);
 		}
+		if (this.autoScroll && (this.scrollBarFrame != null)) {
+			// The bar's lowest value shows the last lines.
+			this.scrollBarFrame.setValue(gameUI, viewport, 0);
+		}
 		updateUI(gameUI, viewport);
+	}
+
+	public void setAutoScroll(final boolean autoScroll) {
+		this.autoScroll = autoScroll;
 	}
 
 	public void setItems(final List<String> items, final GameUI gameUI, final Viewport viewport) {
@@ -120,7 +129,7 @@ public class TextAreaFrame extends ControlFrame implements ScrollBarFrame.Scroll
 		}
 		final GlyphLayout glyphLayout = gameUI.getGlyphLayout();
 		String color = "";
-		for (final String paragraph : text.split("\\|[nN]|\n", -1)) {
+		for (final String paragraph : text.replace("\t", "    ").split("\\|[nN]|\n", -1)) {
 			final StringBuilder line = new StringBuilder(color);
 			boolean lineHasWord = false;
 			for (final String word : paragraph.split(" ", -1)) {

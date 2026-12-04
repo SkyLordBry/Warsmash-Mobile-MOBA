@@ -47,7 +47,10 @@ public class SlkFile {
 							this.rows.set(y, new ArrayList<>());
 						}
 
-						if (valueString.charAt(0) == '"') {
+						if (valueString.isEmpty()) {
+							value = null;
+						}
+						else if (valueString.charAt(0) == '"') {
 							value = valueString.substring(1, valueString.length() - 1);
 						}
 						else if ("TRUE".equals(valueString)) {

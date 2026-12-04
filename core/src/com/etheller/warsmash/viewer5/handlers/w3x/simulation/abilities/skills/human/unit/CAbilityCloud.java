@@ -57,7 +57,7 @@ public class CAbilityCloud extends CAbilityPointTargetSpellBase {
 				(enumUnit) -> {
 					if (!enumUnit.isUnitAlly(simulation.getPlayer(caster.getPlayerIndex()))
 							&& enumUnit.canBeTargetedBy(simulation, caster, false, getTargetsAllowed(),
-									BooleanAbilityTargetCheckReceiver.<CWidget>getInstance().reset())) {
+									new BooleanAbilityTargetCheckReceiver<CWidget>())) {
 						final CBuffCloud previous = enumUnit.getFirstAbilityOfType(CBuffCloud.class);
 						if (previous != null) {
 							enumUnit.remove(simulation, previous);

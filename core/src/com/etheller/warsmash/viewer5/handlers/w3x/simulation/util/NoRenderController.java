@@ -32,10 +32,6 @@ public class NoRenderController implements SimulationRenderController {
 		this.presenting = presenting;
 	}
 
-	public boolean isPresenting() {
-		return this.presenting;
-	}
-
 	@Override
 	public void spawnProjectileArt(final CProjectile projectile, final CUnit source,
 			final CUnitAttackSettings settings, final int bounceIndex) {
@@ -149,6 +145,11 @@ public class NoRenderController implements SimulationRenderController {
 	@Override
 	public void removeUnit(final CUnit unit) {
 		this.world.removeUnit(unit);
+	}
+
+	@Override
+	public void removeItem(final CItem item) {
+		this.world.removeItem(item);
 	}
 
 	@Override
@@ -323,8 +324,8 @@ public class NoRenderController implements SimulationRenderController {
 	}
 
 	@Override
-	public void heroRevived(final CUnit trainedUnit) {
-		this.world.heroRevived(trainedUnit);
+	public void heroRevived(final CUnit trainedUnit, final boolean doEyecandy) {
+		this.world.heroRevived(trainedUnit, doEyecandy);
 	}
 
 	@Override
@@ -374,6 +375,11 @@ public class NoRenderController implements SimulationRenderController {
 	@Override
 	public void changeUnitPlayerColor(final CUnit unit, final int previousColor, final int newColor) {
 		this.world.changeUnitPlayerColor(unit, previousColor, newColor);
+	}
+
+	@Override
+	public void setUnitTeamColor(final CUnit unit, final int color) {
+		this.world.setUnitTeamColor(unit, color);
 	}
 
 	@Override

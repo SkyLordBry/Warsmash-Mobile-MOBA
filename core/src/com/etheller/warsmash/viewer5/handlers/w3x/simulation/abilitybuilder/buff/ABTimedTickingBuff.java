@@ -1,5 +1,6 @@
 package com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilitybuilder.buff;
 
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 
@@ -8,6 +9,7 @@ import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CSimulation;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CUnit;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.CAbility;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilitybuilder.core.ABAction;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilitybuilder.core.ABActionGuard;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilitybuilder.core.ABLocalStoreKeys;
 
 public class ABTimedTickingBuff extends ABTimedBuff {
@@ -36,13 +38,36 @@ public class ABTimedTickingBuff extends ABTimedBuff {
 	@Override
 	public void onTick(CSimulation game, CUnit unit) {
 		if (onTickActions != null) {
-			localStore.put(ABLocalStoreKeys.BUFF, this);
-			for (ABAction action : onTickActions) {
-				action.runAction(game, unit, localStore, castId);
+			final int skippedSteps = getSkippedSteps(game);
+			if (skippedSteps > 0) {
+				postponePeriodicTicks(skippedSteps);
 			}
+			localStore.put(ABLocalStoreKeys.BUFF, this);
+			ABActionGuard.runAll("buff tick", onTickActions, game, unit, localStore, castId);
 			localStore.remove(ABLocalStoreKeys.BUFF);
 		}
 		super.onTick(game, unit);
+	}
+
+	/**
+	 * Measured on 1.29: a paused unit takes no periodic damage and none is made up afterwards; the next period comes
+	 * as late as the pause was long.
+	 */
+	private void postponePeriodicTicks(final int skippedSteps) {
+		final String key = ABLocalStoreKeys.PERIODICNEXTTICK + castId;
+		final String uniquePrefix = key + "$";
+		final List<String> keys = new ArrayList<>();
+		for (final String storeKey : localStore.keySet()) {
+			if (storeKey.equals(key) || storeKey.startsWith(uniquePrefix)) {
+				keys.add(storeKey);
+			}
+		}
+		for (final String storeKey : keys) {
+			final Object next = localStore.get(storeKey);
+			if (next instanceof Number) {
+				localStore.put(storeKey, ((Number) next).doubleValue() + skippedSteps);
+			}
+		}
 	}
 
 }

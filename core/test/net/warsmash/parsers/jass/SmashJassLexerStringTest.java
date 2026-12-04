@@ -1,6 +1,7 @@
 package net.warsmash.parsers.jass;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 
 import java.io.StringReader;
 import java.util.ArrayList;
@@ -38,7 +39,15 @@ class SmashJassLexerStringTest {
 		assertEquals("a\rb", literal("a\\rb"));
 		assertEquals("a\bb", literal("a\\bb"));
 		assertEquals("a\fb", literal("a\\fb"));
-		assertEquals("a\\q", literal("a\\q"));
+		assertEquals("a\\b", literal("a\\\\b"));
+	}
+
+	@Test
+	void unknownEscapesAreRefused() {
+		// 1.29 refuses the whole script for an escape the language does not name.
+		for (final String escape : new String[] { "q", "0", "a", "v", "x41", "101", "9" }) {
+			assertThrows(IllegalStateException.class, () -> literal("a\\" + escape + "b"), escape);
+		}
 	}
 
 	@Test

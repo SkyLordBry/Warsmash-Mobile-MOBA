@@ -8,6 +8,7 @@ import java.util.Map;
 import java.util.function.BiConsumer;
 import com.badlogic.gdx.math.Rectangle;
 
+import com.etheller.interpreter.ast.function.ConvertedConstant;
 import com.etheller.interpreter.ast.function.JassFunction;
 import com.etheller.interpreter.ast.scope.GlobalScope;
 import com.etheller.interpreter.ast.scope.trigger.Trigger;
@@ -28,6 +29,7 @@ import com.etheller.interpreter.ast.value.visitor.StringJassValueVisitor;
 import com.etheller.warsmash.datasources.DataSource;
 import com.etheller.warsmash.parsers.fdf.GameUI;
 import com.etheller.warsmash.parsers.jass.scope.CommonTriggerExecutionScope;
+import com.etheller.warsmash.parsers.w3x.War3Campaign;
 import com.etheller.warsmash.units.Element;
 import com.etheller.warsmash.util.War3ID;
 import com.etheller.warsmash.util.WarsmashConstants;
@@ -55,9 +57,12 @@ import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.CAbility;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.CAbilityDisableType;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.hero.CAbilityHero;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.targeting.AbilityPointTarget;
+import com.etheller.warsmash.viewer5.handlers.w3x.ui.ScriptMinimapIcon;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.trigger.enumtypes.CFogState;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.campaign.CCampaignProgress;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.campaign.CGameCache;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.campaign.CSaveStorage;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.campaign.CheckpointSaves;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.campaign.CLeaderboard;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.campaign.CStoredUnit;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.players.CPlayer;
@@ -87,12 +92,13 @@ final class CampaignNatives {
 		this.globals = program.getGlobalScope();
 		this.viewer = viewer;
 		this.ui = ui;
-		this.simulation = viewer.simulation;
+		this.simulation = viewer == null ? null : viewer.simulation;
 	}
 
 	static void register(final JassProgram program, final War3MapViewer viewer, final WarsmashUI ui) {
 		final CampaignNatives natives = new CampaignNatives(program, viewer, ui);
 		natives.registerGameCache();
+		GameCacheSyncNatives.register(program, viewer, ui);
 		natives.registerCampaign();
 		natives.registerSounds();
 		natives.registerCamera();
@@ -156,9 +162,36 @@ final class CampaignNatives {
 		}
 	}
 
+	/** The cache natives that keep values only: they need no running game, the lobby's script phase has them too. */
+	static void registerGameCacheStore(final JassProgram program) {
+		new CampaignNatives(program, null, null).registerGameCacheStore();
+	}
+
 	private void registerGameCache() {
-		final HandleJassType gamecacheType = type("gamecache");
+		registerGameCacheStore();
 		final HandleJassType unitType = type("unit");
+		add("StoreUnit", (arguments, globalScope, triggerScope) -> {
+			final CGameCache cache = object(arguments, 0);
+			final CUnit unit = object(arguments, 3);
+			if ((cache == null) || (unit == null)) {
+				return BooleanJassValue.FALSE;
+			}
+			return BooleanJassValue.of(cache.storeUnit(string(arguments, 1), string(arguments, 2), new CStoredUnit(unit)));
+		});
+		add("RestoreUnit", (arguments, globalScope, triggerScope) -> {
+			final CGameCache cache = object(arguments, 0);
+			final CPlayer player = object(arguments, 3);
+			final CStoredUnit stored = cache == null ? null : cache.getUnit(string(arguments, 1), string(arguments, 2));
+			if ((stored == null) || (player == null)) {
+				return new HandleJassValue(unitType, null);
+			}
+			return new HandleJassValue(unitType, stored.restore(this.simulation, player.getId(), real(arguments, 4),
+					real(arguments, 5), real(arguments, 6)));
+		});
+	}
+
+	private void registerGameCacheStore() {
+		final HandleJassType gamecacheType = type("gamecache");
 		add("InitGameCache", (arguments, globalScope, triggerScope) -> new HandleJassValue(gamecacheType,
 				new CGameCache(noneIfNull(string(arguments, 0)))));
 		add("SaveGameCache", (arguments, globalScope, triggerScope) -> {
@@ -169,7 +202,6 @@ final class CampaignNatives {
 			CGameCache.reloadAllFromDisk();
 			return BooleanJassValue.TRUE;
 		});
-		ignored("SyncStoredInteger", "SyncStoredReal", "SyncStoredBoolean", "SyncStoredUnit", "SyncStoredString");
 		add("FlushGameCache", (arguments, globalScope, triggerScope) -> {
 			final CGameCache cache = object(arguments, 0);
 			if (cache != null) {
@@ -209,24 +241,6 @@ final class CampaignNatives {
 			final CGameCache cache = object(arguments, 0);
 			return BooleanJassValue.of((cache != null)
 					&& cache.storeString(string(arguments, 1), string(arguments, 2), noneIfNull(string(arguments, 3))));
-		});
-		add("StoreUnit", (arguments, globalScope, triggerScope) -> {
-			final CGameCache cache = object(arguments, 0);
-			final CUnit unit = object(arguments, 3);
-			if ((cache == null) || (unit == null)) {
-				return BooleanJassValue.FALSE;
-			}
-			return BooleanJassValue.of(cache.storeUnit(string(arguments, 1), string(arguments, 2), new CStoredUnit(unit)));
-		});
-		add("RestoreUnit", (arguments, globalScope, triggerScope) -> {
-			final CGameCache cache = object(arguments, 0);
-			final CPlayer player = object(arguments, 3);
-			final CStoredUnit stored = cache == null ? null : cache.getUnit(string(arguments, 1), string(arguments, 2));
-			if ((stored == null) || (player == null)) {
-				return new HandleJassValue(unitType, null);
-			}
-			return new HandleJassValue(unitType, stored.restore(this.simulation, player.getId(), real(arguments, 4),
-					real(arguments, 5), real(arguments, 6)));
 		});
 		add("GetStoredInteger", (arguments, globalScope, triggerScope) -> {
 			final CGameCache cache = object(arguments, 0);
@@ -384,6 +398,7 @@ final class CampaignNatives {
 			final boolean showScoreScreen = bool(arguments, 1);
 			this.viewer.runAfterPendingSave(() -> {
 				this.viewer.getGameExit().setNextLevel(level, null);
+				this.viewer.getGameExit().setNextLevelScoreScreen(showScoreScreen);
 				this.ui.endGame(showScoreScreen);
 			});
 			return null;
@@ -423,7 +438,9 @@ final class CampaignNatives {
 			return null;
 		});
 		add("SaveGameCheckpoint", (arguments, globalScope, triggerScope) -> {
-			this.viewer.requestSaveGame(CSaveStorage.savedGame(noneIfNull(string(arguments, 0))));
+			final FileHandle checkpoint = CSaveStorage.savedGame(noneIfNull(string(arguments, 0)));
+			this.viewer.requestSaveGame(checkpoint);
+			CheckpointSaves.delete(this.viewer.scriptUiState.getCheckpointSaves().record(checkpoint));
 			return null;
 		});
 		add("DisableRestartMission", (arguments, globalScope, triggerScope) -> {
@@ -472,7 +489,12 @@ final class CampaignNatives {
 	private boolean isCampaignMission() {
 		final String mapFile = this.viewer.getMapFileName();
 		final String mapPath = mapFile == null ? "" : mapFile.toLowerCase(Locale.ROOT).replace('/', '\\');
-		return mapPath.contains(CLASSIC_CAMPAIGN_FOLDER) || mapPath.contains(REFORGED_CAMPAIGN_FOLDER);
+		if (mapPath.contains(CLASSIC_CAMPAIGN_FOLDER) || mapPath.contains(REFORGED_CAMPAIGN_FOLDER)) {
+			return true;
+		}
+		// A map of the custom campaign being played is that campaign's mission.
+		final War3Campaign custom = War3Campaign.playing();
+		return (custom != null) && custom.hasMap(mapFile);
 	}
 
 	/** Classic Reign of Chaos maps are .w3m, The Frozen Throne and Reforged ones .w3x. */
@@ -576,7 +598,10 @@ final class CampaignNatives {
 			this.ui.setMusicVolume(integer(arguments, 0));
 			return null;
 		});
-		add("GetSoundIsLoading", (arguments, globalScope, triggerScope) -> BooleanJassValue.FALSE);
+		add("GetSoundIsLoading", (arguments, globalScope, triggerScope) -> {
+			final CSound sound = object(arguments, 0);
+			return BooleanJassValue.of((sound != null) && sound.isLoading());
+		});
 		add("VolumeGroupSetVolume", (arguments, globalScope, triggerScope) -> {
 			final CSoundVolumeGroup group = object(arguments, 0);
 			if (group != null) {
@@ -602,7 +627,10 @@ final class CampaignNatives {
 				bool(arguments, 1), real(arguments, 2), real(arguments, 3))));
 		add("UnregisterStackedSound", soundSetter((sound, arguments) -> this.viewer.getStackedSounds()
 				.unregister(sound, bool(arguments, 1), real(arguments, 2), real(arguments, 3))));
-		ignored("SetCinematicAudio");
+		add("SetCinematicAudio", (arguments, globalScope, triggerScope) -> {
+			this.viewer.getSoundMixer().setCinematicAudio(bool(arguments, 0));
+			return null;
+		});
 		add("KillSoundWhenDone", soundSetter((sound, arguments) -> sound.killWhenDone()));
 	}
 
@@ -687,10 +715,14 @@ final class CampaignNatives {
 				new AbilityPointTarget(local(camera().getNoisyTargetX()), local(camera().getNoisyTargetY()))));
 		add("GetCameraEyePositionLoc", (arguments, globalScope, triggerScope) -> new HandleJassValue(locationType,
 				new AbilityPointTarget(local(camera().getEyeX()), local(camera().getEyeY()))));
-		// Measured: a smoothing factor does not change a timed pan (linear with it too). The original applies it to
-		// the free camera, which has no such movement here.
-		ignored("CameraSetSmoothingFactor", "CameraSetDepthOfFieldScale", "CameraSetFocalDistance",
-				"BlzCameraSetupSetCameraType");
+		// Measured: a smoothing factor does not change a timed pan (linear with it too); it eases the movement the
+		// player makes with the keys and the screen edge.
+		add("CameraSetSmoothingFactor", (arguments, globalScope, triggerScope) -> {
+			camera().setSmoothingFactor(real(arguments, 0));
+			return null;
+		});
+		// The picture has no depth of field pass.
+		ignored("CameraSetDepthOfFieldScale", "CameraSetFocalDistance");
 		// Measured: an empty name leaves a running model camera as it is.
 		add("SetCinematicCamera", (arguments, globalScope, triggerScope) -> {
 			final String file = string(arguments, 0);
@@ -707,7 +739,16 @@ final class CampaignNatives {
 		});
 		// Measured: neither changes the camera's rotation or the target the camera natives report, with the unit
 		// turning or moving or the rotation running its time.
-		ignored("SetCameraRotateMode", "SetCameraOrientController");
+		add("SetCameraRotateMode", (arguments, globalScope, triggerScope) -> {
+			camera().setRotateMode(real(arguments, 0), real(arguments, 1), real(arguments, 2), real(arguments, 3));
+			return null;
+		});
+		add("SetCameraOrientController", (arguments, globalScope, triggerScope) -> {
+			final CUnit unit = object(arguments, 0);
+			camera().setOrientController(unit == null ? null : this.viewer.getRenderPeer(unit), real(arguments, 1),
+					real(arguments, 2));
+			return null;
+		});
 		add("BlzCameraSetupApplyForceDurationSmooth", (arguments, globalScope, triggerScope) -> {
 			final com.etheller.warsmash.viewer5.handlers.w3x.camera.CustomCameraSetup setup = object(arguments, 0);
 			if (setup != null) {
@@ -749,7 +790,6 @@ final class CampaignNatives {
 			return new StringJassValue(
 					(gameUI != null) && gameUI.hasSkinField(key) ? gameUI.getSkinField(key) : key);
 		});
-		add("BlzIsSelectionEnabled", (arguments, globalScope, triggerScope) -> BooleanJassValue.TRUE);
 		add("EnableSelect", (arguments, globalScope, triggerScope) -> {
 			final MeleeUI meleeUI = meleeUI();
 			if (meleeUI != null) {
@@ -818,18 +858,27 @@ final class CampaignNatives {
 		});
 		registerUbersplats();
 		registerTerrainDeformations();
-		// Occlusion and the fog at the map edge have no drawing here yet; HD water and terrain fog extras do not exist
-		// in the classic graphics.
-		// The old fog natives and the water ripples have no counterpart in the classic graphics; a single player game
-		// has no other player to wait for at a sync point, and the intro shot belongs to the loading screen.
-		ignored("SetTerrainFog", "SetUnitFog", "SetWaterDeforms", "TriggerSyncStart", "TriggerSyncReady",
-				"SetIntroShotText", "SetIntroShotModel");
-		ignored("EnableOcclusion", "EnableWorldFogBoundary", "SetHDWaterParamsEx", "BlzSetTerrainFogDrawOverSky",
-				"BlzSetTerrainFogMaxLinearDensity", "SetTerrainFogExV", "PreloadRefresh", "PreloadEndEx",
-				"SyncSelections",
-				"CreateCommandButtonEffect", "CreateUpgradeCommandButtonEffect", "CreateLearnCommandButtonEffect",
-				"DestroyCommandButtonEffect", "TriggerRegisterCommandEvent", "TriggerRegisterUpgradeCommandEvent",
-				"SetItemColor");
+		// Nothing draws occluded units or the water ripples yet. HD water does not exist in the classic graphics.
+		add("EnableOcclusion", (arguments, globalScope, triggerScope) -> {
+			this.viewer.viewSettings.occlusion = bool(arguments, 0);
+			return null;
+		});
+		add("EnableWorldFogBoundary", (arguments, globalScope, triggerScope) -> {
+			this.viewer.viewSettings.worldFogBoundary = bool(arguments, 0);
+			if (this.viewer.terrain != null) {
+				this.viewer.terrain.setWorldFogBoundary(this.viewer.viewSettings.worldFogBoundary);
+			}
+			return null;
+		});
+		add("SetWaterDeforms", (arguments, globalScope, triggerScope) -> {
+			this.viewer.viewSettings.waterDeforms = bool(arguments, 0);
+			return null;
+		});
+		// Measured on 1.29: the old fog natives, with their five unnamed reals, change nothing on screen whatever the
+		// arguments; SetTerrainFogEx is the one that fogs.
+		ignored("SetTerrainFog", "SetUnitFog");
+		ignored("SetIntroShotText", "SetIntroShotModel");
+		ignored("SetHDWaterParamsEx", "PreloadRefresh", "PreloadEndEx");
 	}
 
 	private interface UbersplatAction {
@@ -859,7 +908,7 @@ final class CampaignNatives {
 			state.alpha = integer(arguments, 6);
 			state.forcePaused = bool(arguments, 7);
 			state.noBirthTime = bool(arguments, 8);
-			state.handleId = (state.name != null) && (this.viewer.terrain.uberSplatTable.get(state.name) != null)
+			state.handleId = (state.name != null) && this.viewer.hasSimulationUberSplat(state.name)
 					? this.simulation.getHandleIdAllocator().createUbersplatId()
 					: -1;
 			if (state.handleId != -1) {
@@ -1028,11 +1077,41 @@ final class CampaignNatives {
 			return null;
 		});
 		final HandleJassType minimapiconType = type("minimapicon");
-		add("CreateMinimapIconAtLoc", (arguments, globalScope, triggerScope) -> new HandleJassValue(minimapiconType,
-				null));
-		add("CreateMinimapIconOnUnit", (arguments, globalScope, triggerScope) -> new HandleJassValue(minimapiconType,
-				null));
-		ignored("DestroyMinimapIcon", "SetMinimapIconOrphanDestroy");
+		add("CreateMinimapIcon", (arguments, globalScope, triggerScope) -> newMinimapIcon(minimapiconType,
+				real(arguments, 0), real(arguments, 1), null, arguments, 2));
+		add("CreateMinimapIconAtLoc", (arguments, globalScope, triggerScope) -> {
+			final AbilityPointTarget location = object(arguments, 0);
+			return newMinimapIcon(minimapiconType, location == null ? 0f : location.x,
+					location == null ? 0f : location.y, null, arguments, 1);
+		});
+		add("CreateMinimapIconOnUnit", (arguments, globalScope, triggerScope) -> {
+			final CUnit unit = object(arguments, 0);
+			if (unit == null) {
+				return new HandleJassValue(minimapiconType, null);
+			}
+			return newMinimapIcon(minimapiconType, 0f, 0f, unit, arguments, 1);
+		});
+		add("SetMinimapIconVisible", (arguments, globalScope, triggerScope) -> {
+			final ScriptMinimapIcon icon = object(arguments, 0);
+			if (icon != null) {
+				icon.setVisible(bool(arguments, 1));
+			}
+			return null;
+		});
+		add("SetMinimapIconOrphanDestroy", (arguments, globalScope, triggerScope) -> {
+			final ScriptMinimapIcon icon = object(arguments, 0);
+			if (icon != null) {
+				icon.setOrphanDestroy(bool(arguments, 1));
+			}
+			return null;
+		});
+		add("DestroyMinimapIcon", (arguments, globalScope, triggerScope) -> {
+			final ScriptMinimapIcon icon = object(arguments, 0);
+			if (icon != null) {
+				this.viewer.getScriptMinimapIcons().remove(icon);
+			}
+			return null;
+		});
 		add("SetAltMinimapIcon", (arguments, globalScope, triggerScope) -> {
 			this.viewer.setAltMinimapIcon(string(arguments, 0));
 			return null;
@@ -1044,6 +1123,18 @@ final class CampaignNatives {
 			}
 			return null;
 		});
+	}
+
+	/** The colour, path and fog mask of a minimap icon start at {@code first}; a missing fog mask shows it everywhere. */
+	private HandleJassValue newMinimapIcon(final HandleJassType minimapiconType, final float x, final float y,
+			final CUnit unit, final List<JassValue> arguments, final int first) {
+		final Object fogState = object(arguments, first + 4);
+		final int fogMask = fogState instanceof CFogState ? ((CFogState) fogState).getId()
+				: fogState instanceof ConvertedConstant ? ((ConvertedConstant) fogState).getValue() : 7;
+		final ScriptMinimapIcon icon = new ScriptMinimapIcon(x, y, unit, integer(arguments, first),
+				integer(arguments, first + 1), integer(arguments, first + 2), string(arguments, first + 3), fogMask);
+		this.viewer.getScriptMinimapIcons().add(icon);
+		return new HandleJassValue(minimapiconType, icon);
 	}
 
 	private void registerUnits() {
@@ -1294,8 +1385,6 @@ final class CampaignNatives {
 			}
 			return null;
 		});
-		// Hero and unit overrides the classic data has no field for in the interface yet.
-		ignored("BlzShowUnitTeamGlow");
 		add("SetPlayerHandicapDamage", (arguments, globalScope, triggerScope) -> {
 			final CPlayer player = object(arguments, 0);
 			if (player != null) {

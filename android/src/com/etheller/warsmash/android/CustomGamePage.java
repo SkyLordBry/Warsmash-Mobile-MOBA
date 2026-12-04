@@ -25,6 +25,7 @@ import android.widget.TextView;
 import com.etheller.warsmash.launcher.CampaignChoice;
 import com.etheller.warsmash.launcher.CustomGame;
 import com.etheller.warsmash.launcher.LauncherBoard;
+import com.etheller.warsmash.launcher.MapIssue;
 import com.etheller.warsmash.launcher.MapListCache;
 import com.etheller.warsmash.launcher.MapSections;
 import com.etheller.warsmash.launcher.SkinArt;
@@ -120,13 +121,13 @@ final class CustomGamePage extends LauncherViews {
 		final float rightX = t ? 656 : 430;
 		this.customRight = new FrameLayout(this.activity);
 		place(content, this.customRight, rightX, 0, b.contentW - rightX, b.contentH);
-		action(view, 0, glueLabel("CANCEL", "Cancel"), v -> this.activity.homePage.showHome());
+		action(view, 0, glueLabel("CANCEL"), v -> this.activity.homePage.showHome());
 		this.customAdvanced = t ? null
 				: action(view, 1, getString(R.string.game_advanced), v -> showAdvancedSheet());
 		if (this.customAdvanced != null) {
 			this.customAdvanced.setEnabled(false);
 		}
-		this.customStart = action(view, 2, glueLabel("KEY_START_GAME", "Start Game"), v -> startCustom());
+		this.customStart = action(view, 2, glueLabel("KEY_START_GAME"), v -> startCustom());
 		this.customStart.setEnabled(false);
 		this.activity.setPage(view, LauncherActivity.PAGE_CUSTOM);
 		if (chosen != null) {
@@ -171,7 +172,7 @@ final class CustomGamePage extends LauncherViews {
 		final TextView mark = text("!", icon * 0.5f, this.activity.art.gold());
 		mark.setGravity(Gravity.CENTER);
 		row.addView(mark, new LinearLayout.LayoutParams(px(icon), px(icon)));
-		final TextView title = text(file + " · " + reason, line * 0.46f, this.activity.art.text2());
+		final TextView title = fitWidth(text(file + " · " + reason, line * 0.46f, this.activity.art.text2()), 0.7f);
 		title.setSingleLine(true);
 		title.setEllipsize(android.text.TextUtils.TruncateAt.END);
 		final LinearLayout.LayoutParams titleParams = new LinearLayout.LayoutParams(0,
@@ -199,12 +200,24 @@ final class CustomGamePage extends LauncherViews {
 		mark.addView(players, new FrameLayout.LayoutParams(MATCH, MATCH));
 		row.addView(mark, new LinearLayout.LayoutParams(px(icon), px(icon)));
 		final CharSequence name = LauncherKit.glueText(entry.label);
-		final TextView title = text(name, line * 0.56f, this.activity.art.text());
+		final boolean playable = entry.issue == MapIssue.NONE;
+		// A map the engine cannot play stays in the list, greyed, with the reason beside its name; a long name is cut
+		// before the reason is.
+		final TextView title = fitWidth(
+				text(name, line * 0.56f, playable ? this.activity.art.text() : this.activity.art.text2()), 0.7f);
 		final LinearLayout.LayoutParams titleParams = new LinearLayout.LayoutParams(0,
 				ViewGroup.LayoutParams.WRAP_CONTENT, 1);
 		titleParams.leftMargin = px(18);
 		row.addView(title, titleParams);
-		row.setContentDescription(name);
+		if (!playable) {
+			final TextView reason = text("\u00b7 " + issueText(entry.issue, true), line * 0.44f,
+					this.activity.art.text2());
+			final LinearLayout.LayoutParams reasonParams = new LinearLayout.LayoutParams(
+					ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+			reasonParams.leftMargin = px(10);
+			row.addView(reason, reasonParams);
+		}
+		row.setContentDescription(playable ? name : name + ", " + issueText(entry.issue, false));
 		return row;
 	}
 
@@ -259,9 +272,9 @@ final class CustomGamePage extends LauncherViews {
 		place(map, minimap, frame, frame, picture, picture);
 		final float factsX = frame + picture + (t ? 36 : 14);
 		final float factsW = mapW - factsX - frame;
-		final CharSequence suggested = glueLabel("COLON_SUGGESTED_PLAYERS", "Suggested Players:");
-		final CharSequence size = glueLabel("COLON_MAP_SIZE", "Map Size:");
-		final CharSequence tileset = glueLabel("COLON_TILESET", "Tileset:");
+		final CharSequence suggested = glueLabel("COLON_SUGGESTED_PLAYERS");
+		final CharSequence size = glueLabel("COLON_MAP_SIZE");
+		final CharSequence tileset = glueLabel("COLON_TILESET");
 		if (t) {
 			place(map, text(mapTitle(details), 42, this.activity.art.text()), factsX, frame, factsW, -1);
 			final CharSequence[][] facts = { { suggested, LauncherKit.glueText(details.suggested) },
@@ -270,7 +283,7 @@ final class CustomGamePage extends LauncherViews {
 			for (int i = 0; i < facts.length; i++) {
 				final float y = frame + 76 + (i * 46);
 				place(map, text(facts[i][0], 30, this.activity.art.gold()), factsX, y, labelW, -1);
-				place(map, text(facts[i][1], 30, this.activity.art.text()), factsX + labelW + 10, y,
+				place(map, fitWidth(text(facts[i][1], 30, this.activity.art.text()), 0.7f), factsX + labelW + 10, y,
 						factsW - labelW - 10, -1);
 			}
 			final float descriptionY = frame + 76 + (3 * 46) + 20;
@@ -291,9 +304,9 @@ final class CustomGamePage extends LauncherViews {
 		final float rowW = slotsW - (2 * frame);
 		final float headerH = t ? 56 : 0;
 		if (t) {
-			final float[] columns = slotColumns(rowW);
-			final String[] headers = { glue("PLAYER", "Player"), glue("COLON_RACE", "Race"), glue("TEAM", "Team"),
-				glue("COLOR", "Color") };
+			final float[] columns = slotColumns(rowW, details);
+			final String[] headers = { glue("PLAYER"), glue("COLON_RACE"), glue("TEAM"),
+				glue("COLOR") };
 			for (int i = 0; i < headers.length; i++) {
 				place(slots, text(LauncherKit.glueText(headers[i]).toString().replace(":", ""), 28,
 						this.activity.art.gold()),
@@ -324,14 +337,32 @@ final class CustomGamePage extends LauncherViews {
 		return this.activity.board.tablet ? 154 : 96;
 	}
 
-	/** Where the slot columns start and how wide they are: player, race, team and colour, as 40 : 24 : 15 : 18. */
-	private float[] slotColumns(final float w) {
+	/** Where the slot columns start and how wide they are: player, race, team and colour; a force name needs the room. */
+	private float[] slotColumns(final float w, final GameCatalog.MapDetails details) {
 		final boolean t = this.activity.board.tablet;
 		final float gap = t ? 16 : 6;
-		final float player = w * (t ? 0.40f : 0.38f);
-		final float race = w * (t ? 0.24f : 0.28f);
-		final float team = w * 0.15f;
-		final float color = w - player - race - team - (3 * gap);
+		float player = w * (t ? 0.34f : 0.34f);
+		float race = w * (t ? 0.22f : 0.26f);
+		final float baseTeam = w * (t ? 0.24f : 0.21f);
+		float team = baseTeam;
+		int longest = 0;
+		for (final String name : teamNames(details)) {
+			longest = Math.max(longest, name.length());
+		}
+		// The team's box keeps its name whole at a readable size; the other two columns give up the room it needs.
+		final float menuH = t ? 130 : 88;
+		final float rim = this.activity.art.reforged() ? Math.max(8, menuH * 0.3f) : Math.max(4, menuH * 0.22f);
+		final float room = (rim + 4) + Math.max(rim + 4, Math.min(menuH, 72) * 0.8f);
+		final float needed = room + (longest * 0.42f * (t ? 38 : 22));
+		team = Math.min(Math.max(team, needed), w * 0.36f);
+		player -= (team - baseTeam) / 2;
+		race -= (team - baseTeam) / 2;
+		// The colour is a square button as high as the menus; what that frees goes to the name, race and team.
+		final float color = menuH;
+		final float spare = w - player - race - team - (3 * gap) - color;
+		player += spare * 0.45f;
+		race += spare * 0.3f;
+		team += spare * 0.25f;
 		return new float[] { 0, player, player + gap, race, player + race + (2 * gap), team,
 			player + race + team + (3 * gap), color };
 	}
@@ -343,7 +374,7 @@ final class CustomGamePage extends LauncherViews {
 		final float rowH = slotRowH();
 		final float menuH = t ? 130 : 88;
 		final float textSize = t ? 38 : 22;
-		final float[] columns = slotColumns(w);
+		final float[] columns = slotColumns(w, details);
 		final FrameLayout row = new FrameLayout(this.activity);
 		final float menuY = t ? 0 : (rowH - menuH) / 2;
 		final boolean editable = !CustomGame.fixedSlots(details);
@@ -354,23 +385,39 @@ final class CustomGamePage extends LauncherViews {
 					columns[0], menuY, columns[1], menuH);
 		}
 		else {
-			// Fixed player settings lock race, team and colour, not who plays: a player slot can still be given to a
-			// computer (DotA's allies and enemies), as in the original lobby.
-			final boolean typeEditable = editable || (slot.type == 1);
-			place(row, dropdown(glueList(SLOT_TYPES, 1), this.lobby.slotTypes[index], typeEditable, menuH, textSize,
-					choice -> this.lobby.slotTypes[index] = choice), columns[0], menuY, columns[1], menuH);
+			// A user slot also offers the player's own name: choosing it moves the player to this slot (and its team).
+			final boolean take = this.lobby.canTake(details, index);
+			final String[] types = glueList(SLOT_TYPES, 1);
+			final String[] items = take ? java.util.Arrays.copyOf(types, types.length + 1) : types;
+			if (take) {
+				items[types.length] = GameCatalog.currentProfile(this.activity);
+			}
+			place(row, dropdown(items, this.lobby.slotTypes[index], CustomGame.typeEditable(details, index), menuH,
+					textSize, choice -> {
+						if (choice >= types.length) {
+							this.lobby.take(details, index);
+							this.customRight.removeAllViews();
+							fillMapDetails(details);
+						}
+						else if (this.lobby.setType(details, index, choice)) {
+							// The slot's colour was another slot's: it shows the free one it got.
+							this.customRight.removeAllViews();
+							fillMapDetails(details);
+						}
+					}), columns[0], menuY, columns[1], menuH);
 		}
-		place(row, dropdown(glueList(RACES, 0), this.lobby.slotRaces[index], editable, menuH, textSize,
+		place(row, dropdown(glueList(RACES, 0), this.lobby.slotRaces[index],
+				CustomGame.raceEditable(details, index), menuH, textSize,
 				choice -> this.lobby.slotRaces[index] = choice), columns[2], menuY, columns[3], menuH);
 		final String[] teams = teamNames(details);
 		final int team = this.lobby.slotTeams[index] >= 0 ? this.lobby.slotTeams[index]
 				: CustomGame.defaultTeam(details, index);
-		place(row, dropdown(teams, Math.min(team, teams.length - 1), editable && !details.fixedSettings, menuH,
+		place(row, dropdown(teams, Math.min(team, teams.length - 1), editable, menuH,
 				textSize, choice -> this.lobby.slotTeams[index] = choice), columns[4], menuY, columns[5], menuH);
 		final String[] colors = glueList(COLOR_NAMES, 0);
 		final int color = this.lobby.colorOf(details, index);
 		place(row, dropdown(colors, color, editable, menuH, textSize, choice -> this.lobby.slotColors[index] = choice,
-				PLAYER_COLORS), columns[6], menuY, columns[7], menuH);
+				PLAYER_COLORS, () -> this.lobby.takenColors(details, index)), columns[6], menuY, columns[7], menuH);
 		return row;
 	}
 
@@ -391,9 +438,9 @@ final class CustomGamePage extends LauncherViews {
 	}
 
 	private CharSequence[] optionLabels() {
-		return new CharSequence[] { glueLabel("LOCK_TEAMS", "Lock Teams"),
+		return new CharSequence[] { glueLabel("LOCK_TEAMS"),
 			glueLabel("FULL_SHARED_UNIT_CONTROL", getString(R.string.game_shared_control)),
-			glueLabel("RANDOM_RACES", "Random Races"), glueLabel("RANDOM_HERO", "Random Hero") };
+			glueLabel("RANDOM_RACES"), glueLabel("RANDOM_HERO") };
 	}
 
 	/**
@@ -403,7 +450,7 @@ final class CustomGamePage extends LauncherViews {
 	private void addAdvanced(final FrameLayout parent, final float x, final float y, final float w, final float h) {
 		final float frame = this.activity.board.pageInset;
 		final FrameLayout panel = framed(parent, x, y, w, h);
-		place(panel, text(glueLabel("ADVANCED_OPTIONS", "Advanced Options"), 34, this.activity.art.gold()), frame,
+		place(panel, text(glueLabel("ADVANCED_OPTIONS"), 34, this.activity.art.gold()), frame,
 				frame - 4,
 				w - (2 * frame), -1);
 		final CharSequence[] labels = optionLabels();
@@ -416,9 +463,9 @@ final class CustomGamePage extends LauncherViews {
 					top + (i * step), w - (2 * frame), 94);
 		}
 		final float observersY = top + 19 + (labels.length * step) + 6;
-		place(panel, text(glueLabel("COLON_OBSERVERS", "Observers:"), 27, this.activity.art.gold()), frame, observersY,
+		place(panel, text(glueLabel("COLON_OBSERVERS"), 27, this.activity.art.gold()), frame, observersY,
 				w - (2 * frame), -1);
-		place(panel, dropdown(new String[] { glue("NONE", "None") }, 0, true, 80, 33, null), frame,
+		place(panel, dropdown(new String[] { glue("NONE") }, 0, true, 80, 33, null), frame,
 				observersY + 40, w - (2 * frame), 80);
 	}
 
@@ -433,7 +480,7 @@ final class CustomGamePage extends LauncherViews {
 			return;
 		}
 		final float edge = 32;
-		place(box, text(glueLabel("ADVANCED_OPTIONS", "Advanced Options"), 30, this.activity.art.gold()), edge + 16,
+		place(box, text(glueLabel("ADVANCED_OPTIONS"), 30, this.activity.art.gold()), edge + 16,
 				edge + 8,
 				1120 - (2 * edge) - 32, -1);
 		final CharSequence[] labels = optionLabels();
@@ -452,6 +499,10 @@ final class CustomGamePage extends LauncherViews {
 	private void startCustom() {
 		final GameCatalog.MapDetails details = this.mapDetails;
 		if (details == null) {
+			return;
+		}
+		if (details.issue != MapIssue.NONE) {
+			this.activity.dialogs.showMessage(getString(R.string.game_not_started), issueText(details.issue, false));
 			return;
 		}
 		this.activity.preferences.edit().putInt(KEY_LAUNCH_RACE, this.lobby.playerRace()).apply();

@@ -42,7 +42,7 @@ class SmashJassLexer {
     "\24\46\1\60\1\37\1\61\1\0\1\27\1\0\1\10\1\7\1\22"+
     "\1\14\1\12\1\20\1\4\1\25\1\16\1\46\1\23\1\5\1\33"+
     "\1\13\1\6\1\30\1\31\1\24\1\11\1\15\1\21\1\17\1\35"+
-    "\1\34\1\26\1\32\12\0\1\53\u1fa2\0\1\53\1\53\uffff\0\uffff\0\uffff\0\uffff\0\uffff\0\uffff\0\uffff\0\uffff\0\uffff\0\uffff\0\uffff\0\uffff\0\uffff\0\uffff\0\uffff\0\uffff\0\udfe6\0";
+    "\1\34\1\26\1\32\12\0\1\53\u1fa2\0\1\53\1\53\uded5\0\1\47\u2129\0\uffff\0\uffff\0\uffff\0\uffff\0\uffff\0\uffff\0\uffff\0\uffff\0\uffff\0\uffff\0\uffff\0\uffff\0\uffff\0\uffff\0\uffff\0\udfe6\0";
 
   /** 
    * Translates characters to character classes
@@ -581,10 +581,11 @@ class SmashJassLexer {
 	}
 
 	/*
-	 * Warcraft III reads the escapes \n \t \r \b \f \" and \\ in one pass from left to right, so "a\\nb" is a
-	 * backslash, n and b, and a path like "Maps\\new.txt" keeps its backslash. Any other backslash stays as it is.
+	 * Warcraft III reads the escapes \n \t \r \b \f \" \' and \\ in one pass from left to right, so "a\\nb" is a
+	 * backslash, n and b, and a path like "Maps\\new.txt" keeps its backslash. Any other escape (\q, \0, \x41, a backslash and a
+	 * digit) is a syntax error there that refuses the whole script.
 	 */
-	static String unescapeStringLiteral(final String content) {
+	private String unescapeStringLiteral(final String content) {
 		if (content.indexOf('\\') == -1) {
 			return content;
 		}
@@ -613,12 +614,13 @@ class SmashJassLexer {
 				result.append('\f');
 				break;
 			case '"':
+			case '\'':
 			case '\\':
 				result.append(escaped);
 				break;
 			default:
-				result.append(c).append(escaped);
-				break;
+				throw new IllegalStateException((getLine() + 1) + ":" + getColumn() + ": Invalid string escape "
+						+ c + escaped);
 			}
 		}
 		return result.toString();
@@ -691,7 +693,7 @@ class SmashJassLexer {
 		if (peekNext() == '.') {
 			zzMarkedPos++;
 			extendDigits(10);
-			yylval = Double.parseDouble(yytext());
+			yylval = com.etheller.interpreter.ast.util.JassNumbers.parseLiteral(yytext());
 			return SmashJassParser.Lexer.REAL;
 		}
 		yylval = parseLiteral(0, 8);
@@ -720,7 +722,7 @@ class SmashJassLexer {
     char [] map = new char[0x110000];
     int i = 0;  /* index in packed string  */
     int j = 0;  /* index in unpacked array */
-    while (i < 170) {
+    while (i < 174) {
       int  count = packed.charAt(i++);
       char value = packed.charAt(i++);
       do map[j++] = value; while (--count > 0);

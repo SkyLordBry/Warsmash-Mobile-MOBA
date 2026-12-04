@@ -3,6 +3,7 @@ package com.etheller.warsmash.android;
 import java.util.List;
 import java.util.function.Consumer;
 import java.util.function.IntConsumer;
+import java.util.function.Supplier;
 
 import android.graphics.Bitmap;
 import android.graphics.Color;
@@ -20,6 +21,7 @@ import android.text.InputFilter;
 import android.text.InputType;
 import android.text.SpannableString;
 import android.text.Spanned;
+import android.text.TextPaint;
 import android.text.TextUtils;
 import android.text.TextWatcher;
 import android.text.style.RelativeSizeSpan;
@@ -35,7 +37,9 @@ import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
 
+import com.etheller.warsmash.launcher.GlueText;
 import com.etheller.warsmash.launcher.LauncherBoard;
+import com.etheller.warsmash.launcher.MapIssue;
 import com.etheller.warsmash.launcher.SkinArt;
 import com.etheller.warsmash.launcher.SmallCaps;
 
@@ -59,6 +63,22 @@ abstract class LauncherViews {
 
 	String getString(final int id, final Object... formatArgs) {
 		return this.activity.getString(id, formatArgs);
+	}
+
+	/** A launcher text looked up by its resource name, as the desktop launcher names it. */
+	String stringNamed(final String name) {
+		final int id = this.activity.getResources().getIdentifier(name, "string", this.activity.getPackageName());
+		if (id == 0) {
+			throw new IllegalArgumentException("No launcher text " + name);
+		}
+		return this.activity.getString(id);
+	}
+
+	/** What a map's issue is told with: the sentence, or the few words that stand beside the map in a list. */
+	String issueText(final MapIssue issue, final boolean tag) {
+		final String name = tag ? issue.tag : issue.message;
+		final int id = this.activity.getResources().getIdentifier(name, "string", this.activity.getPackageName());
+		return id != 0 ? this.activity.getString(id) : issue.english;
 	}
 
 	int px(final float design) {
@@ -94,6 +114,29 @@ abstract class LauncherViews {
 		view.setSingleLine(true);
 		view.setEllipsize(TextUtils.TruncateAt.END);
 		view.setShadowLayer(1, size * this.activity.scale * 0.07f, size * this.activity.scale * 0.07f, Color.BLACK);
+		return view;
+	}
+
+	/**
+	 * A text wider than its box shrinks, down to the given part of its size, before it is cut with an ellipsis. The
+	 * width is only known once the box is laid out, so the size follows the layout.
+	 */
+	TextView fitWidth(final TextView view, final float smallest) {
+		final float full = view.getTextSize();
+		view.addOnLayoutChangeListener((v, left, top, right, bottom, oldLeft, oldTop, oldRight, oldBottom) -> {
+			final int room = right - left - view.getPaddingLeft() - view.getPaddingRight();
+			final CharSequence shown = view.getText();
+			if ((room <= 0) || (shown.length() == 0)) {
+				return;
+			}
+			final TextPaint paint = new TextPaint(view.getPaint());
+			paint.setTextSize(full);
+			final float wide = paint.measureText(shown, 0, shown.length());
+			final float size = wide <= room ? full : Math.max(full * smallest, full * room / wide);
+			if (Math.abs(size - view.getTextSize()) > 0.5f) {
+				view.setTextSize(TypedValue.COMPLEX_UNIT_PX, size);
+			}
+		});
 		return view;
 	}
 
@@ -142,7 +185,12 @@ abstract class LauncherViews {
 	}
 
 	String glue(final String key, final String fallback) {
-		return this.activity.art.string(key, fallback);
+		return GlueText.shown(key, this.activity.art.string(key, null), fallback);
+	}
+
+	/** The game data's text for the key; when it has none, the launcher's own text in the game language. */
+	String glue(final String key) {
+		return glue(key, this.activity.glueFallback(key));
 	}
 
 	/** A vertical or horizontal gradient with stops, which GradientDrawable cannot place. */
@@ -176,7 +224,8 @@ abstract class LauncherViews {
 	float addTabs(final FrameLayout content, final int[] labels, final int selected,
 			final IntConsumer open) {
 		final LauncherBoard b = this.activity.board;
-		final float tabW = (b.contentW - (5 * b.tabGap)) / 6;
+		final int slots = Math.max(6, labels.length);
+		final float tabW = (b.contentW - ((slots - 1) * b.tabGap)) / slots;
 		for (int i = 0; i < labels.length; i++) {
 			final int tab = i;
 			final LauncherKit.GlueButton button = button(getString(labels[i]), b.tabH, b.tabText,
@@ -271,7 +320,7 @@ abstract class LauncherViews {
 		final LinearLayout row = new LinearLayout(this.activity);
 		row.setGravity(Gravity.CENTER_VERTICAL);
 		row.setPadding(px(6), 0, px(8), 0);
-		final TextView view = text(title, Math.min(rowH * 0.86f, 84) * 0.46f, this.activity.art.gold());
+		final TextView view = fitWidth(text(title, Math.min(rowH * 0.86f, 84) * 0.46f, this.activity.art.gold()), 0.7f);
 		final LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1);
 		params.leftMargin = px(18);
 		row.addView(view, params);
@@ -293,7 +342,15 @@ abstract class LauncherViews {
 		final float[] place = b.actionSlot(slot);
 		final float x = place[0];
 		final float w = place[1];
-		final LauncherKit.GlueButton button = button(label, b.backH, b.tablet ? 36 : 30, listener);
+		final float textSize = b.tablet ? 36 : 30;
+		final LauncherKit.GlueButton button = button(label, b.backH, textSize, listener);
+		// A longer label shrinks to stay inside the button's rim instead of running into its edges.
+		final int rim = px(this.activity.art.reforged() ? Math.max(8, b.backH * 0.3f) : Math.max(4, b.backH * 0.22f));
+		button.setPadding(rim, 0, rim, 0);
+		button.setHorizontallyScrolling(false);
+		final int fullSize = Math.round(textSize * this.activity.scale);
+		button.setAutoSizeTextTypeUniformWithConfiguration(Math.max(1, Math.round(fullSize * 0.6f)), fullSize, 1,
+				TypedValue.COMPLEX_UNIT_PX);
 		button.setMain(slot == 2);
 		if (slot == 2) {
 			button.setTone(LauncherKit.GlueButton.TONE_CONFIRM);
@@ -306,10 +363,14 @@ abstract class LauncherViews {
 		return LauncherKit.glueText(glue(key, fallback));
 	}
 
+	CharSequence glueLabel(final String key) {
+		return LauncherKit.glueText(glue(key));
+	}
+
 	String[] glueList(final String[][] table, final int keyColumn) {
 		final String[] labels = new String[table.length];
 		for (int i = 0; i < table.length; i++) {
-			labels[i] = glue(table[i][keyColumn], table[i][keyColumn + 1]);
+			labels[i] = glue(table[i][keyColumn]);
 		}
 		return labels;
 	}
@@ -323,6 +384,15 @@ abstract class LauncherViews {
 	/** @param colors with them the menu shows a colour (a player colour menu), its items named in their colour */
 	View dropdown(final String[] items, final int selected, final boolean enabled, final float height,
 			final float textSize, final IntConsumer chosen, final int[] colors) {
+		return dropdown(items, selected, enabled, height, textSize, chosen, colors, null);
+	}
+
+	/**
+	 * @param taken the colours the other slots have, read each time the palette opens (they change while it is
+	 *            closed), or null when every colour is free
+	 */
+	View dropdown(final String[] items, final int selected, final boolean enabled, final float height,
+			final float textSize, final IntConsumer chosen, final int[] colors, final Supplier<boolean[]> taken) {
 		final FrameLayout box = new FrameLayout(this.activity);
 		box.setBackground(LauncherKit.GlueButton.backdrop(this.activity.art, px(height),
 				LauncherKit.GlueButton.TONE_PLAIN));
@@ -333,9 +403,11 @@ abstract class LauncherViews {
 		final TextView label = text(LauncherKit.glueText(items[selected]), textSize,
 				enabled ? LauncherKit.GlueButton.restText(this.activity.art) : LauncherKit.DISABLED);
 		label.setGravity(Gravity.CENTER_VERTICAL);
-		// A longer item shrinks to the button rather than being cut.
+		// A longer item shrinks to the button rather than being cut; auto-sizing treats a horizontally scrolling
+		// (single line) text as unbounded, so that is switched off.
+		label.setHorizontallyScrolling(false);
 		final int fullSize = Math.round(textSize * this.activity.scale);
-		label.setAutoSizeTextTypeUniformWithConfiguration(Math.max(1, Math.round(fullSize * 0.65f)), fullSize, 1,
+		label.setAutoSizeTextTypeUniformWithConfiguration(Math.max(1, Math.round(fullSize * 0.55f)), fullSize, 1,
 				TypedValue.COMPLEX_UNIT_PX);
 		final FrameLayout.LayoutParams labelParams = new FrameLayout.LayoutParams(MATCH, MATCH);
 		labelParams.leftMargin = px(rim + 4);
@@ -347,12 +419,10 @@ abstract class LauncherViews {
 			label.setVisibility(View.GONE);
 			swatch.setBackgroundColor(colors[selected]);
 			swatch.setAlpha(enabled ? 1f : 0.5f);
-			// Sized from the button, not its height: a narrow column (the LAN lobby's) keeps the colour inside the rim.
-			final FrameLayout.LayoutParams swatchParams = new FrameLayout.LayoutParams(MATCH,
-					px(Math.max(8, (height - (2 * rim)) * 0.55f)), Gravity.CENTER);
-			final float inset = Math.max(4, rim * 0.6f);
-			swatchParams.leftMargin = px(inset);
-			swatchParams.rightMargin = px(inset);
+			// A square of the button's height less an inset, so the button stays square wherever it is placed.
+			final float inset = Math.max(6, rim * 0.7f);
+			final int side = px(Math.max(8, height - (2 * inset)));
+			final FrameLayout.LayoutParams swatchParams = new FrameLayout.LayoutParams(side, side, Gravity.CENTER);
 			box.addView(swatch, swatchParams);
 		}
 		else {
@@ -369,16 +439,20 @@ abstract class LauncherViews {
 		}
 		box.setEnabled(enabled);
 		box.setContentDescription(LauncherKit.glueText(items[selected]).toString());
+		// A long item that the button had to shrink is read in full on a long press.
+		box.setTooltipText(LauncherKit.glueText(items[selected]));
 		if (enabled && (chosen != null)) {
 			final int[] current = { selected };
 			onTap(box, false,
-					v -> this.activity.dialogs.showChoices(box, items, current[0], textSize, colors, choice -> {
+					v -> this.activity.dialogs.showChoices(box, items, current[0], textSize, colors,
+							taken == null ? null : taken.get(), choice -> {
 						current[0] = choice;
 						label.setText(LauncherKit.glueText(items[choice]));
 						if (swatch != null) {
 							swatch.setBackgroundColor(colors[choice]);
 						}
 						box.setContentDescription(LauncherKit.glueText(items[choice]).toString());
+						box.setTooltipText(LauncherKit.glueText(items[choice]));
 						chosen.accept(choice);
 					}));
 		}
@@ -474,5 +548,70 @@ abstract class LauncherViews {
 			}
 			return false;
 		});
+	}
+
+	private static final long HINT_MILLIS = 3000;
+	private static final long HINT_MAX_MILLIS = 15000;
+	private TextView hint;
+
+	/** A short tip beside a view, which goes by itself; long-press or tap on a mark shows it. */
+	void showHint(final View anchor, final String note) {
+		hideHint();
+		final LauncherBoard b = this.activity.board;
+		final int[] at = new int[2];
+		anchor.getLocationInWindow(at);
+		final int[] origin = new int[2];
+		this.activity.root.getLocationInWindow(origin);
+		// The tip stays inside the panel the choice is in.
+		View panel = anchor;
+		while ((panel.getParent() instanceof View) && !(panel instanceof ScrollView)) {
+			panel = (View) panel.getParent();
+		}
+		final int[] area = new int[2];
+		panel.getLocationInWindow(area);
+		final int left = area[0] - origin[0];
+		final int top = area[1] - origin[1];
+		final int width = panel instanceof ScrollView ? panel.getWidth() : px(b.width);
+		final int height = panel instanceof ScrollView ? panel.getHeight() : px(b.height);
+		final int border = px(b.tablet ? 8 : 6);
+		final TextView tip = text(note, b.small, Color.WHITE);
+		tip.setSingleLine(false);
+		tip.setEllipsize(null);
+		tip.setBackground(panelFrame(b.tablet ? 8 : 6, Color.rgb(0x08, 0x08, 0x10)));
+		tip.setPadding(border + px(12), border + px(8), border + px(12), border + px(8));
+		final int maxWidth = Math.min(px(b.tablet ? 900 : 700), width);
+		tip.setMaxWidth(maxWidth);
+		tip.measure(View.MeasureSpec.makeMeasureSpec(maxWidth, View.MeasureSpec.AT_MOST),
+				View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED));
+		final FrameLayout.LayoutParams params = new FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT,
+				ViewGroup.LayoutParams.WRAP_CONTENT);
+		params.leftMargin = Math.max(left, Math.min(at[0] - origin[0] - px(8), left + width - tip.getMeasuredWidth()));
+		final int below = at[1] - origin[1] + anchor.getHeight() + px(6);
+		final int above = at[1] - origin[1] - px(6) - tip.getMeasuredHeight();
+		// Below the choice, else above it, so the tip never covers the choice; a tip too tall for the panel either way
+		// reaches out of it over the board.
+		if (below + tip.getMeasuredHeight() <= top + height) {
+			params.topMargin = below;
+		}
+		else if (above >= top) {
+			params.topMargin = above;
+		}
+		else if (below + tip.getMeasuredHeight() <= px(b.height)) {
+			params.topMargin = below;
+		}
+		else {
+			params.topMargin = Math.max(0, above);
+		}
+		this.activity.root.addView(tip, params);
+		this.hint = tip;
+		// A longer tip stays long enough to be read.
+		tip.postDelayed(this::hideHint, Math.min(HINT_MAX_MILLIS, Math.max(HINT_MILLIS, note.length() * 60L)));
+	}
+
+	void hideHint() {
+		if (this.hint != null) {
+			this.activity.root.removeView(this.hint);
+			this.hint = null;
+		}
 	}
 }

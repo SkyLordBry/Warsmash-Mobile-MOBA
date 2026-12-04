@@ -6,6 +6,7 @@ import java.util.List;
 
 import com.badlogic.gdx.math.Rectangle;
 import com.etheller.warsmash.viewer5.handlers.w3x.environment.PathingGrid;
+import com.etheller.warsmash.viewer5.handlers.w3x.save.SavedTransient;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CFogMaskSettings;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CSightWorld;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.trigger.enumtypes.CFogState;
@@ -35,24 +36,62 @@ public class CPlayerFogOfWar {
 	}
 	private final int width;
 	private final int height;
+	private final int cellCount;
 	// Plain arrays: a get or put per cell on a direct buffer is slow on Android, and vision checks touch every cell
-	// in sight of every unit each second.
-	private final byte[] fogOfWar;
-	private final byte[] detection;
-	private final ByteBuffer fogOfWarBuffer;
+	// in sight of every unit each second. Made when the first cell differs from the others: of the 28 players of a
+	// big map many never see anything, and their fog stays masked.
+	private byte[] fogOfWar;
+	/** The state of every cell while there is no array of them. */
+	private byte allCells = -1;
+	/**
+	 * Made with the first cell something detects: of a map's players only those with a detector ever need it, and it
+	 * is let go again at a fog update that finds nothing was detected since the one before.
+	 */
+	private byte[] detection;
+	private boolean detectedSinceUpdate;
+	@SavedTransient
+	private ByteBuffer fogOfWarBuffer;
 
 	public CPlayerFogOfWar(final PathingGrid pathingGrid) {
 		this.width = (pathingGrid.getWidth() / PATHING_RATIO) + 1;
 		this.height = (pathingGrid.getHeight() / PATHING_RATIO) + 1;
-		final int fogOfWarBufferLen = this.width * this.height;
-		this.fogOfWar = new byte[fogOfWarBufferLen];
-		this.detection = new byte[fogOfWarBufferLen];
-		Arrays.fill(this.fogOfWar, (byte) -1);
-		this.fogOfWarBuffer = ByteBuffer.wrap(this.fogOfWar);
+		this.cellCount = this.width * this.height;
+	}
+
+	private byte[] cells() {
+		if (this.fogOfWar == null) {
+			this.fogOfWar = new byte[this.cellCount];
+			Arrays.fill(this.fogOfWar, this.allCells);
+		}
+		return this.fogOfWar;
+	}
+
+	private byte cell(final int index) {
+		final byte[] cells = this.fogOfWar;
+		return cells == null ? this.allCells : cells[index];
+	}
+
+	private void putCell(final int index, final byte state) {
+		if ((this.fogOfWar != null) || (state != this.allCells)) {
+			cells()[index] = state;
+		}
+	}
+
+	private byte[] detection() {
+		if (this.detection == null) {
+			this.detection = new byte[this.cellCount];
+		}
+		this.detectedSinceUpdate = true;
+		return this.detection;
 	}
 
 	public void revealAll() {
-		Arrays.fill(this.fogOfWar, (byte) 0);
+		if (this.fogOfWar == null) {
+			this.allCells = 0;
+		}
+		else {
+			Arrays.fill(this.fogOfWar, (byte) 0);
+		}
 	}
 
 	/**
@@ -60,12 +99,13 @@ public class CPlayerFogOfWar {
 	 * players together, which only a picture uses.
 	 */
 	public void showMostVisibleOf(final List<CPlayerFogOfWar> sources) {
-		Arrays.fill(this.fogOfWar, (byte) -1);
+		final byte[] shown = cells();
+		Arrays.fill(shown, (byte) -1);
 		for (final CPlayerFogOfWar source : sources) {
-			final byte[] cells = source.fogOfWar;
-			for (int i = 0, n = Math.min(cells.length, this.fogOfWar.length); i < n; i++) {
-				if ((cells[i] & 0xFF) < (this.fogOfWar[i] & 0xFF)) {
-					this.fogOfWar[i] = cells[i];
+			for (int i = 0, n = Math.min(source.cellCount, shown.length); i < n; i++) {
+				final byte cell = source.cell(i);
+				if ((cell & 0xFF) < (shown[i] & 0xFF)) {
+					shown[i] = cell;
 				}
 			}
 		}
@@ -80,6 +120,11 @@ public class CPlayerFogOfWar {
 	}
 
 	public ByteBuffer getFogOfWarBuffer() {
+		// A loaded game brings the cells as a new array, which the buffer of the game before it does not wrap.
+		final byte[] cells = cells();
+		if ((this.fogOfWarBuffer == null) || (this.fogOfWarBuffer.array() != cells)) {
+			this.fogOfWarBuffer = ByteBuffer.wrap(cells);
+		}
 		return this.fogOfWarBuffer;
 	}
 
@@ -92,15 +137,15 @@ public class CPlayerFogOfWar {
 
 	private byte getState(CFogMaskSettings fogMaskSettings, final int indexX, final int indexY) {
 		final int index = (indexY * getWidth()) + indexX;
-		if ((index >= 0) && (index < this.fogOfWar.length)) {
-			return fogMaskSettings.getFogStateFromSettings(this.fogOfWar[index]);
+		if ((index >= 0) && (index < this.cellCount)) {
+			return fogMaskSettings.getFogStateFromSettings(cell(index));
 		}
 		return 0;
 	}
 
 	private byte getDetectionState(final int indexX, final int indexY) {
 		final int index = (indexY * getWidth()) + indexX;
-		if ((index >= 0) && (index < this.detection.length)) {
+		if ((this.detection != null) && (index >= 0) && (index < this.detection.length)) {
 			return this.detection[index];
 		}
 		return 0;
@@ -145,12 +190,12 @@ public class CPlayerFogOfWar {
 
 	private void setState(final int indexX, final int indexY, final byte fogOfWarState) {
 		final int writeIndex = (indexY * getWidth()) + indexX;
-		if ((writeIndex >= 0) && (writeIndex < this.fogOfWar.length)) {
+		if ((writeIndex >= 0) && (writeIndex < this.cellCount)) {
 			if (this.privateCells != null) {
 				// A cell that is visible only through a modifier made without shared vision stays out of what
 				// allies get; a cell something else already shows stays shared.
 				if (this.writingPrivate && (fogOfWarState == 0)) {
-					if (this.fogOfWar[writeIndex] != 0) {
+					if (cell(writeIndex) != 0) {
 						this.privateCells[writeIndex] = 1;
 						this.anyPrivateCells = true;
 					}
@@ -159,7 +204,7 @@ public class CPlayerFogOfWar {
 					this.privateCells[writeIndex] = 0;
 				}
 			}
-			this.fogOfWar[writeIndex] = fogOfWarState;
+			putCell(writeIndex, fogOfWarState);
 		}
 	}
 
@@ -170,7 +215,7 @@ public class CPlayerFogOfWar {
 	/** Cells set from now on by a modifier made without shared vision (until set false). */
 	public void setPrivateWrite(final boolean privateWrite) {
 		if (privateWrite && (this.privateCells == null)) {
-			this.privateCells = new byte[this.fogOfWar.length];
+			this.privateCells = new byte[this.cellCount];
 		}
 		this.writingPrivate = privateWrite;
 	}
@@ -206,9 +251,11 @@ public class CPlayerFogOfWar {
 
 	public void setDetecting(final int indexX, final int indexY, final CFogState fogOfWarState, byte detectLevels) {
 		final int writeIndex = (indexY * getWidth()) + indexX;
-		if ((writeIndex >= 0) && (writeIndex < this.fogOfWar.length)) {
-			this.fogOfWar[writeIndex] = fogOfWarState.getMask();
-			this.detection[writeIndex] |= detectLevels;
+		if ((writeIndex >= 0) && (writeIndex < this.cellCount)) {
+			putCell(writeIndex, fogOfWarState.getMask());
+			if (detectLevels != 0) {
+				detection()[writeIndex] |= detectLevels;
+			}
 			if (this.privateCells != null) {
 				this.privateCells[writeIndex] = 0;
 			}
@@ -219,7 +266,7 @@ public class CPlayerFogOfWar {
 	// units of one player mostly stand within each other's sight, so the terrain and line of sight checks are skipped.
 	private boolean isAlreadyVisible(final int indexX, final int indexY) {
 		final int index = (indexY * this.width) + indexX;
-		return (index >= 0) && (index < this.fogOfWar.length) && (this.fogOfWar[index] == 0)
+		return (index >= 0) && (index < this.cellCount) && (cell(index) == 0)
 				&& ((this.privateCells == null) || (this.privateCells[index] == 0));
 	}
 
@@ -363,12 +410,27 @@ public class CPlayerFogOfWar {
 
 	public void convertVisibleToFogged() {
 		final byte[] cells = this.fogOfWar;
-		for (int i = 0; i < cells.length; i++) {
-			if (cells[i] == 0) {
-				cells[i] = 127;
+		if (cells == null) {
+			if (this.allCells == 0) {
+				this.allCells = 127;
 			}
 		}
-		Arrays.fill(this.detection, (byte) 0);
+		else {
+			for (int i = 0; i < cells.length; i++) {
+				if (cells[i] == 0) {
+					cells[i] = 127;
+				}
+			}
+		}
+		if (this.detection != null) {
+			if (this.detectedSinceUpdate) {
+				Arrays.fill(this.detection, (byte) 0);
+			}
+			else {
+				this.detection = null;
+			}
+			this.detectedSinceUpdate = false;
+		}
 		if (this.anyPrivateCells) {
 			Arrays.fill(this.privateCells, (byte) 0);
 			this.anyPrivateCells = false;
@@ -377,33 +439,75 @@ public class CPlayerFogOfWar {
 
 	// Shared vision passes on only what the giver's own units and modifiers see; copying the cells first keeps vision
 	// another ally passed to the giver from reaching the receiver in the same update.
-	private byte[] ownFogOfWar;
+	// One bit per cell the giver sees itself (a later reader only asks whether a cell is visible); no bits while all
+	// cells are the same.
+	private long[] ownVisible;
+	private boolean ownAllVisible;
 	private byte[] ownDetection;
 
 	public void keepOwnVision() {
-		if (this.ownFogOfWar == null) {
-			this.ownFogOfWar = new byte[this.fogOfWar.length];
-			this.ownDetection = new byte[this.detection.length];
+		if ((this.fogOfWar == null) && !this.anyPrivateCells) {
+			this.ownVisible = null;
+			this.ownAllVisible = this.allCells == 0;
 		}
-		System.arraycopy(this.fogOfWar, 0, this.ownFogOfWar, 0, this.fogOfWar.length);
-		System.arraycopy(this.detection, 0, this.ownDetection, 0, this.detection.length);
-		if (this.anyPrivateCells) {
-			for (int i = 0; i < this.privateCells.length; i++) {
-				if (this.privateCells[i] != 0) {
-					this.ownFogOfWar[i] = 127;
+		else {
+			if (this.ownVisible == null) {
+				this.ownVisible = new long[(this.cellCount + 63) >>> 6];
+			}
+			else {
+				Arrays.fill(this.ownVisible, 0L);
+			}
+			final long[] visible = this.ownVisible;
+			final byte[] privateCells = this.anyPrivateCells ? this.privateCells : null;
+			for (int i = 0; i < this.cellCount; i++) {
+				if ((cell(i) == 0) && ((privateCells == null) || (privateCells[i] == 0))) {
+					visible[i >>> 6] |= 1L << i;
 				}
 			}
+		}
+		if (this.detection != null) {
+			if (this.ownDetection == null) {
+				this.ownDetection = new byte[this.detection.length];
+			}
+			System.arraycopy(this.detection, 0, this.ownDetection, 0, this.detection.length);
+		}
+		else {
+			this.ownDetection = null;
 		}
 	}
 
 	public void addOwnVisionOf(final CPlayerFogOfWar giver) {
-		final byte[] giverCells = giver.ownFogOfWar;
+		final long[] giverVisible = giver.ownVisible;
 		final byte[] giverDetection = giver.ownDetection;
-		final byte[] cells = this.fogOfWar;
-		for (int i = 0; i < cells.length; i++) {
-			if (giverCells[i] == 0) {
-				cells[i] = 0;
-				this.detection[i] |= giverDetection[i];
+		if (giverVisible == null) {
+			if (!giver.ownAllVisible) {
+				// The giver sees no cell of its own.
+				return;
+			}
+			if (this.fogOfWar == null) {
+				this.allCells = 0;
+			}
+			else {
+				Arrays.fill(this.fogOfWar, (byte) 0);
+			}
+			if (giverDetection != null) {
+				for (int i = 0; i < this.cellCount; i++) {
+					if (giverDetection[i] != 0) {
+						detection()[i] |= giverDetection[i];
+					}
+				}
+			}
+			return;
+		}
+		for (int word = 0; word < giverVisible.length; word++) {
+			long bits = giverVisible[word];
+			while (bits != 0) {
+				final int i = (word << 6) + Long.numberOfTrailingZeros(bits);
+				bits &= bits - 1;
+				putCell(i, (byte) 0);
+				if ((giverDetection != null) && (giverDetection[i] != 0)) {
+					detection()[i] |= giverDetection[i];
+				}
 			}
 		}
 	}

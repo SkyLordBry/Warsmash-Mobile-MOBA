@@ -14,6 +14,7 @@ import com.etheller.interpreter.ast.value.visitor.RealJassValueVisitor;
 import com.etheller.interpreter.ast.value.visitor.StringJassValueVisitor;
 import com.etheller.warsmash.parsers.jass.Jass2.CommonEnvironment;
 import com.etheller.warsmash.util.War3ID;
+import com.etheller.warsmash.viewer5.handlers.w3x.rendersim.RenderSpellEffect;
 import com.etheller.warsmash.viewer5.handlers.w3x.rendersim.ScriptEffect;
 import com.etheller.warsmash.viewer5.handlers.w3x.rendersim.ability.AbilityDataUI;
 import com.etheller.warsmash.viewer5.handlers.w3x.rendersim.ability.AbilityUI;
@@ -45,15 +46,18 @@ final class EffectNatives extends CommonNatives {
 					final CWidget targetWidget = arguments.get(1).visit(ObjectJassValueVisitor.getInstance());
 					final String attachPointName = arguments.get(2).visit(StringJassValueVisitor.getInstance());
 					return newHandle(effectType,
-							war3MapViewer.addSpecialEffectTarget(modelName, targetWidget, attachPointName));
+							held(war3MapViewer.addSpecialEffectTarget(modelName, targetWidget, attachPointName)));
 				});
 		jassProgramVisitor.getJassNativeManager().createNative("AddSpecialEffectLoc",
 				(arguments, globalScope, triggerScope) -> {
 					final String modelName = arguments.get(0).visit(StringJassValueVisitor.getInstance());
 					final AbilityPointTarget positionLoc = arguments.get(1)
 							.visit(ObjectJassValueVisitor.getInstance());
-					return newHandle(effectType, war3MapViewer.addSpecialEffect(modelName, positionLoc.x,
-							positionLoc.y, 0 /* facing */));
+					if (positionLoc == null) {
+						return effectType.getNullValue();
+					}
+					return newHandle(effectType, held(war3MapViewer.addSpecialEffect(modelName, positionLoc.x,
+							positionLoc.y, 0 /* facing */)));
 				});
 		jassProgramVisitor.getJassNativeManager().createNative("AddSpecialEffect",
 				(arguments, globalScope, triggerScope) -> {
@@ -61,7 +65,7 @@ final class EffectNatives extends CommonNatives {
 					final float x = arguments.get(1).visit(RealJassValueVisitor.getInstance()).floatValue();
 					final float y = arguments.get(2).visit(RealJassValueVisitor.getInstance()).floatValue();
 					return newHandle(effectType,
-							war3MapViewer.addSpecialEffect(modelName, x, y, 0 /* facing */));
+							held(war3MapViewer.addSpecialEffect(modelName, x, y, 0 /* facing */)));
 				});
 		jassProgramVisitor.getJassNativeManager().createNative("AddSpellEffectById",
 				(arguments, globalScope, triggerScope) -> {
@@ -70,8 +74,8 @@ final class EffectNatives extends CommonNatives {
 							.visit(ObjectJassValueVisitor.getInstance());
 					final double x = arguments.get(2).visit(RealJassValueVisitor.getInstance());
 					final double y = arguments.get(3).visit(RealJassValueVisitor.getInstance());
-					return newHandle(effectType, war3MapViewer.spawnSpellEffectEx((float) x, (float) y,
-							0 /* facing */, new War3ID(rawcode), whichEffectType, 0));
+					return newHandle(effectType, held(war3MapViewer.spawnSpellEffectEx((float) x, (float) y,
+							0 /* facing */, new War3ID(rawcode), whichEffectType, 0)));
 				});
 		jassProgramVisitor.getJassNativeManager().createNative("AddSpellEffectTargetById",
 				(arguments, globalScope, triggerScope) -> {
@@ -85,12 +89,12 @@ final class EffectNatives extends CommonNatives {
 						return newHandle(effectType, null);
 					}
 					if (attachmentPoint != null) {
-						return newHandle(effectType, war3MapViewer.spawnSpellEffectOnUnitEx(target,
-								new War3ID(rawcode), whichEffectType, 0, attachmentPoint));
+						return newHandle(effectType, held(war3MapViewer.spawnSpellEffectOnUnitEx(target,
+								new War3ID(rawcode), whichEffectType, 0, attachmentPoint)));
 					}
 					else {
-						return newHandle(effectType, war3MapViewer.spawnSpellEffectOnUnitEx(target,
-								new War3ID(rawcode), whichEffectType, 0));
+						return newHandle(effectType, held(war3MapViewer.spawnSpellEffectOnUnitEx(target,
+								new War3ID(rawcode), whichEffectType, 0)));
 					}
 				});
 		jassProgramVisitor.getJassNativeManager().createNative("AddSpellEffectByIdLoc",
@@ -99,10 +103,13 @@ final class EffectNatives extends CommonNatives {
 					final CEffectType whichEffectType = arguments.get(1)
 							.visit(ObjectJassValueVisitor.getInstance());
 					final AbilityPointTarget loc = arguments.get(2).visit(ObjectJassValueVisitor.getInstance());
+					if (loc == null) {
+						return effectType.getNullValue();
+					}
 					final float x = loc.x;
 					final float y = loc.y;
-					return newHandle(effectType, war3MapViewer.spawnSpellEffectEx(x, y, 0 /* facing */,
-							new War3ID(rawcode), whichEffectType, 0));
+					return newHandle(effectType, held(war3MapViewer.spawnSpellEffectEx(x, y, 0 /* facing */,
+							new War3ID(rawcode), whichEffectType, 0)));
 				});
 		// Measured: the versions that take the ability as a string make no effect and read nothing, even for abilities
 		// that exist; only the rawcode versions work.
@@ -234,6 +241,11 @@ final class EffectNatives extends CommonNatives {
 					}
 					return null;
 				});
+	}
+
+	/** An effect a script made lasts until the script destroys it. */
+	private static RenderSpellEffect held(final RenderSpellEffect effect) {
+		return effect == null ? null : effect.holdUntilDestroyed();
 	}
 
 	private String abilityEffect(final War3ID alias, final CEffectType artType, final int index) {

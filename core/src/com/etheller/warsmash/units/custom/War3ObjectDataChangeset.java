@@ -1,5 +1,7 @@
 package com.etheller.warsmash.units.custom;
 
+import java.io.ByteArrayOutputStream;
+import java.io.EOFException;
 import java.io.File;
 import java.io.FileInputStream;
 import java.io.IOException;
@@ -8,15 +10,14 @@ import java.nio.CharBuffer;
 import java.nio.charset.Charset;
 import java.nio.charset.CharsetEncoder;
 import java.nio.charset.CodingErrorAction;
+import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
-import java.util.HashMap;
 import java.util.HashSet;
 import java.util.Iterator;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
 
-import com.etheller.warsmash.util.Log;
 import com.etheller.warsmash.util.ParseUtils;
 import com.etheller.warsmash.util.War3ID;
 import com.google.common.io.LittleEndianDataInputStream;
@@ -144,7 +145,7 @@ public final class War3ObjectDataChangeset {
 
 	private int version;
 	private ObjectMap original = new ObjectMap();
-	private final ObjectMap custom = new ObjectMap();
+	private ObjectMap custom = new ObjectMap();
 	private char expected;
 	private War3ID lastused;
 
@@ -244,110 +245,6 @@ public final class War3ObjectDataChangeset {
 			return this.version >= 2;
 		}
 		return true;
-	}
-
-	public void renameids(final ObjectMap map, final boolean isOriginal) {
-		final War3ID nameId = getNameField();
-		final List<War3ID> idsToRemoveFromMap = new ArrayList<>();
-		final Map<War3ID, ObjectDataChangeEntry> idsToObjectsForAddingToMap = new HashMap<>();
-		for (final Iterator<Map.Entry<War3ID, ObjectDataChangeEntry>> iterator = map.iterator(); iterator.hasNext();) {
-			final Map.Entry<War3ID, ObjectDataChangeEntry> entry = iterator.next();
-			final ObjectDataChangeEntry current = entry.getValue();
-			final List<Change> nameEntry = current.getChanges().get(nameId);
-			if ((nameEntry != null) && !nameEntry.isEmpty()) {
-				final Change firstNameChange = nameEntry.get(0);
-				int pos = firstNameChange.getStrval().lastIndexOf("::");
-				if ((pos != -1) && (firstNameChange.getStrval().length() > (pos + 2))) {
-					String rest = firstNameChange.getStrval().substring(pos + 2);
-					if (rest.length() == 4) {
-						final War3ID newId = War3ID.fromString(rest);
-						final ObjectDataChangeEntry existingObjectWithMatchingId = map.get(newId);
-						if (isOriginal) {// obj.cpp: update id and name
-							current.setOldId(newId);
-						}
-						else {
-							current.setNewId(newId);
-						}
-						firstNameChange.setStrval(firstNameChange.getStrval().substring(0, pos));
-						if (existingObjectWithMatchingId != null) {
-							// obj.cpp: carry over all changes
-							final Iterator<Map.Entry<War3ID, List<Change>>> changeIterator = current.getChanges()
-									.iterator();
-							while (changeIterator.hasNext()) {
-								final Map.Entry<War3ID, List<Change>> changeIteratorNext = changeIterator.next();
-								final War3ID copiedChangeId = changeIteratorNext.getKey();
-								List<Change> changeListForFieldToOverwrite = existingObjectWithMatchingId.getChanges()
-										.get(copiedChangeId);
-								if (changeListForFieldToOverwrite == null) {
-									changeListForFieldToOverwrite = new ArrayList<>();
-								}
-								for (final Change changeToCopy : changeIteratorNext.getValue()) {
-									final Iterator<Change> replaceIterator = changeListForFieldToOverwrite.iterator();
-									boolean didOverwrite = false;
-									while (replaceIterator.hasNext()) {
-										final Change changeToOverwrite = replaceIterator.next();
-										if (changeToOverwrite.getLevel() != changeToCopy.getLevel()) {
-											// obj.cpp: we can only replace
-											// changes with the same
-											// level/variation
-											continue;
-										}
-										if (copiedChangeId.equals(nameId)) {
-											// obj.cpp: carry over further
-											// references
-											pos = changeToOverwrite.getStrval().lastIndexOf("::");
-											if ((pos != -1) && (changeToOverwrite.getStrval().length() > (pos + 2))) {
-												rest = changeToOverwrite.getStrval().substring(pos + 2);
-												if ((rest.length() == 4) || "REMOVE".equals(rest)) {
-													changeToCopy.setStrval(changeToCopy.getStrval() + "::" + rest);
-													// so if this is a peasant, whose name was "Peasant::hfoo"
-													// and when we copied his data onto the footman, we found
-													// that the footman was named "Footman::hkni", then at that
-													// point we set the peasant's name to be "Peasant::hkni"
-													// because we are about to copy it onto the footman.
-													// And, we already set it to just "Peasant", so
-													// appending the "::" and the 'rest' variable is enough.
-													// Then, on a further loop iteration, in theory
-													// we will copoy the footman who is named Peasant
-													// onto the knight.
-													//
-													// TODO but what if we already copied the footman onto the knight?
-													// did PitzerMike consider this in obj.cpp?
-												}
-											}
-										}
-										changeToOverwrite.copyFrom(changeToCopy);
-										didOverwrite = true;
-										break;
-									}
-									if (!didOverwrite) {
-										changeListForFieldToOverwrite.add(changeToCopy);
-										if (changeListForFieldToOverwrite.size() == 1) {
-											existingObjectWithMatchingId.getChanges().add(copiedChangeId,
-													changeListForFieldToOverwrite);
-										}
-									}
-								}
-							}
-						}
-						else { // obj.cpp: an object with that id didn't exist
-							idsToRemoveFromMap.add(entry.getKey());
-							idsToObjectsForAddingToMap.put(newId, current.clone());
-						}
-					}
-					else if ("REMOVE".equals(rest)) { // obj.cpp: want to remove the object
-						idsToRemoveFromMap.add(entry.getKey());
-					} // obj.cpp: in all other cases keep it untouched
-				}
-			}
-
-		}
-		for (final War3ID id : idsToRemoveFromMap) {
-			map.remove(id);
-		}
-		for (final Map.Entry<War3ID, ObjectDataChangeEntry> entry : idsToObjectsForAddingToMap.entrySet()) {
-			map.put(entry.getKey(), entry.getValue());
-		}
 	}
 
 	// ' ' - '/'
@@ -462,11 +359,10 @@ public final class War3ObjectDataChangeset {
 		mergetable(this.original, this.custom, obj.custom, collisionHandling);
 	}
 
-	public boolean loadtable(final LittleEndianDataInputStream stream, final ObjectMap map, final boolean isOriginal,
+	public void loadtable(final LittleEndianDataInputStream stream, final ObjectMap map, final boolean isOriginal,
 			final WTS wts, final boolean inlineWTS) throws IOException {
 		final War3ID noid = new War3ID(0);
-		final StringBuilder stringBuilder = new StringBuilder();
-		int ptr;
+		final ByteArrayOutputStream stringBytes = new ByteArrayOutputStream();
 		final int count = stream.readInt();
 		for (int i = 0; i < count; i++) {
 			final long nanoTime = System.nanoTime();
@@ -500,12 +396,8 @@ public final class War3ObjectDataChangeset {
 					final int reforgedJunk = stream.readInt();
 				}
 			}
-			final int ccount = stream.readInt();// Retera: I assume this is change count?
-			if ((ccount == 0) && isOriginal) {
-				// throw new IOException("we seem to have reached the end of the stream and get
-				// zeroes");
-				Log.warn("we seem to have reached the end of the stream and get zeroes");
-			}
+			// The World Editor keeps an entry with no changes for a standard object whose changes were undone.
+			final int ccount = stream.readInt();
 			if (isOriginal) {
 				debugprint("StandardUnit \"" + origid + "\" " + ccount + " {");
 			}
@@ -539,13 +431,7 @@ public final class War3ObjectDataChangeset {
 					debugprint("\t\tValue " + newlyReadChange.getLongval() + ",");
 					break;
 				case 3:
-					ptr = 0;
-					stringBuilder.setLength(0);
-					int charRead;
-					while ((charRead = stream.read()) != 0) {
-						stringBuilder.append((char) charRead);
-					}
-					newlyReadChange.setStrval(stringBuilder.toString());
+					newlyReadChange.setStrval(readString(stream, stringBytes, chid));
 					if (inlineWTS && (newlyReadChange.getStrval().length() > 8)
 							&& "TRIGSTR_".equals(newlyReadChange.getStrval().substring(0, 8))) {
 						newlyReadChange.setStrval(WTS.resolve(wts, newlyReadChange.getStrval()));
@@ -587,14 +473,6 @@ public final class War3ObjectDataChangeset {
 						existingObject.getChanges().add(chid, existingChanges);
 					}
 				}
-				if (!crap.equals(existingObject.getOldId()) && !crap.equals(existingObject.getNewId())
-						&& !crap.equals(noid)) {
-					for (int charIndex = 0; charIndex < 4; charIndex++) {
-						if ((crap.charAt(charIndex) < 32) || (crap.charAt(charIndex) > 126)) {
-							return false;
-						}
-					}
-				}
 				debugprint("\t}");
 			}
 			debugprint("}");
@@ -605,7 +483,21 @@ public final class War3ObjectDataChangeset {
 			final long endNanoTime = System.nanoTime();
 			final long deltaNanoTime = endNanoTime - nanoTime;
 		}
-		return true;
+	}
+
+	/** A string value: UTF-8 up to its terminating zero byte. */
+	private static String readString(final LittleEndianDataInputStream stream, final ByteArrayOutputStream bytes,
+			final War3ID field) throws IOException {
+		bytes.reset();
+		int read;
+		while ((read = stream.read()) != 0) {
+			if (read == -1) {
+				throw new EOFException("the file ends inside the string value of field " + field + " after "
+						+ bytes.size() + " bytes");
+			}
+			bytes.write(read);
+		}
+		return new String(bytes.toByteArray(), StandardCharsets.UTF_8);
 	}
 
 	private War3ID readWar3ID(final LittleEndianDataInputStream stream) throws IOException {
@@ -619,17 +511,37 @@ public final class War3ObjectDataChangeset {
 		if ((this.version != 1) && (this.version != 2) && (this.version != 3)) {
 			return false;
 		}
-		ObjectMap backup = this.original.clone();
-		if (!loadtable(stream, this.original, true, wts, inlineWTS)) {
-			this.original = backup;
-			return false;
+		final ObjectMap originalBefore = copyOf(this.original);
+		final ObjectMap customBefore = copyOf(this.custom);
+		try {
+			loadtable(stream, this.original, true, wts, inlineWTS);
+			loadtable(stream, this.custom, false, wts, inlineWTS);
 		}
-		backup = this.custom.clone();
-		if (!loadtable(stream, this.custom, false, wts, inlineWTS)) {
-			this.original = backup;
-			return false;
+		catch (final IOException | RuntimeException e) {
+			// a file that does not read leaves the changes of the files before it as they were
+			this.original = originalBefore;
+			this.custom = customBefore;
+			throw e;
 		}
 		return true;
+	}
+
+	/** A copy whose changes are copies too: reading a file changes the changes of objects it names again. */
+	private static ObjectMap copyOf(final ObjectMap map) {
+		final ObjectMap copy = new ObjectMap();
+		for (final Map.Entry<War3ID, ObjectDataChangeEntry> entry : map) {
+			final ObjectDataChangeEntry object = entry.getValue();
+			final ObjectDataChangeEntry objectCopy = new ObjectDataChangeEntry(object.getOldId(), object.getNewId());
+			for (final Map.Entry<War3ID, List<Change>> changes : object.getChanges()) {
+				final List<Change> changesCopy = new ArrayList<>(changes.getValue().size());
+				for (final Change change : changes.getValue()) {
+					changesCopy.add(change.clone());
+				}
+				objectCopy.getChanges().add(changes.getKey(), changesCopy);
+			}
+			copy.put(entry.getKey(), objectCopy);
+		}
+		return copy;
 	}
 
 	public boolean load(final File file, final WTS wts, final boolean inlineWTS) throws IOException {

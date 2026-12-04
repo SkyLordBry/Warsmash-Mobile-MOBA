@@ -70,7 +70,7 @@ public class CAbilityForkedLightning extends CAbilityTargetSpellBase {
 			if ((enumUnit != primary) && isInCone(enumUnit, originX, originY, dirX, dirY)
 					&& (alliesHit || !enumUnit.isUnitAlly(simulation.getPlayer(caster.getPlayerIndex())))
 					&& enumUnit.canBeAreaTargetedBy(simulation, caster, CAreaTargetVisibility.NOT_HIDDEN_GHOST, getTargetsAllowed(),
-							BooleanAbilityTargetCheckReceiver.<CWidget>getInstance().reset())) {
+							new BooleanAbilityTargetCheckReceiver<CWidget>())) {
 				candidates.add(enumUnit);
 			}
 			return false;

@@ -8,7 +8,6 @@ import java.io.File;
 import java.io.FileInputStream;
 import java.io.FileOutputStream;
 import java.io.IOException;
-import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
@@ -18,6 +17,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.atomic.AtomicLong;
 import java.util.zip.CRC32;
 
 import com.badlogic.gdx.Gdx;
@@ -44,6 +44,8 @@ public final class TextureTranscoder {
 		thread.setDaemon(true);
 		return thread;
 	});
+	private static final long MAX_PENDING_WRITE_BYTES = 8L << 20;
+	private static final AtomicLong PENDING_WRITE_BYTES = new AtomicLong();
 	private static File folder;
 	private static boolean folderTried;
 
@@ -66,8 +68,18 @@ public final class TextureTranscoder {
 	 */
 	public static CompressedMips transcode(final String path, final byte[] file, final int limit,
 			final Decoder decoder, final boolean normals) {
+		return transcode(path, new byte[][] { file }, limit, decoder, normals);
+	}
+
+	/**
+	 * As above, with the file in a holder the decoder empties once it has read the file: the file is some 5 MB of a
+	 * 2048 pixel texture, and the encoding that follows takes long enough for it to be let go meanwhile. Nothing here
+	 * reads the file past the checksum of its cache key.
+	 */
+	public static CompressedMips transcode(final String path, final byte[][] source, final int limit,
+			final Decoder decoder, final boolean normals) {
 		try {
-			final File cacheFile = cacheFile(path, file, limit);
+			final File cacheFile = cacheFile(path, source[0], limit);
 			if ((cacheFile != null) && cacheFile.isFile()) {
 				final CompressedMips cached = read(cacheFile);
 				if (cached != null) {
@@ -80,7 +92,7 @@ public final class TextureTranscoder {
 			}
 			final CompressedMips blocks = encode(levels, normals);
 			if (cacheFile != null) {
-				WRITER.execute(() -> write(cacheFile, blocks));
+				queueWrite(cacheFile, blocks);
 			}
 			return blocks;
 		}
@@ -90,41 +102,67 @@ public final class TextureTranscoder {
 		}
 	}
 
+	/**
+	 * The queued blocks stay on the Java heap until they are written, and a map loads textures faster than a phone's
+	 * storage takes them, so past a limit the loading thread writes the file itself.
+	 */
+	private static void queueWrite(final File cacheFile, final CompressedMips blocks) {
+		final long bytes = blocks.byteCount();
+		if (PENDING_WRITE_BYTES.addAndGet(bytes) > MAX_PENDING_WRITE_BYTES) {
+			try {
+				write(cacheFile, blocks);
+			}
+			finally {
+				PENDING_WRITE_BYTES.addAndGet(-bytes);
+			}
+			return;
+		}
+		WRITER.execute(() -> {
+			try {
+				write(cacheFile, blocks);
+			}
+			finally {
+				PENDING_WRITE_BYTES.addAndGet(-bytes);
+			}
+		});
+	}
+
 	static CompressedMips encode(final MipLevels levels, final boolean normals) {
+		final byte[] top = levels.getArray(0);
 		final int format = normals ? CompressedMips.FORMAT_RG11_EAC
-				: hasAlpha(levels.getRgba(0)) ? CompressedMips.FORMAT_RGBA8_ETC2_EAC
-						: CompressedMips.FORMAT_RGB8_ETC2;
+				: hasAlpha(top) ? CompressedMips.FORMAT_RGBA8_ETC2_EAC : CompressedMips.FORMAT_RGB8_ETC2;
 		final CompressedMips out = new CompressedMips(format);
-		for (int level = 0; level < levels.count(); level++) {
-			final int width = levels.getWidth(level);
-			final int height = levels.getHeight(level);
-			final ByteBuffer pixels = levels.getRgba(level).duplicate();
-			final byte[] rgba = new byte[width * height * 4];
-			pixels.position(0);
-			pixels.get(rgba);
-			final byte[] blocks;
-			if (format == CompressedMips.FORMAT_RG11_EAC) {
-				blocks = Etc2Encoder.encodeRg(rgba, width, height);
-			}
-			else if (format == CompressedMips.FORMAT_RGBA8_ETC2_EAC) {
-				blocks = Etc2Encoder.encodeRgba(rgba, width, height);
-			}
-			else {
-				blocks = Etc2Encoder.encodeRgb(rgba, width, height);
-			}
-			out.add(width, height, blocks);
+		final int count = levels.count();
+		final byte[][] pixels = new byte[count][];
+		final int[] widths = new int[count];
+		final int[] heights = new int[count];
+		for (int level = 0; level < count; level++) {
+			widths[level] = levels.getWidth(level);
+			heights[level] = levels.getHeight(level);
+			pixels[level] = level == 0 ? top : levels.getArray(level);
+		}
+		final int kind = format == CompressedMips.FORMAT_RG11_EAC ? Etc2Encoder.KIND_RG
+				: format == CompressedMips.FORMAT_RGBA8_ETC2_EAC ? Etc2Encoder.KIND_RGBA : Etc2Encoder.KIND_RGB;
+		final byte[][] blocks = Etc2Encoder.encodeLevels(pixels, widths, heights, kind == Etc2Encoder.KIND_RGB ? 8 : 16,
+				kind);
+		for (int level = 0; level < count; level++) {
+			out.add(widths[level], heights[level], blocks[level]);
 		}
 		return out;
 	}
 
-	private static boolean hasAlpha(final ByteBuffer rgba) {
-		final ByteBuffer pixels = rgba.duplicate();
-		for (int at = 3; at < pixels.limit(); at += 4) {
-			if (pixels.get(at) != (byte) 0xFF) {
+	private static boolean hasAlpha(final byte[] pixels) {
+		for (int at = 3; at < pixels.length; at += 4) {
+			if (pixels[at] != (byte) 0xFF) {
 				return true;
 			}
 		}
 		return false;
+	}
+
+	/** The folder the decoded textures are kept in, which also holds what other loaders learn; null where there is none. */
+	public static File cacheFolder() {
+		return folder();
 	}
 
 	private static synchronized File folder() {

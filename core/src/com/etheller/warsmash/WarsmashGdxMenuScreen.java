@@ -6,6 +6,7 @@ import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.nio.IntBuffer;
 import java.util.EnumSet;
+import java.util.Locale;
 import java.util.function.Consumer;
 
 import com.badlogic.gdx.Gdx;
@@ -25,10 +26,10 @@ import com.badlogic.gdx.math.Rectangle;
 import com.badlogic.gdx.math.Vector3;
 import com.badlogic.gdx.utils.BufferUtils;
 import com.badlogic.gdx.utils.viewport.ExtendViewport;
-import com.badlogic.gdx.utils.viewport.FitViewport;
 import com.badlogic.gdx.utils.viewport.Viewport;
 import com.etheller.warsmash.launcher.GameResult;
 import com.etheller.warsmash.input.touch.SliderHost;
+import com.etheller.warsmash.input.touch.VirtualCursor;
 import com.etheller.warsmash.datasources.BorrowedDataSource;
 import com.etheller.warsmash.datasources.DataSource;
 import com.etheller.warsmash.networking.uberserver.GamingNetworkConnectionImpl;
@@ -43,6 +44,7 @@ import com.etheller.warsmash.util.WarsmashUtils;
 import com.etheller.warsmash.viewer5.Camera;
 import com.etheller.warsmash.viewer5.CanvasProvider;
 import com.etheller.warsmash.viewer5.FogSettings;
+import com.etheller.warsmash.viewer5.FogStyle;
 import com.etheller.warsmash.viewer5.Model;
 import com.etheller.warsmash.viewer5.ModelInstance;
 import com.etheller.warsmash.viewer5.ModelViewer;
@@ -51,6 +53,7 @@ import com.etheller.warsmash.viewer5.RenderBatch;
 import com.etheller.warsmash.viewer5.Scene;
 import com.etheller.warsmash.viewer5.SolvedPath;
 import com.etheller.warsmash.viewer5.TextureMapper;
+import com.etheller.warsmash.viewer5.gl.ShaderFailure;
 import com.etheller.warsmash.viewer5.handlers.ModelHandler;
 import com.etheller.warsmash.viewer5.handlers.mdx.MdxComplexInstance;
 import com.etheller.warsmash.viewer5.handlers.mdx.MdxHandler;
@@ -60,6 +63,7 @@ import com.etheller.warsmash.viewer5.handlers.mdx.Sequence;
 import com.etheller.warsmash.viewer5.handlers.mdx.SequenceLoopMode;
 import com.etheller.warsmash.viewer5.handlers.w3x.AnimationTokens.PrimaryTag;
 import com.etheller.warsmash.viewer5.handlers.w3x.AnimationTokens.SecondaryTag;
+import com.etheller.warsmash.viewer5.handlers.w3x.ModelCinematic;
 import com.etheller.warsmash.viewer5.handlers.w3x.SequenceUtils;
 import com.etheller.warsmash.viewer5.handlers.w3x.War3MapViewer;
 import com.etheller.warsmash.viewer5.handlers.w3x.ui.MenuUI;
@@ -67,6 +71,8 @@ import com.etheller.warsmash.viewer5.handlers.w3x.ui.MenuUI;
 public class WarsmashGdxMenuScreen implements InputProcessor, Screen, SingleModelScreen, SliderHost {
 	private static final String MAPS_DOWNLOAD_DEFAULT = "Maps/Download";
 	private static final boolean ENABLE_AUDIO = true;
+	private static final PathSolver DIRECT_PATHS = (src, solverParams) -> new SolvedPath(src,
+			src.substring(src.lastIndexOf('.')));
 	private DataSource codebase;
 	/** Game data the caller opened and closes; the menu and its maps read it instead of opening their own. */
 	private DataSource gameData;
@@ -102,11 +108,21 @@ public class WarsmashGdxMenuScreen implements InputProcessor, Screen, SingleMode
 	private boolean reforgedLoadingScreens;
 	private int reforgedPortrait;
 	private GameEndListener gameEndListener;
+	private boolean startupFailed;
 	private String startupMap;
 	private String startupSlots;
 	private String startupProfile;
+	private String campaignEdition;
+	private String launcherPreferences;
 	private boolean launcherMode;
 	private boolean endsAtCampaignVictory;
+	/** The model cinematic of a campaign mission that is no map, while it plays in place of the menu; else null. */
+	private volatile ModelCinematic missionCinematic;
+	private String missionPath;
+	private int missionCampaign;
+	private String missionName;
+	private String missionDifficulty;
+	private float missionSeconds;
 	/** The menu shows the startup map's own loading screen while the rest of it is built. */
 	private boolean previewing;
 	private boolean previewTried;
@@ -126,6 +142,11 @@ public class WarsmashGdxMenuScreen implements InputProcessor, Screen, SingleMode
 		 *               launcher
 		 */
 		void gameEnded(GameResult result);
+
+		/** The menu could not be built, as when the GPU driver rejects a shader; the result is an error. */
+		default void startupFailed(final Throwable error, final GameResult result) {
+			gameEnded(result);
+		}
 	}
 
 	public WarsmashGdxMenuScreen(final DataTable warsmashIni, final WarsmashGdxMultiScreenGame game) {
@@ -142,17 +163,39 @@ public class WarsmashGdxMenuScreen implements InputProcessor, Screen, SingleMode
 			return;
 		}
 		Gdx.input.setInputProcessor(this);
-		this.menuUI.show();
+		if (!this.menuUI.isReturnUnfinished()) {
+			this.menuUI.show();
+		}
 	}
 
 	/**
 	 * Building the menu takes seconds, so it runs one step per frame with the loading view drawn in between.
 	 */
 	private void renderStartup() {
+		if (this.startupFailed) {
+			return;
+		}
 		if (this.startupStep < STARTUP_STEP_WEIGHTS.length) {
 			if (this.startupFrameShown) {
 				final long started = System.currentTimeMillis();
-				runStartupStep(this.startupStep);
+				try {
+					runStartupStep(this.startupStep);
+				}
+				catch (final ShaderFailure e) {
+					if (this.gameEndListener == null) {
+						throw e;
+					}
+					// A launcher waiting for the game tells the player why, rather than the program closing.
+					this.startupFailed = true;
+					final GameResult failed = new GameResult();
+					failed.result = "error";
+					failed.map = this.startupMap;
+					final String message = e.getMessage();
+					final int firstLineEnd = message.indexOf('\n');
+					failed.reason = firstLineEnd < 0 ? message : message.substring(0, firstLineEnd);
+					this.gameEndListener.startupFailed(e, failed);
+					return;
+				}
 				Log.warn("Startup step " + this.startupStep + ": " + (System.currentTimeMillis() - started)
 						+ " ms");
 				this.startupStep++;
@@ -183,6 +226,9 @@ public class WarsmashGdxMenuScreen implements InputProcessor, Screen, SingleMode
 		if (!this.previewTried && (this.startupMap != null) && (this.startupStep > FIRST_MENU_STEP)) {
 			this.previewTried = true;
 			this.previewing = this.menuUI.previewLoadingScreen(this.startupMap, this.startupSlots);
+			if (!this.previewing) {
+				this.menuUI.loadDeferredMenuModels();
+			}
 			if (this.previewing) {
 				resize(Gdx.graphics.getWidth(), Gdx.graphics.getHeight());
 			}
@@ -328,9 +374,14 @@ public class WarsmashGdxMenuScreen implements InputProcessor, Screen, SingleMode
 				}, new GamingNetworkConnectionImpl(server), mapDownloadDir);
 		this.menuUI.setWaitForTap(this.waitForTap);
 		this.menuUI.setLauncherMode(this.launcherMode);
+		this.menuUI.setDeferMenuModels(this.startupMap != null);
 		// The maps read the data the menu has open; the menu closes it, a finished map's close leaves it.
 		this.menuUI.setGameData(new BorrowedDataSource(this.codebase));
 		this.menuUI.setStartupProfile(this.startupProfile);
+		this.menuUI.setCampaignEdition(this.campaignEdition);
+		if (this.launcherPreferences != null) {
+			this.menuUI.setLauncherPreferences(this.launcherPreferences);
+		}
 		this.menuUI.setMapLoadFailureListener(this::mapLoadFailed);
 		this.menuUI.setReforgedLoadingScreens(this.reforgedLoadingScreens);
 		this.menuUI.setReforgedPortrait(this.reforgedPortrait);
@@ -371,45 +422,11 @@ public class WarsmashGdxMenuScreen implements InputProcessor, Screen, SingleMode
 		this.uiScene.camera.ortho(uiSceneX, uiSceneWidth + uiSceneX, uiSceneY, uiSceneHeight + uiSceneY, -1024f, 1024);
 	}
 
-	private void makeDruidSquare(final Scene scene) {
-		final MdxModel model2 = (MdxModel) this.viewer.load("units\\nightelf\\druidoftheclaw\\druidoftheclaw.mdx",
-				new PathSolver() {
-					@Override
-					public SolvedPath solve(final String src, final Object solverParams) {
-						return new SolvedPath(src, src.substring(src.lastIndexOf('.')), true);
-					}
-				}, null);
-		makePerfectSquare(scene, model2, 15);
-	}
-
-	private void singleAcolyteScene(final Scene scene) {
-		final MdxModel model2 = (MdxModel) this.viewer.load("units\\undead\\acolyte\\acolyte.mdx", new PathSolver() {
-			@Override
-			public SolvedPath solve(final String src, final Object solverParams) {
-				return new SolvedPath(src, src.substring(src.lastIndexOf('.')), true);
-			}
-		}, null);
-
-		final MdxComplexInstance instance3 = (MdxComplexInstance) model2.addInstance(0);
-
-		instance3.setScene(scene);
-
-		int animIndex = 0;
-		for (final Sequence s : model2.getSequences()) {
-			if (s.getName().toLowerCase().startsWith("stand work")) {
-				animIndex = model2.getSequences().indexOf(s);
-			}
-		}
-		instance3.setSequence(animIndex);
-
-		instance3.setSequenceLoopMode(SequenceLoopMode.ALWAYS_LOOP);
-	}
-
 	private void singleModelScene(final Scene scene, final String path, final String animName) {
 		final MdxModel model2 = War3MapViewer.loadModelMdx(this.viewer.dataSource, this.viewer, path, new PathSolver() {
 			@Override
 			public SolvedPath solve(final String src, final Object solverParams) {
-				return new SolvedPath(src, src.substring(src.lastIndexOf('.')), true);
+				return new SolvedPath(src, src.substring(src.lastIndexOf('.')));
 			}
 		}, null);
 
@@ -419,7 +436,7 @@ public class WarsmashGdxMenuScreen implements InputProcessor, Screen, SingleMode
 
 		int animIndex = 0;
 		for (final Sequence s : model2.getSequences()) {
-			if (s.getName().toLowerCase().startsWith(animName)) {
+			if (s.getName().toLowerCase(Locale.ROOT).startsWith(animName)) {
 				animIndex = model2.getSequences().indexOf(s);
 				break;
 			}
@@ -486,166 +503,6 @@ public class WarsmashGdxMenuScreen implements InputProcessor, Screen, SingleMode
 		}
 	}
 
-	private void acolytesHarvestingScene(final Scene scene) {
-
-		final MdxModel acolyteModel = (MdxModel) this.viewer.load("units\\undead\\acolyte\\acolyte.mdx",
-				new PathSolver() {
-					@Override
-					public SolvedPath solve(final String src, final Object solverParams) {
-						return new SolvedPath(src, src.substring(src.lastIndexOf('.')), true);
-					}
-				}, null);
-		final MdxModel mineEffectModel = (MdxModel) this.viewer
-				.load("abilities\\spells\\undead\\undeadmine\\undeadminecircle.mdx", new PathSolver() {
-					@Override
-					public SolvedPath solve(final String src, final Object solverParams) {
-						return new SolvedPath(src, src.substring(src.lastIndexOf('.')), true);
-					}
-				}, null);
-		for (int i = 0; i < 5; i++) {
-			final MdxComplexInstance acolyteInstance = (MdxComplexInstance) acolyteModel.addInstance(0);
-
-			acolyteInstance.setScene(scene);
-
-			int animIndex = i % acolyteModel.getSequences().size();
-			for (final Sequence s : acolyteModel.getSequences()) {
-				if (s.getName().toLowerCase().startsWith("stand work")) {
-					animIndex = acolyteModel.getSequences().indexOf(s);
-				}
-			}
-			acolyteInstance.setSequence(animIndex);
-
-			acolyteInstance.setSequenceLoopMode(SequenceLoopMode.ALWAYS_LOOP);
-
-			final double angle = ((Math.PI * 2) / 5) * i;
-			acolyteInstance.localLocation.x = (float) Math.cos(angle) * 256;
-			acolyteInstance.localLocation.y = (float) Math.sin(angle) * 256;
-			acolyteInstance.localRotation.setFromAxisRad(0, 0, 1, (float) (angle + Math.PI));
-
-			final MdxComplexInstance effectInstance = (MdxComplexInstance) mineEffectModel.addInstance(0);
-
-			effectInstance.setScene(scene);
-
-			effectInstance.setSequence(1);
-
-			effectInstance.setSequenceLoopMode(SequenceLoopMode.ALWAYS_LOOP);
-			effectInstance.localLocation.x = (float) Math.cos(angle) * 256;
-			effectInstance.localLocation.y = (float) Math.sin(angle) * 256;
-			effectInstance.localRotation.setFromAxisRad(0, 0, 1, (float) angle);
-
-		}
-		final MdxModel mineModel = (MdxModel) this.viewer.load("buildings\\undead\\hauntedmine\\hauntedmine.mdx",
-				new PathSolver() {
-					@Override
-					public SolvedPath solve(final String src, final Object solverParams) {
-						return new SolvedPath(src, src.substring(src.lastIndexOf('.')), true);
-					}
-				}, null);
-		final MdxComplexInstance mineInstance = (MdxComplexInstance) mineModel.addInstance(0);
-
-		mineInstance.setScene(scene);
-
-		mineInstance.setSequence(2);
-
-		mineInstance.setSequenceLoopMode(SequenceLoopMode.ALWAYS_LOOP);
-	}
-
-	private void acolytesHarvestingSceneJoke2(final Scene scene) {
-
-		final MdxModel acolyteModel = (MdxModel) this.viewer.load("units\\undead\\acolyte\\acolyte.mdx",
-				new PathSolver() {
-					@Override
-					public SolvedPath solve(final String src, final Object solverParams) {
-						return new SolvedPath(src, src.substring(src.lastIndexOf('.')), true);
-					}
-				}, null);
-		final MdxModel mineEffectModel = (MdxModel) this.viewer
-				.load("abilities\\spells\\undead\\undeadmine\\undeadminecircle.mdx", new PathSolver() {
-					@Override
-					public SolvedPath solve(final String src, final Object solverParams) {
-						return new SolvedPath(src, src.substring(src.lastIndexOf('.')), true);
-					}
-				}, null);
-		for (int i = 0; i < 5; i++) {
-			final MdxComplexInstance acolyteInstance = (MdxComplexInstance) acolyteModel.addInstance(0);
-
-			acolyteInstance.setScene(scene);
-
-			int animIndex = i % acolyteModel.getSequences().size();
-			for (final Sequence s : acolyteModel.getSequences()) {
-				if (s.getName().toLowerCase().startsWith("stand work")) {
-					animIndex = acolyteModel.getSequences().indexOf(s);
-				}
-			}
-			acolyteInstance.setSequence(animIndex);
-
-			acolyteInstance.setSequenceLoopMode(SequenceLoopMode.ALWAYS_LOOP);
-
-			final double angle = ((Math.PI * 2) / 5) * i;
-			acolyteInstance.localLocation.x = (float) Math.cos(angle) * 256;
-			acolyteInstance.localLocation.y = (float) Math.sin(angle) * 256;
-			acolyteInstance.localRotation.setFromAxisRad(0, 0, 1, (float) (angle + Math.PI));
-
-			final MdxComplexInstance effectInstance = (MdxComplexInstance) mineEffectModel.addInstance(0);
-
-			effectInstance.setScene(scene);
-
-			effectInstance.setSequence(1);
-
-			effectInstance.setSequenceLoopMode(SequenceLoopMode.ALWAYS_LOOP);
-			effectInstance.localLocation.x = (float) Math.cos(angle) * 256;
-			effectInstance.localLocation.y = (float) Math.sin(angle) * 256;
-			effectInstance.localRotation.setFromAxisRad(0, 0, 1, (float) angle);
-
-		}
-		final MdxModel mineModel = (MdxModel) this.viewer.load("units\\orc\\spiritwolf\\spiritwolf.mdx",
-				new PathSolver() {
-					@Override
-					public SolvedPath solve(final String src, final Object solverParams) {
-						return new SolvedPath(src, src.substring(src.lastIndexOf('.')), true);
-					}
-				}, null);
-		final MdxComplexInstance mineInstance = (MdxComplexInstance) mineModel.addInstance(0);
-
-		mineInstance.setScene(scene);
-
-		mineInstance.setSequence(0);
-		mineInstance.localScale.x = 2;
-		mineInstance.localScale.y = 2;
-		mineInstance.localScale.z = 2;
-
-		mineInstance.setSequenceLoopMode(SequenceLoopMode.ALWAYS_LOOP);
-		final MdxModel mineModel2 = (MdxModel) this.viewer
-				.load("abilities\\spells\\undead\\unsummon\\unsummontarget.mdx", new PathSolver() {
-					@Override
-					public SolvedPath solve(final String src, final Object solverParams) {
-						return new SolvedPath(src, src.substring(src.lastIndexOf('.')), true);
-					}
-				}, null);
-		final MdxComplexInstance mineInstance2 = (MdxComplexInstance) mineModel2.addInstance(0);
-
-		mineInstance2.setScene(scene);
-
-		mineInstance2.setSequence(0);
-
-		mineInstance2.setSequenceLoopMode(SequenceLoopMode.ALWAYS_LOOP);
-	}
-
-	private void makeFourHundred(final Scene scene, final MdxModel model2) {
-		for (int i = 0; i < 400; i++) {
-			final MdxComplexInstance instance3 = (MdxComplexInstance) model2.addInstance(0);
-			instance3.localLocation.x = ((i % 20) - 10) * 128;
-			instance3.localLocation.y = ((i / 20) - 10) * 128;
-
-			instance3.setScene(scene);
-
-			final int animIndex = i % model2.getSequences().size();
-			instance3.setSequence(animIndex);
-
-			instance3.setSequenceLoopMode(SequenceLoopMode.ALWAYS_LOOP);
-		}
-	}
-
 	private void makePerfectSquare(final Scene scene, final MdxModel model2, final int n) {
 		final int n2 = n * n;
 		for (int i = 0; i < n2; i++) {
@@ -683,6 +540,10 @@ public class WarsmashGdxMenuScreen implements InputProcessor, Screen, SingleMode
 		Gdx.gl30.glEnable(GL30.GL_SCISSOR_TEST);
 		final float deltaTime = Gdx.graphics.getDeltaTime();
 		Gdx.gl30.glBindVertexArray(WarsmashGdxGame.VAO);
+		if (this.missionCinematic != null) {
+			renderModelMission(deltaTime);
+			return;
+		}
 		this.cameraManager.updateCamera();
 		this.menuUI.update(deltaTime);
 		if ((this.mainInstance != null) && this.mainInstance.sequenceEnded
@@ -697,6 +558,82 @@ public class WarsmashGdxMenuScreen implements InputProcessor, Screen, SingleMode
 
 		Gdx.gl30.glActiveTexture(GL30.GL_TEXTURE0);
 		GammaOverlay.render(this.batch);
+	}
+
+	@Override
+	public boolean playModelMission(final String path, final int campaign, final String missionName,
+			final String difficulty) {
+		if (!this.loaded || (this.missionCinematic != null)) {
+			return false;
+		}
+		final MdxModel model = ModelCinematic.load(this.viewer.dataSource, this.viewer, DIRECT_PATHS, null, path);
+		if (model == null) {
+			return false;
+		}
+		// The menu's background goes, and with it the glue interface, for the length of the cinematic.
+		setModel(null, null);
+		this.scene.fogSettings.style = FogStyle.NONE;
+		this.menuUI.hide();
+		this.uiScene.show = false;
+		this.missionCinematic = ModelCinematic.playOnScene(this.scene, model);
+		this.missionPath = path;
+		this.missionCampaign = campaign;
+		this.missionName = missionName;
+		this.missionDifficulty = difficulty;
+		this.missionSeconds = 0;
+		return true;
+	}
+
+	public boolean isPlayingModelMission() {
+		return this.missionCinematic != null;
+	}
+
+	/** Skips the model cinematic of a campaign mission, which then ends as played. */
+	public boolean skipModelMission() {
+		if (this.missionCinematic == null) {
+			return false;
+		}
+		this.missionCinematic.skip();
+		return true;
+	}
+
+	private void renderModelMission(final float deltaTime) {
+		this.missionSeconds += deltaTime;
+		if (this.missionCinematic.isDone()) {
+			endModelMission();
+			return;
+		}
+		this.missionCinematic.placeWorldCamera();
+		this.viewer.updateAndRender();
+
+		WarsmashGdxGame.leaveViewerState(this.viewer.webGL);
+
+		Gdx.gl30.glActiveTexture(GL30.GL_TEXTURE0);
+	}
+
+	/**
+	 * The cinematic has played or was skipped: the mission is won. A launcher is told, as it is of a map's end; the
+	 * engine's own menu comes back to its campaign screens.
+	 */
+	private void endModelMission() {
+		this.missionCinematic.dispose();
+		this.missionCinematic = null;
+		recordVictory(this.missionPath, this.missionDifficulty);
+		final GameEndListener listener = this.gameEndListener;
+		if ((listener != null) && this.endsAtCampaignVictory) {
+			final GameResult ended = new GameResult();
+			ended.result = "victory";
+			ended.campaign = this.missionCampaign;
+			ended.map = this.missionPath;
+			ended.mapName = this.missionName == null ? "" : this.missionName;
+			ended.seconds = (int) this.missionSeconds;
+			ended.difficulty = this.missionDifficulty == null ? "" : this.missionDifficulty;
+			listener.gameEnded(ended);
+			return;
+		}
+		this.uiScene.show = true;
+		this.menuUI.show();
+		this.menuUI.onReturnFromGame(false);
 	}
 
 	@Override
@@ -875,6 +812,11 @@ public class WarsmashGdxMenuScreen implements InputProcessor, Screen, SingleMode
 		return (this.menuUI != null) && this.menuUI.isLoadingScreenShown();
 	}
 
+	/** Whether a game is on its way: asked for before the menu was built, or loading since. */
+	public boolean isStartingGame() {
+		return (this.pendingStart != null) || ((this.menuUI != null) && this.menuUI.isStartingGame());
+	}
+
 	/** Game data already open, read by the menu and its maps and left open when they end; set before it is shown. */
 	public void setGameData(final DataSource gameData) {
 		this.gameData = gameData;
@@ -882,6 +824,13 @@ public class WarsmashGdxMenuScreen implements InputProcessor, Screen, SingleMode
 
 	@Override
 	public boolean keyDown(final int keycode) {
+		if (this.missionCinematic != null) {
+			if ((keycode == Input.Keys.ESCAPE) || (keycode == Input.Keys.BACK) || (keycode == Input.Keys.SPACE)
+					|| (keycode == Input.Keys.ENTER)) {
+				skipModelMission();
+			}
+			return true;
+		}
 		if (keycode == Input.Keys.ENTER) {
 			if (Gdx.input.isKeyPressed(Input.Keys.ALT_LEFT) || Gdx.input.isKeyPressed(Input.Keys.ALT_RIGHT)) {
 				WarsmashUtils.toggleFullScreen();
@@ -893,16 +842,26 @@ public class WarsmashGdxMenuScreen implements InputProcessor, Screen, SingleMode
 
 	@Override
 	public boolean keyUp(final int keycode) {
+		if (this.missionCinematic != null) {
+			return true;
+		}
 		return this.menuUI.keyUp(keycode);
 	}
 
 	@Override
 	public boolean keyTyped(final char character) {
+		if (this.missionCinematic != null) {
+			return true;
+		}
 		return this.menuUI.keyTyped(character);
 	}
 
 	@Override
 	public boolean touchDown(final int screenX, final int screenY, final int pointer, final int button) {
+		if (this.missionCinematic != null) {
+			skipModelMission();
+			return false;
+		}
 		final float worldScreenY = this.game.getHeight() - screenY;
 
 		if (this.menuUI.touchDown(screenX, screenY, worldScreenY, button)) {
@@ -913,6 +872,9 @@ public class WarsmashGdxMenuScreen implements InputProcessor, Screen, SingleMode
 
 	@Override
 	public boolean touchUp(final int screenX, final int screenY, final int pointer, final int button) {
+		if (this.missionCinematic != null) {
+			return false;
+		}
 		final float worldScreenY = this.game.getHeight() - screenY;
 
 		if (this.menuUI.touchUp(screenX, screenY, worldScreenY, button)) {
@@ -923,6 +885,9 @@ public class WarsmashGdxMenuScreen implements InputProcessor, Screen, SingleMode
 
 	@Override
 	public boolean touchDragged(final int screenX, final int screenY, final int pointer) {
+		if (this.missionCinematic != null) {
+			return false;
+		}
 		final float worldScreenY = this.game.getHeight() - screenY;
 		if (this.menuUI.touchDragged(screenX, screenY, worldScreenY, pointer)) {
 			return false;
@@ -932,6 +897,9 @@ public class WarsmashGdxMenuScreen implements InputProcessor, Screen, SingleMode
 
 	@Override
 	public boolean mouseMoved(final int screenX, final int screenY) {
+		if (this.missionCinematic != null) {
+			return false;
+		}
 		final float worldScreenY = this.game.getHeight() - screenY;
 		if (this.menuUI.mouseMoved(screenX, screenY, worldScreenY)) {
 			return false;
@@ -941,7 +909,10 @@ public class WarsmashGdxMenuScreen implements InputProcessor, Screen, SingleMode
 
 	@Override
 	public boolean scrolled(final float amountX, final float amountY) {
-		return (this.menuUI != null) && this.menuUI.scrolled(Gdx.input.getX(), Gdx.input.getY(), amountY);
+		if (this.missionCinematic != null) {
+			return false;
+		}
+		return (this.menuUI != null) && this.menuUI.scrolled(VirtualCursor.getX(), VirtualCursor.getY(), amountY);
 	}
 
 	@Override
@@ -1148,6 +1119,16 @@ public class WarsmashGdxMenuScreen implements InputProcessor, Screen, SingleMode
 		this.startupProfile = profile;
 	}
 
+	/** See {@link MenuUI#setCampaignEdition(String)}; must be set before the menu is built. */
+	public void setCampaignEdition(final String campaignEdition) {
+		this.campaignEdition = campaignEdition;
+	}
+
+	/** See {@link MenuUI#setLauncherPreferences(String)}; must be set before the menu is built. */
+	public void setLauncherPreferences(final String launcherPreferences) {
+		this.launcherPreferences = launcherPreferences;
+	}
+
 	/** See {@link MenuUI#setLauncherMode(boolean)}; must be set before the menu is built. */
 	public void setLauncherMode(final boolean launcherMode) {
 		this.launcherMode = launcherMode;
@@ -1216,15 +1197,49 @@ public class WarsmashGdxMenuScreen implements InputProcessor, Screen, SingleMode
 		final GameResult failed = new GameResult();
 		failed.result = "error";
 		failed.map = mapFile;
+		failed.reason = this.menuUI.mapLoadFailureReason();
+		failed.issue = this.menuUI.mapLoadFailureIssue();
 		this.gameEndListener.gameEnded(failed);
 		return true;
 	}
 
+	/** The menu is not drawn while a game runs: its textures give their GPU memory back, see {@link #onReturnFromGame}. */
+	public void releaseGameTextures() {
+		if (this.viewer != null) {
+			this.viewer.evictAllTextures();
+		}
+	}
+
+	/** See {@link MenuUI#releaseTemplates()}. */
+	public void releaseMenuTemplates() {
+		if (this.menuUI != null) {
+			this.menuUI.releaseTemplates();
+		}
+	}
+
+	/** The loading screen's textures go once the game draws; the menu does not show it again before a return. */
+	public void releaseLoadingScreen() {
+		if (this.menuUI != null) {
+			this.menuUI.releaseLoadingScreen();
+		}
+	}
+
 	public void onReturnFromGame(final boolean forceCampaignSelect) {
-		this.menuUI.onReturnFromGame(forceCampaignSelect);
+		onReturnFromGame(forceCampaignSelect, false);
+	}
+
+	/** See {@link MenuUI#onReturnFromGame(boolean, boolean)}. */
+	public void onReturnFromGame(final boolean forceCampaignSelect, final boolean nextGameStarts) {
+		this.viewer.restoreTextures();
+		this.menuUI.onReturnFromGame(forceCampaignSelect, nextGameStarts);
 	}
 
 	public void showMapLoadError() {
 		this.menuUI.showMapLoadError();
+	}
+
+	/** See {@link MenuUI#mapLoadErrorCount()}; 0 until the menu is built. */
+	public int mapLoadErrorCount() {
+		return this.menuUI == null ? 0 : this.menuUI.mapLoadErrorCount();
 	}
 }

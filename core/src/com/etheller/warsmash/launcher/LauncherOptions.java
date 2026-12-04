@@ -3,6 +3,7 @@ package com.etheller.warsmash.launcher;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.List;
+import java.util.function.ToIntFunction;
 
 import com.etheller.warsmash.datasources.GraphicsSet;
 import com.etheller.warsmash.datasources.GraphicsSettings;
@@ -25,13 +26,28 @@ public final class LauncherOptions {
 		public final int fallback;
 		/** Slider ends or radio choices, as string resource names. */
 		public final List<String> choices;
+		/** An older on/off setting of the same choice, off meaning the first choice while the row was never set. */
+		private final String legacyFlag;
+		/** The default the game applies while the row was never set, when it depends on other settings. */
+		private ToIntFunction<EngineSettings> fallbackOf;
 
 		Row(final String label, final Kind kind, final String key, final int fallback, final String... choices) {
+			this(label, kind, key, null, fallback, choices);
+		}
+
+		Row(final String label, final Kind kind, final String key, final String legacyFlag, final int fallback,
+				final String... choices) {
 			this.label = label;
 			this.kind = kind;
 			this.key = key;
+			this.legacyFlag = legacyFlag;
 			this.fallback = fallback;
 			this.choices = Collections.unmodifiableList(Arrays.asList(choices));
+		}
+
+		Row defaultedBy(final ToIntFunction<EngineSettings> defaultOf) {
+			this.fallbackOf = defaultOf;
+			return this;
 		}
 
 		/** The row's value in the engine's settings; a check is 1 or 0. */
@@ -39,7 +55,11 @@ public final class LauncherOptions {
 			if (this.kind == Kind.CHECK) {
 				return engine.flag(this.key, this.fallback != 0) ? 1 : 0;
 			}
-			final int value = engine.number(this.key, this.fallback);
+			if ((this.legacyFlag != null) && (engine.number(this.key, -1) < 0) && !engine.flag(this.legacyFlag, true)) {
+				return 0;
+			}
+			final int value = engine.number(this.key,
+					this.fallbackOf != null ? this.fallbackOf.applyAsInt(engine) : this.fallback);
 			return this.kind == Kind.RADIO ? Math.max(0, Math.min(this.choices.size() - 1, value)) : value;
 		}
 
@@ -49,6 +69,9 @@ public final class LauncherOptions {
 			}
 			else {
 				engine.setNumber(this.key, value);
+			}
+			if (this.legacyFlag != null) {
+				engine.setFlag(this.legacyFlag, value != 0);
 			}
 		}
 	}
@@ -65,18 +88,34 @@ public final class LauncherOptions {
 	/** Graphics after the graphics set and the animated background, which are the launcher's own. */
 	public static final List<Row> GRAPHICS = Collections.unmodifiableList(Arrays.asList(
 			new Row("options_particles", Kind.RADIO, "particles", 2, "options_low", "options_medium", "options_high"),
-			check("options_unit_shadows", "unitShadows", true),
+			new Row("options_unit_shadows", Kind.RADIO, "unitShadowMode", "unitShadows", 2, "options_shadows_off",
+					"options_shadows_blob", "options_shadows_full").defaultedBy(LauncherOptions::unitShadowsDefault),
 			slider("options_gamma", "gamma", 50, "options_low", "options_high")));
+
+	/**
+	 * The unit shadows a game casts while the player never chose a mode: what the configuration names, else a round
+	 * blob under Classic graphics and the models' own shadows under HD and DE. The row shows the same.
+	 */
+	static int unitShadowsDefault(final EngineSettings engine) {
+		final String named = engine.graphics(GraphicsSettings.KEY_UNIT_SHADOWS, "").trim();
+		if (named.equalsIgnoreCase("Full")) {
+			return 2;
+		}
+		if (named.equalsIgnoreCase("Blob")) {
+			return 1;
+		}
+		return GraphicsSet.fromIniName(engine.graphics(GraphicsSettings.KEY_SET, "")) == GraphicsSet.CLASSIC ? 1 : 2;
+	}
 
 	/**
 	 * The in-game graphics choices, in the order of {@link GraphicsSet}: the label, and the label when the game data
 	 * lacks the set's package.
 	 */
-	public static final String[][] GRAPHICS_SETS = { { "launcher_classic", "launcher_classic" },
+	public static final String[][] GRAPHICS_SETS = { { "options_graphics_sd", "options_graphics_sd" },
 		{ "options_graphics_hd", "options_graphics_hd_locked" }, { "options_graphics_de", "options_graphics_de_locked" } };
 	/** The texture size choices, in the order of {@link GraphicsSettings#TEXTURE_SIZES}. */
 	public static final String[] TEXTURE_SIZES = { "options_texture_512", "options_texture_1024",
-		"options_texture_full" };
+		"options_texture_2048", "options_texture_full" };
 
 	/** The render scale choices, in the order of {@link GraphicsSettings#RENDER_SCALES}. */
 	public static final String[] RENDER_SCALES = { "options_scale_100", "options_scale_85", "options_scale_70",
@@ -124,7 +163,8 @@ public final class LauncherOptions {
 			slider("options_scroll", "mouseScroll", 50, "options_slow", "options_fast"),
 			check("options_tooltips", "enhancedTooltips", true), check("options_health_bars", "statusBars", false),
 			check("options_formation", "formationMovement", true),
-			check("options_cine_portraits", "cinePortraits", false)));
+			check("options_cine_portraits", "cinePortraits", false),
+			check("options_hero_bars", "newHeroBars", true)));
 
 	private LauncherOptions() {
 	}

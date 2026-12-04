@@ -1,29 +1,97 @@
 package com.etheller.warsmash.android;
 
+import java.io.ByteArrayOutputStream;
 import java.security.MessageDigest;
+import java.util.Locale;
 
 import android.app.Application;
+import android.content.ComponentCallbacks2;
+import android.content.Context;
+import android.content.pm.ApplicationInfo;
 import android.content.pm.PackageInfo;
 import android.content.pm.PackageManager;
 import android.content.pm.Signature;
+import android.content.res.Resources;
+import android.graphics.Bitmap;
 import android.os.Build;
 
 import com.etheller.warsmash.BuildInfo;
+import com.etheller.warsmash.launcher.BuildOrigin;
+import com.etheller.warsmash.launcher.LauncherKeys;
+import com.etheller.warsmash.launcher.LauncherLanguage;
+import com.etheller.warsmash.viewer5.handlers.w3x.replay.BugShot;
 
 /** Tells the engine which certificate this APK is signed with, so that it knows whether it is an official build. */
 public class WarsmashApplication extends Application {
+	private static volatile String signer = "";
+	private final LanguageResources languageResources = new LanguageResources();
+
 	@Override
 	public void onCreate() {
 		super.onCreate();
-		BuildInfo.setSigningCertificate(signingCertificateSha256());
+		PrefsRepair.run(this);
+		AndroidSessionLog.start(this);
+		BugShot.setEncoder(WarsmashApplication::jpeg);
+		LauncherLanguage.use(getSharedPreferences(LauncherKeys.PREFERENCES, MODE_PRIVATE)
+				.getString(LauncherLanguage.KEY, LauncherLanguage.ENGLISH));
+		signer = signingCertificateSha256();
+		BuildInfo.setSigningCertificate(signer);
+		ProfileStorageAndroid.init(this);
+		DataFolderActivity.useFolderCache(this);
+		EngineResources.prepareInBackground(this);
 		com.etheller.warsmash.lan.LanSessions.setNetwork(new AndroidLanNetwork(this));
-		com.etheller.warsmash.launcher.lan.LanText.use((name, arguments) -> {
-			final int id = getResources().getIdentifier(name, "string", getPackageName());
+		com.etheller.warsmash.launcher.LauncherText.use((name, arguments) -> {
+			final Resources words = getResources();
+			final int id = words.getIdentifier(name, "string", getPackageName());
 			if (id == 0) {
 				return name;
 			}
-			return arguments.length == 0 ? getString(id) : getString(id, arguments);
+			return arguments.length == 0 ? words.getString(id) : words.getString(id, arguments);
 		});
+	}
+
+	/** Capture a Bug's screenshot. */
+	private static byte[] jpeg(final int[] argb, final int width, final int height, final int quality) {
+		final Bitmap bitmap = Bitmap.createBitmap(argb, width, height, Bitmap.Config.ARGB_8888);
+		try {
+			final ByteArrayOutputStream out = new ByteArrayOutputStream(256 << 10);
+			bitmap.compress(Bitmap.CompressFormat.JPEG, quality, out);
+			return out.toByteArray();
+		}
+		finally {
+			bitmap.recycle();
+		}
+	}
+
+	/** At the levels where the system takes cached processes (the app is hidden) or runs low, the caches go. */
+	@Override
+	public void onTrimMemory(final int level) {
+		super.onTrimMemory(level);
+		if (level >= ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN || level == ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW
+				|| level == ComponentCallbacks2.TRIM_MEMORY_RUNNING_CRITICAL) {
+			MemoryState.release(this, "trim " + MemoryState.levelName(level));
+		}
+		else {
+			MemoryState.noteAsync(this, "trim " + MemoryState.levelName(level));
+		}
+	}
+
+	@Override
+	public void onLowMemory() {
+		super.onLowMemory();
+		MemoryState.release(this, "low memory");
+	}
+
+	/** The launcher's texts, which any page, notification and the game itself ask for, are in its language. */
+	@Override
+	public Resources getResources() {
+		final Resources plain = super.getResources();
+		return getBaseContext() == null ? plain : this.languageResources.get(this, plain);
+	}
+
+	/** The not-official notice or "Debug build" when this APK is not signed with the project's key, else an empty text. */
+	static String originLabel(final Context context) {
+		return BuildOrigin.label((context.getApplicationInfo().flags & ApplicationInfo.FLAG_DEBUGGABLE) != 0, signer);
 	}
 
 	/** The SHA-256 of the certificate the APK is signed with (the signer, not an earlier one it rotated from). */
@@ -49,7 +117,7 @@ public class WarsmashApplication extends Application {
 			final byte[] digest = MessageDigest.getInstance("SHA-256").digest(signatures[0].toByteArray());
 			final StringBuilder hex = new StringBuilder();
 			for (final byte b : digest) {
-				hex.append(String.format("%02x", b & 0xFF));
+				hex.append(String.format(Locale.ROOT, "%02x", b & 0xFF));
 			}
 			return hex.toString();
 		}

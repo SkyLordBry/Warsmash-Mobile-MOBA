@@ -38,6 +38,12 @@ public abstract class ABGenericTimedBuff extends ABBuff {
 	}
 
 	@Override
+	public int hashCode() {
+		// Subclasses redefine equals, but every one of them requires the same class.
+		return getClass().getName().hashCode();
+	}
+
+	@Override
 	public void onAdd(CSimulation game, CUnit unit) {
 		this.onBuffAdd(game, unit);
 		startExpiry(game);
@@ -73,6 +79,10 @@ public abstract class ABGenericTimedBuff extends ABBuff {
 	@Override
 	public float getDurationRemaining(final CSimulation game, final CUnit unit) {
 		return (float) this.expiry.getRemaining(game);
+	}
+
+	protected int getSkippedSteps(final CSimulation game) {
+		return game.getGameTurnTick() - this.lastTick - 1;
 	}
 
 	@Override

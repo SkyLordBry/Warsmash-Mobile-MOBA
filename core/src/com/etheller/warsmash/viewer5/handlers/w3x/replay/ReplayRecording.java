@@ -2,10 +2,10 @@ package com.etheller.warsmash.viewer5.handlers.w3x.replay;
 
 import java.io.BufferedOutputStream;
 import java.io.IOException;
-import java.util.function.ToIntFunction;
 
 import com.badlogic.gdx.files.FileHandle;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CSimulation;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.ChecksumSteps;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.campaign.CGameCache;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.replay.CReplayHeader;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.replay.CReplayRecorder;
@@ -23,13 +23,14 @@ public final class ReplayRecording implements ReplaySession {
 	private boolean notSaved;
 
 	ReplayRecording(final CSimulation simulation, final CReplayHeader header, final FileHandle written,
-			final FileHandle target, final ToIntFunction<CSimulation> checksum) throws IOException {
+			final FileHandle target, final ChecksumSteps checksum) throws IOException {
 		this.written = written;
 		this.target = target;
 		written.parent().mkdirs();
+		// Marks left by a game that was cut off belong to that game, not to this one.
+		GameMarks.of(written).delete();
 		final CReplayWriter writer = new CReplayWriter(new BufferedOutputStream(written.write(false)), header);
-		this.recorder = new CReplayRecorder(simulation, writer, header.getChecksumInterval(),
-				checksum);
+		this.recorder = new CReplayRecorder(simulation, writer, checksum);
 		CGameCache.setDisk(this.recorder.recordingDisk(CGameCache.profileDisk()));
 	}
 
@@ -44,6 +45,11 @@ public final class ReplayRecording implements ReplaySession {
 	 */
 	public void doNotSave() {
 		this.notSaved = true;
+	}
+
+	/** Where Capture a Bug keeps the moments of this game: beside the replay as it is written. */
+	public FileHandle marksFile() {
+		return GameMarks.of(this.written);
 	}
 
 	public boolean isSaved() {
@@ -72,11 +78,20 @@ public final class ReplayRecording implements ReplaySession {
 		if (this.written.equals(this.target)) {
 			return;
 		}
+		final FileHandle marks = GameMarks.of(this.written);
 		if (!isSaved()) {
 			this.written.delete();
+			marks.delete();
 		}
 		else if (complete) {
 			this.written.moveTo(this.target);
+			final FileHandle targetMarks = GameMarks.of(this.target);
+			if (marks.exists()) {
+				marks.moveTo(targetMarks);
+			}
+			else {
+				targetMarks.delete();
+			}
 		}
 	}
 
@@ -92,6 +107,10 @@ public final class ReplayRecording implements ReplaySession {
 		}
 		final FileHandle copy = GameReplays.folder().child(name + GameReplays.EXTENSION);
 		this.target.copyTo(copy);
+		final FileHandle marks = GameMarks.of(this.target);
+		if (marks.exists()) {
+			marks.copyTo(GameMarks.of(copy));
+		}
 		return copy;
 	}
 }

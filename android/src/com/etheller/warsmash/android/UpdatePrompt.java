@@ -22,6 +22,7 @@ import android.content.pm.PackageManager;
 import android.content.pm.Signature;
 import android.content.res.ColorStateList;
 import android.graphics.Color;
+import android.graphics.Paint;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
 import android.net.Uri;
@@ -44,6 +45,8 @@ import android.widget.TextView;
 
 import com.etheller.warsmash.BuildInfo;
 import com.etheller.warsmash.launcher.LauncherKeys;
+import com.etheller.warsmash.launcher.LauncherText;
+import com.etheller.warsmash.launcher.ProjectInfo;
 import com.etheller.warsmash.launcher.SkinArt;
 import com.etheller.warsmash.launcher.UpdateCheck;
 
@@ -55,6 +58,8 @@ import com.etheller.warsmash.launcher.UpdateCheck;
 final class UpdatePrompt {
 	private static final String TAG = "Warsmash";
 	private static final String ACTION_RESULT = "com.veigar890.warsmash.moba.UPDATE_RESULT";
+	/** An intent extra of a debuggable build: the release check answers as {@link UpdateCheck#FAKE_PROPERTY} says. */
+	static final String EXTRA_FAKE_UPDATE = "fakeUpdate";
 	private static final int CHECK_TIMEOUT_MILLIS = 2000;
 	/** How long the window waits for the release check before it goes on without it. */
 	private static final long CHECK_WAIT_MILLIS = 2200;
@@ -63,7 +68,7 @@ final class UpdatePrompt {
 	private static final int RED = Color.rgb(0xE2, 0x9A, 0x9A);
 
 	private enum State {
-		CHECKING, OFFER, DOWNLOADING, PERMISSION, MANUAL, FAILED, INSTALLING, DONE
+		CHECKING, OFFER, DOWNLOADING, PERMISSION, MANUAL, FAILED, REJECTED, INSTALLING, DONE
 	}
 
 	private static final Object LOCK = new Object();
@@ -89,11 +94,13 @@ final class UpdatePrompt {
 		}
 	};
 	private boolean receiving;
+	private boolean leftInstalling;
 	private float scale;
 	private boolean tablet;
 	private FrameLayout root;
 	private TextView title;
 	private TextView detail;
+	private TextView link;
 	private ProgressBar progressBar;
 	/** The skin art when the launcher has prepared it; without it the prompt keeps the plain launcher look. */
 	private SkinCache.Art art;
@@ -120,6 +127,11 @@ final class UpdatePrompt {
 			if (state == State.DONE) {
 				return false;
 			}
+			if (state == State.INSTALLING) {
+				// The window is made again after the install screen was left; the offer comes back at the next start.
+				state = State.DONE;
+				return false;
+			}
 			if (!started) {
 				if (!preferences.getBoolean(LauncherKeys.KEY_UPDATE_CHECK, true)) {
 					state = State.DONE;
@@ -127,6 +139,11 @@ final class UpdatePrompt {
 				}
 				started = true;
 				startedAt = System.currentTimeMillis();
+				final String fake = activity.getIntent().getStringExtra(EXTRA_FAKE_UPDATE);
+				if ((fake != null) && ((activity.getApplicationInfo().flags
+						& android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE) != 0)) {
+					System.setProperty(UpdateCheck.FAKE_PROPERTY, fake);
+				}
 				final Thread thread = new Thread(() -> {
 					release = UpdateCheck.fetchLatest(CHECK_TIMEOUT_MILLIS);
 					checked = true;
@@ -236,6 +253,26 @@ final class UpdatePrompt {
 				| View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION | View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN);
 	}
 
+	/** The window is left; if the install screen is what it is left for, {@link #closeInstalling} knows it. */
+	void leaving() {
+		this.leftInstalling = state == State.INSTALLING;
+	}
+
+	/**
+	 * Back in the window after the install screen was left without the app being replaced: the window is closed and
+	 * the launcher goes on.
+	 *
+	 * @return whether it was closed
+	 */
+	boolean closeInstalling() {
+		final boolean close = this.leftInstalling && (state == State.INSTALLING);
+		this.leftInstalling = false;
+		if (close) {
+			finish();
+		}
+		return close;
+	}
+
 	void detach() {
 		this.handler.removeCallbacks(this.poll);
 		if (this.receiving) {
@@ -298,6 +335,10 @@ final class UpdatePrompt {
 	}
 
 	private void finish() {
+		final UpdateCheck.Release latest = release;
+		if ((latest != null) && latest.isUnknown()) {
+			UpdateCheck.dismissUnknown();
+		}
 		synchronized (LOCK) {
 			state = State.DONE;
 		}
@@ -387,6 +428,15 @@ final class UpdatePrompt {
 				ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
 		detailParams.topMargin = px(this.tablet ? 40 : 18);
 		panel.addView(this.detail, detailParams);
+		this.link = text(this.tablet ? 38 : 26, this.gold, Typeface.SANS_SERIF);
+		this.link.setText(ProjectInfo.SOURCE_URL.replaceFirst("^https://", ""));
+		this.link.setPaintFlags(this.link.getPaintFlags() | Paint.UNDERLINE_TEXT_FLAG);
+		this.link.setOnClickListener(v -> open(ProjectInfo.SOURCE_URL));
+		final LinearLayout.LayoutParams linkParams = new LinearLayout.LayoutParams(
+				ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+		linkParams.topMargin = px(this.tablet ? 28 : 14);
+		linkParams.gravity = Gravity.CENTER_HORIZONTAL;
+		panel.addView(this.link, linkParams);
 		this.progressBar = new ProgressBar(this.activity, null, android.R.attr.progressBarStyleHorizontal);
 		this.progressBar.setMax(1000);
 		this.progressBar.setProgressTintList(ColorStateList.valueOf(this.gold));
@@ -431,19 +481,26 @@ final class UpdatePrompt {
 		final UpdateCheck.Release latest = release;
 		final String size = latest != null ? Formatter.formatShortFileSize(this.activity, latest.apkSize) : "";
 		this.progressBar.setVisibility(View.GONE);
+		this.link.setVisibility(now == State.OFFER ? View.VISIBLE : View.GONE);
 		this.title.setTextColor(this.gold);
 		this.detail.setTextColor(this.text);
 		switch (now) {
 		case OFFER:
 			this.title.setText(R.string.update_title);
-			this.detail.setText(this.activity.getString(
-					latest.hasApk() ? (BuildInfo.current().isOfficial() ? R.string.update_offer : R.string.update_offer_unofficial)
-							: R.string.update_offer_page, latest.tag,
-					installedVersion(this.activity), size));
-			setButton(this.first, latest.hasApk() ? R.string.update_now : R.string.update_open_page, true,
+			if (latest.isUnknown()) {
+				this.detail.setText(R.string.update_unknown);
+			}
+			else {
+				this.detail.setText(this.activity.getString(
+						latest.hasApk() ? (BuildInfo.current().isOfficial() ? R.string.update_offer : R.string.update_offer_unofficial)
+								: R.string.update_offer_page, latest.tag,
+						installedVersion(this.activity), size));
+			}
+			setButton(this.first, latest.hasApk() ? R.string.update_now : R.string.update_github, true,
 					latest.hasApk() ? this::download : this::openPage);
-			setButton(this.second, R.string.update_later, false, this::finish);
-			setButton(this.third, R.string.update_skip, false, this::skip);
+			setButton(this.second, latest.isUnknown() ? R.string.update_continue : R.string.update_later, false,
+					this::finish);
+			setButton(this.third, latest.isUnknown() ? 0 : R.string.update_skip, false, this::skip);
 			break;
 		case DOWNLOADING:
 			this.title.setText(this.activity.getString(R.string.update_downloading, latest.tag));
@@ -478,6 +535,15 @@ final class UpdatePrompt {
 			setButton(this.second, R.string.update_continue, false, this::finish);
 			setButton(this.third, 0, false, null);
 			break;
+		case REJECTED:
+			this.title.setText(R.string.update_rejected_title);
+			this.title.setTextColor(RED);
+			this.detail.setText(rejectedDetail());
+			this.detail.setTextColor(this.textDim);
+			setButton(this.first, R.string.update_open_apk, true, this::openApk);
+			setButton(this.second, R.string.update_open_page, false, this::openPage);
+			setButton(this.third, R.string.update_continue, false, this::finish);
+			break;
 		case INSTALLING:
 			this.title.setText(R.string.update_installing);
 			this.detail.setText(R.string.update_installing_detail);
@@ -502,12 +568,54 @@ final class UpdatePrompt {
 	}
 
 	private void openPage() {
-		final UpdateCheck.Release latest = release;
+		open(release.pageUrl);
+	}
+
+	private String rejectedDetail() {
+		final StringBuilder text = new StringBuilder(this.activity.getString(R.string.update_rejected_detail));
+		text.append("\n\n").append(this.activity.getString(
+				isXiaomi() ? R.string.update_rejected_miui : R.string.update_rejected_other));
+		if ((problem != null) && !problem.isEmpty() && !"null".equals(problem)) {
+			text.append("\n\n").append(problem);
+		}
+		return text.toString();
+	}
+
+	/** MIUI and HyperOS turn away installs from apps unless the player allows them in the phone's own settings. */
+	private static boolean isXiaomi() {
+		for (final String name : new String[] { Build.MANUFACTURER, Build.BRAND }) {
+			if ("Xiaomi".equalsIgnoreCase(name) || "Redmi".equalsIgnoreCase(name) || "POCO".equalsIgnoreCase(name)) {
+				return true;
+			}
+		}
+		return false;
+	}
+
+	/** Hands the downloaded APK to the phone's own installer, which has the permissions an app-made session lacks. */
+	private void openApk() {
+		final File file = apk;
+		if ((file == null) || !file.isFile()) {
+			openPage();
+			return;
+		}
 		try {
-			this.activity.startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(latest.pageUrl)));
+			final Intent view = new Intent(Intent.ACTION_VIEW)
+					.setDataAndType(UpdateApkProvider.uri(this.activity, file.getName()), UpdateApkProvider.TYPE)
+					.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+			this.activity.startActivity(Intent.createChooser(view, null));
 		}
 		catch (final RuntimeException e) {
-			Log.w(TAG, "Unable to open the release page", e);
+			Log.w(TAG, "Unable to open the downloaded update", e);
+			openPage();
+		}
+	}
+
+	private void open(final String url) {
+		try {
+			this.activity.startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(url)));
+		}
+		catch (final RuntimeException e) {
+			Log.w(TAG, "Unable to open " + url, e);
 		}
 	}
 
@@ -561,7 +669,7 @@ final class UpdatePrompt {
 		}
 		catch (final RuntimeException | PackageManager.NameNotFoundException e) {
 			Log.w(TAG, "Unable to read the signatures of the update", e);
-			problem = "The downloaded file is not a usable APK.";
+			problem = LauncherText.get("update_error_not_apk");
 			file.delete();
 			return State.FAILED;
 		}
@@ -649,7 +757,7 @@ final class UpdatePrompt {
 			catch (final IOException | RuntimeException e) {
 				Log.w(TAG, "Unable to install the update", e);
 				problem = String.valueOf(e.getMessage());
-				state = State.FAILED;
+				state = State.REJECTED;
 			}
 		}, "UpdateInstall");
 		thread.setDaemon(true);
@@ -668,12 +776,13 @@ final class UpdatePrompt {
 		else if (status == PackageInstaller.STATUS_SUCCESS) {
 			state = State.INSTALLING;
 		}
-		else if (status == PackageInstaller.STATUS_FAILURE_ABORTED) {
+		else if ((status == PackageInstaller.STATUS_FAILURE_ABORTED) && !isXiaomi()) {
 			state = State.OFFER;
 		}
 		else {
+			// MIUI reports its own refusal as an abort, which cannot be told from the player declining the dialog.
 			problem = intent.getStringExtra(PackageInstaller.EXTRA_STATUS_MESSAGE);
-			state = State.FAILED;
+			state = State.REJECTED;
 		}
 	}
 }

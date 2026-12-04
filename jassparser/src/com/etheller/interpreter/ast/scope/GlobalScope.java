@@ -41,6 +41,7 @@ import com.etheller.interpreter.ast.struct.JassStructMemberType;
 import com.etheller.interpreter.ast.struct.JassStructMemberTypeDefinition;
 import com.etheller.interpreter.ast.type.JassTypeToken;
 import com.etheller.interpreter.ast.util.JassLog;
+import com.etheller.interpreter.ast.util.JassProfiler;
 import com.etheller.interpreter.ast.util.JassSettings;
 import com.etheller.interpreter.ast.value.ArrayJassType;
 import com.etheller.interpreter.ast.value.ArrayJassValue;
@@ -65,10 +66,10 @@ public final class GlobalScope {
 	public static final String KEYWORD_SCOPE_PRIVATE = "SCOPE_PRIVATE";
 	public static final String KEYNAME_THIS = "{this}";
 	private final List<GlobalScopeAssignable> indexedGlobals = new ArrayList<GlobalScopeAssignable>();
-	private final List<JassInstruction> instructions = new ArrayList<JassInstruction>(131072);
+	private final List<JassInstruction> instructions = new ArrayList<JassInstruction>();
 	private final Map<String, Integer> globals = new HashMap<>();
 	private final Map<String, GlobalScopeAssignable> fastGlobals = new HashMap<>();
-	private final Map<Integer, TriggerBooleanExpression> functionBoolExprs = new HashMap<>();
+	private final Map<Object, TriggerBooleanExpression> functionBoolExprs = new HashMap<>();
 	private final Map<String, UserJassFunction> functionNameToDefinition = new HashMap<>();
 	private final Map<String, Integer> functionNameToInstructionPtr = new HashMap<>();
 	private final Map<String, Integer> functionNameToNativeId = new HashMap<>();
@@ -145,13 +146,15 @@ public final class GlobalScope {
 	}
 
 	/** The boolexpr Condition or Filter made for the function at this instruction, or null. */
-	public TriggerBooleanExpression getFunctionBoolExpr(final Integer instructionPtr) {
-		return this.functionBoolExprs.get(instructionPtr);
+	public TriggerBooleanExpression getFunctionBoolExpr(final Object functionKey) {
+		return this.functionBoolExprs.get(functionKey);
 	}
 
-	public void putFunctionBoolExpr(final Integer instructionPtr, final TriggerBooleanExpression boolExpr) {
-		this.functionBoolExprs.put(instructionPtr, boolExpr);
+	public void putFunctionBoolExpr(final Object functionKey, final TriggerBooleanExpression boolExpr) {
+		this.functionBoolExprs.put(functionKey, boolExpr);
 	}
+
+	private HandleIdSource handleIdSource;
 
 	public GlobalScope() {
 		this.handleType = registerHandleType("handle");// the handle type
@@ -196,6 +199,14 @@ public final class GlobalScope {
 
 	public void popJassStack() {
 		this.jassStack.pop();
+	}
+
+	public HandleIdSource getHandleIdSource() {
+		return this.handleIdSource;
+	}
+
+	public void setHandleIdSource(final HandleIdSource handleIdSource) {
+		this.handleIdSource = handleIdSource;
 	}
 
 	public void setLineNumber(final int lineNo) {
@@ -292,6 +303,16 @@ public final class GlobalScope {
 		return globalId;
 	}
 
+	/** The name a global was declared with, or null; only for reports, it searches every global. */
+	public String getGlobalName(final int globalId) {
+		for (final Map.Entry<String, Integer> entry : this.globals.entrySet()) {
+			if (entry.getValue().intValue() == globalId) {
+				return entry.getKey();
+			}
+		}
+		return null;
+	}
+
 	public GlobalScopeAssignable getAssignableGlobal(final String name) {
 		return this.fastGlobals.get(name);
 	}
@@ -316,10 +337,9 @@ public final class GlobalScope {
 			statement.accept(visitor);
 		}
 		begin.setOpCost(visitor.getLocalsOpCost());
+		begin.setFrameSlots(visitor.getFrameSlots());
 		this.instructions.add(new PushLiteralInstruction(JassType.NOTHING.getNullValue()));
 		this.instructions.add(new ReturnInstruction());
-
-		function.clearStatements();
 
 		return instructionPtr;
 	}
@@ -338,14 +358,16 @@ public final class GlobalScope {
 		this.instructions.add(begin);
 		final InstructionAppendingJassStatementVisitor visitor = new InstructionAppendingJassStatementVisitor(
 				this.instructions, scope, function.getParameters());
+		visitor.setReturnType(function.getReturnType());
+		visitor.addParameterConversions(function.getParameters());
 		for (final JassStatement statement : visitor.cleanStatements(statements)) {
 			statement.accept(visitor);
 		}
 		begin.setOpCost(visitor.getLocalsOpCost());
+		begin.setFrameSlots(visitor.getFrameSlots());
 		this.instructions.add(new PushLiteralInstruction(JassType.NOTHING.getNullValue()));
 		this.instructions.add(new ReturnInstruction());
-
-		function.clearStatements();
+		function.releaseStatements();
 	}
 
 	public void defineGlobals(final int lineNo, final String sourceFile, final List<JassStatement> globalStatements,
@@ -559,9 +581,7 @@ public final class GlobalScope {
 	}
 
 	public JassThread createThread(final CodeJassValue codeValue) {
-		final JassThread newThread = createThread(codeValue.getUserFunctionInstructionPtr());
-		codeValue.initStack(newThread.stackFrame);
-		return newThread;
+		return createThread(codeValue, TriggerExecutionScope.EMPTY);
 	}
 
 	public JassThread createThread(final int instructionPtr) {
@@ -573,8 +593,10 @@ public final class GlobalScope {
 	}
 
 	public JassThread createThread(final CodeJassValue codeValue, final TriggerExecutionScope triggerScope) {
-		final JassThread newThread = createThread(codeValue.getUserFunctionInstructionPtr(), triggerScope);
-		codeValue.initStack(newThread.stackFrame);
+		final JassStackFrame jassStackFrame = new JassStackFrame();
+		jassStackFrame.returnAddressInstructionPtr = -1;
+		final JassThread newThread = new JassThread(jassStackFrame, this, triggerScope, -1);
+		codeValue.startOn(newThread);
 		return newThread;
 	}
 
@@ -587,9 +609,11 @@ public final class GlobalScope {
 
 	public JassThread createThreadCapturingReturnValue(final CodeJassValue codeValue,
 			final TriggerExecutionScope triggerScope) {
-		final JassThread jassThread = createThreadCapturingReturnValue(codeValue.getUserFunctionInstructionPtr(),
-				Collections.emptyList(), triggerScope);
-		codeValue.initStack(jassThread.stackFrame);
+		final JassStackFrame jassStackFrame = new JassStackFrame(0);
+		jassStackFrame.returnAddressInstructionPtr = -1;
+		final JassThread jassThread = new JassThread(jassStackFrame, this, triggerScope, -1);
+		jassThread.stackFrame.stackBase = new JassStackFrame();
+		codeValue.startOn(jassThread);
 		return jassThread;
 	}
 
@@ -664,10 +688,38 @@ public final class GlobalScope {
 		return this.threads.isEmpty();
 	}
 
+	/**
+	 * Runs the thread on the caller's stack until it finishes or sleeps. A thread that fails stops alone, as in the
+	 * original game: its caller (ForGroup, ExecuteFunc, a timer or an event of the game) goes on.
+	 */
 	public void runThreadUntilCompletion(final JassThread thread) {
+		try {
+			runThreadUntilCompletionOrFail(thread);
+		}
+		catch (final JassException exc) {
+			if (!JassSettings.CONTINUE_EXECUTING_ON_ERROR) {
+				throw exc;
+			}
+			thread.halt();
+		}
+		catch (final StackOverflowError error) {
+			if (!JassSettings.CONTINUE_EXECUTING_ON_ERROR) {
+				throw error;
+			}
+			// Threads started from threads (ExecuteFunc, TriggerEvaluate) nest on the Java stack.
+			Log.error("JASS thread stopped: threads nested too deeply");
+			thread.halt();
+		}
+	}
+
+	private void runThreadUntilCompletionOrFail(final JassThread thread) {
 		final JassThread parentThread = this.currentThread;
 		thread.parent = parentThread;
 		this.currentThread = thread;
+		if (JassProfiler.ENABLED) {
+			JassProfiler.sliceStart(thread);
+		}
+		boolean failed = false;
 		try {
 			while (!thread.isSleeping()) {
 				if (thread.instructionPtr == -1) {
@@ -684,12 +736,19 @@ public final class GlobalScope {
 			}
 		}
 		catch (final Exception exc) {
+			failed = true;
 			final JassException jassException = new JassException(this, "runThreads() encountered exception", exc);
 			JassLog.report(jassException);
 			throw jassException;
 		}
 		finally {
+			if (JassProfiler.ENABLED) {
+				JassProfiler.sliceEnd(thread, failed);
+			}
 			this.currentThread = parentThread;
+			if (parentThread == null) {
+				runThreadEndHook();
+			}
 		}
 	}
 
@@ -712,8 +771,8 @@ public final class GlobalScope {
 			final String contextNameForError, final JassValue defaultValue) {
 		JassValue jassReturnValue;
 		try {
-			runThreadUntilCompletion(thread);
-			if (thread.instructionPtr == -1) {
+			runThreadUntilCompletionOrFail(thread);
+			if ((thread.instructionPtr == -1) && !thread.isSleeping()) {
 				jassReturnValue = thread.stackFrame.getLast(0);
 			}
 			else {
@@ -727,15 +786,44 @@ public final class GlobalScope {
 			}
 		}
 		catch (final Exception e) {
-			throw new JassException(this, "Exception during " + contextNameForError, e);
+			final JassException jassException = new JassException(this, "Exception during " + contextNameForError, e);
+			if (!JassSettings.CONTINUE_EXECUTING_ON_ERROR || (defaultValue == null)) {
+				throw jassException;
+			}
+			// As in the original game, a failing condition ends alone and reads as its default; the game goes on.
+			JassLog.report(jassException);
+			return defaultValue;
 		}
 		return jassReturnValue;
+	}
+
+	private Runnable threadEndHook;
+	private boolean inThreadEndHook;
+
+	/** Runs after every thread slice of the queue and after every thread that is run from outside the queue. */
+	public void setThreadEndHook(final Runnable hook) {
+		this.threadEndHook = hook;
+	}
+
+	private void runThreadEndHook() {
+		if ((this.threadEndHook != null) && !this.inThreadEndHook) {
+			this.inThreadEndHook = true;
+			try {
+				this.threadEndHook.run();
+			}
+			finally {
+				this.inThreadEndHook = false;
+			}
+		}
 	}
 
 	private void runOneThreadLooop() {
 		for (int threadIndex = this.threads.size() - 1; threadIndex >= 0; threadIndex--) {
 			final JassThread thread = this.threads.get(threadIndex);
 			this.currentThread = thread;
+			if (JassProfiler.ENABLED) {
+				JassProfiler.sliceStart(thread);
+			}
 			try {
 				while (!thread.isSleeping()) {
 					if (thread.instructionPtr == -1) {
@@ -755,8 +843,14 @@ public final class GlobalScope {
 				if (thread.isHalted()) {
 					this.threads.remove(threadIndex);
 				}
+				if (JassProfiler.ENABLED) {
+					JassProfiler.sliceEnd(thread, false);
+				}
 			}
 			catch (final Exception exc) {
+				if (JassProfiler.ENABLED) {
+					JassProfiler.sliceEnd(thread, true);
+				}
 				final JassException jassException = new JassException(this, "runThreads() encountered exception", exc);
 				JassLog.report(jassException);
 				if (!JassSettings.CONTINUE_EXECUTING_ON_ERROR) {
@@ -767,6 +861,7 @@ public final class GlobalScope {
 				this.yieldedCurrentThread = false;
 				continue;
 			}
+			runThreadEndHook();
 			if (this.yieldedCurrentThread) {
 				this.currentThread.setSleeping(false);
 				this.newThreads.add(this.threads.remove(threadIndex));
@@ -779,10 +874,18 @@ public final class GlobalScope {
 		return this.currentThread;
 	}
 
-	public void yieldCurrentThread() {
-		if (this.currentThread != null) {
-			this.currentThread.setSleeping(true);
-			this.yieldedCurrentThread = true;
+	private final Map<String, List<VariableEvent>> scriptVariableEvents = new HashMap<>();
+
+	/** The variable events of a variable the script keeps, as for a global: they fire when the value comes to match. */
+	public void scriptVariableChanged(final String varName, final double previous, final double current) {
+		final List<VariableEvent> events = this.scriptVariableEvents.get(varName);
+		if (events == null) {
+			return;
+		}
+		for (final VariableEvent event : new ArrayList<>(events)) {
+			if (!event.isMatching(previous) && event.isMatching(current)) {
+				event.fire(this);
+			}
 		}
 	}
 
@@ -791,16 +894,49 @@ public final class GlobalScope {
 		final VariableEvent variableEvent = new VariableEvent(trigger, limitOp, doubleValue);
 		final GlobalScopeAssignable assignableGlobal = getAssignableGlobal(varName);
 		if (assignableGlobal == null) {
-			throw new IllegalArgumentException(
-					"registerVariableEvent failed to find var with name: \"" + varName + "\"");
+			// A script that keeps its variables itself (Lua) reports their changes by name.
+			final List<VariableEvent> named = this.scriptVariableEvents.computeIfAbsent(varName,
+					name -> new ArrayList<>());
+			named.add(variableEvent);
+			return new ScriptVariableRegistration(trigger, named, variableEvent);
 		}
 		assignableGlobal.add(variableEvent);
-		return new RemovableTriggerEvent(trigger) {
-			@Override
-			public void remove() {
-				assignableGlobal.remove(variableEvent);
-			}
-		};
+		return new GlobalVariableRegistration(trigger, assignableGlobal, variableEvent);
+	}
+
+	/** Named, not anonymous: a saved game holds these by their class name. */
+	private static final class ScriptVariableRegistration extends RemovableTriggerEvent {
+		private final List<VariableEvent> named;
+		private final VariableEvent variableEvent;
+
+		private ScriptVariableRegistration(final Trigger trigger, final List<VariableEvent> named,
+				final VariableEvent variableEvent) {
+			super(trigger);
+			this.named = named;
+			this.variableEvent = variableEvent;
+		}
+
+		@Override
+		public void remove() {
+			this.named.remove(this.variableEvent);
+		}
+	}
+
+	private static final class GlobalVariableRegistration extends RemovableTriggerEvent {
+		private final GlobalScopeAssignable assignableGlobal;
+		private final VariableEvent variableEvent;
+
+		private GlobalVariableRegistration(final Trigger trigger, final GlobalScopeAssignable assignableGlobal,
+				final VariableEvent variableEvent) {
+			super(trigger);
+			this.assignableGlobal = assignableGlobal;
+			this.variableEvent = variableEvent;
+		}
+
+		@Override
+		public void remove() {
+			this.assignableGlobal.remove(this.variableEvent);
+		}
 	}
 
 	public void queueTrigger(final TriggerBooleanExpression filter, final TriggerExecutionScope filterScope,
@@ -813,15 +949,6 @@ public final class GlobalScope {
 				}
 			}
 			trigger.fire(this, evaluateScope, executeScope);
-		}
-	}
-
-	public void replayQueuedTriggers() {
-		this.runningTriggerQueue.clear();
-		this.runningTriggerQueue.addAll(this.triggerQueue);
-		this.triggerQueue.clear();
-		for (final QueuedCallback trigger : this.runningTriggerQueue) {
-			trigger.fire(this);
 		}
 	}
 
@@ -883,6 +1010,7 @@ public final class GlobalScope {
 		this.types.putAll(other.types);
 		this.modules.clear();
 		this.modules.putAll(other.modules);
+		this.handleIdSource = other.handleIdSource;
 	}
 
 }

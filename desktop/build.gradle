@@ -8,8 +8,16 @@ java {
 }
 
 sourceSets.main.java.srcDirs = [ "src/" ]
+sourceSets.test.java.srcDirs = [ "test/" ]
 // The launcher shares its texts with the Android launcher.
 sourceSets.main.resources.srcDirs = [ "../android/res/values" ]
+// Its translations are read over them, under the folder of their language.
+processResources {
+    ["values-de", "values-es", "values-es-rMX", "values-fr", "values-it", "values-ko", "values-pl", "values-pt-rBR",
+     "values-ru", "values-zh-rCN", "values-zh-rTW"].each { folder ->
+        from("../android/res/" + folder) { into folder }
+    }
+}
 
 project.ext.mainClassName = "com.etheller.warsmash.desktop.DesktopLauncher"
 project.ext.assetsDir = new File("../core/assets");
@@ -88,4 +96,39 @@ task afterEclipseImport(description: "Post processing after project generation",
     printer.setPreserveWhitespace(true)
     printer.print(classpath)
   }
+}
+
+// Reads every map it is given through the engine's file readers without a game and writes down what fails where;
+// a tool of the desktop tree (its classes are test classes), not part of any build that ships.
+// Arguments: -Pcorpus.args="--maps#<folder>#--ini#<warsmash ini>#--out#<folder>" ("#" between them, so paths may hold spaces).
+task corpus(dependsOn: testClasses, type: JavaExec) {
+    group = "verification"
+    description = "Reads the maps of a corpus through the engine's file readers (see CorpusRunner)."
+    mainClass = "com.etheller.warsmash.corpus.CorpusRunner"
+    classpath = sourceSets.test.runtimeClasspath
+    maxHeapSize = (project.findProperty("corpus.xmx") ?: "3g").toString()
+    workingDir = project.assetsDir
+    ignoreExitValue = true
+    doFirst {
+        args((project.findProperty("corpus.args") ?: "").toString().split("#").findAll { !it.isEmpty() })
+    }
+}
+
+// The class path of the corpus tool in a file, to run it with a java of one's own choosing (priority, limits).
+task corpusClasspath(dependsOn: testClasses) {
+    doLast {
+        def target = new File((project.findProperty("corpus.classpathFile") ?: "build/corpus-classpath.txt").toString())
+        target.parentFile.mkdirs()
+        target.text = sourceSets.test.runtimeClasspath.files.join(File.pathSeparator)
+    }
+}
+
+dependencies {
+    testImplementation platform("org.junit:junit-bom:6.1.3")
+    testImplementation "org.junit.jupiter:junit-jupiter"
+    testRuntimeOnly "org.junit.platform:junit-platform-launcher"
+}
+
+test {
+    useJUnitPlatform()
 }

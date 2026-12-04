@@ -11,6 +11,8 @@ import com.etheller.warsmash.viewer5.handlers.w3x.simulation.behaviors.CBehavior
  * other one adds the power build rate and pays the power build cost.
  */
 public class CBehaviorHumanRepair extends AbstractCBehaviorRepair {
+	private boolean built;
+
 	public CBehaviorHumanRepair(final CUnit unit, final CAbilityHumanRepair ability) {
 		super(unit, ability);
 	}
@@ -77,13 +79,23 @@ public class CBehaviorHumanRepair extends AbstractCBehaviorRepair {
 					targetUnit.getMaximumLife()));
 		}
 		if (targetUnit.getConstructionProgress() >= buildTime) {
-			return this.unit.pollNextOrderBehavior(simulation);
+			// Measured on 1.29: the worker still holds the repair order while the building's finish events run.
+			this.built = true;
 		}
 		return this;
 	}
 
 	@Override
+	protected CBehavior update(final CSimulation simulation, final boolean withinFacingWindow) {
+		if (this.built) {
+			return this.unit.pollNextOrderBehavior(simulation);
+		}
+		return super.update(simulation, withinFacingWindow);
+	}
+
+	@Override
 	public void begin(final CSimulation game) {
+		this.built = false;
 		if (this.target instanceof CUnit) {
 			final CUnit taru = (CUnit) this.target;
 			if (isPowerBuildable(taru)) {

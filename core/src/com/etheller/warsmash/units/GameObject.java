@@ -22,6 +22,11 @@ public interface GameObject {
 
 	public String getField(String field, int index);
 
+	/** The field as the named table (SLK) holds it, or null when that table has no such field for the object. */
+	public default String getFieldOfTable(final String slk, final String field) {
+		return null;
+	}
+
 	public int getFieldValue(String field);
 
 	public int getFieldValue(String field, int index);
@@ -47,7 +52,7 @@ public interface GameObject {
 	}
 
 	public default War3ID getFieldAsWar3ID(final String field, final int index) {
-		return War3ID.fromString(getField(field, index));
+		return War3ID.fromFieldValue(getField(field, index));
 	}
 
 	public default int readSLKTagInt(final String field) {

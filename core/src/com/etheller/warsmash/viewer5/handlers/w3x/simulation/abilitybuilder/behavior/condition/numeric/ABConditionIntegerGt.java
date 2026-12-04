@@ -14,9 +14,9 @@ public class ABConditionIntegerGt extends ABCondition {
 	
 	@Override
 	public Boolean callback(CSimulation game, CUnit caster, Map<String, Object> localStore, final int castId) {
-		Integer v1 = ABNumbers.orZero(value1.callback(game, caster, localStore, castId));
-		Integer v2 = ABNumbers.orZero(value2.callback(game, caster, localStore, castId));
-		return v1 > v2;
+		Integer v1 = value1.callback(game, caster, localStore, castId);
+		Integer v2 = value2.callback(game, caster, localStore, castId);
+		return intValue(v1) > intValue(v2);
 	}
 
 }

@@ -28,8 +28,8 @@ public class LockTargetGame implements LockTarget {
 
 	@Override
 	public void apply(GenericNode turretBone, Quaternion overrideWorldRotation) {
-		final float ang = (float) Math.atan2(this.target.getY() - turretBone.worldLocation.y,
-				this.target.getX() - turretBone.worldLocation.x);
+		final float ang = (float) Math.atan2(this.target.getY() - turretBone.worldLocationY(),
+				this.target.getX() - turretBone.worldLocationX());
 		overrideWorldRotation.setFromAxisRad(0, 0, 1, ang);
 	}
 }

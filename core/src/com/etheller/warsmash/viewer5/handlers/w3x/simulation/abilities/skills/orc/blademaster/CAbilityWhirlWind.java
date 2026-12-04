@@ -1,5 +1,6 @@
 package com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.skills.orc.blademaster;
 
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.CAbility;
 import com.etheller.warsmash.units.GameObject;
 import com.etheller.warsmash.util.War3ID;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CSimulation;
@@ -36,6 +37,11 @@ public class CAbilityWhirlWind extends CAbilityNoTargetSpellBase {
 	public boolean doEffect(final CSimulation simulation, final CUnit caster, final AbilityTarget target) {
 		caster.add(simulation, new CBuffWhirlWindCaster(simulation.getHandleIdAllocator().createId(), this.buffId, this,
 				getDuration()));
+		for (final CAbility ability : caster.getAbilities()) {
+			if (ability instanceof CAbilityMirrorImage) {
+				((CAbilityMirrorImage) ability).onBladestorm();
+			}
+		}
 		return false;
 	}
 

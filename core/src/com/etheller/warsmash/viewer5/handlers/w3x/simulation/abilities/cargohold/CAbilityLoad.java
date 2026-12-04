@@ -94,14 +94,13 @@ public class CAbilityLoad extends AbstractGenericSingleIconActiveAbility impleme
 	@Override
 	protected void innerCheckCanTarget(final CSimulation game, final CUnit unit, final int orderId,
 			final CWidget target, final AbilityTargetCheckReceiver<CWidget> receiver) {
-		if ((target instanceof CUnit)) {
+		if ((target instanceof CUnit) && (unit.getCargoData() != null)) {
 			if (target.canBeTargetedBy(game, unit, unit.getCargoData().getTargetsAllowed(), receiver)) {
 				if (target != unit) {
 					if (((CUnit) target).getPlayerIndex() == unit.getPlayerIndex()) {
 						if (this.allowedUnitTypes.isEmpty()
 								|| this.allowedUnitTypes.contains(((CUnit) target).getTypeId())) {
-							if (!unit.isMovementDisabled()
-									|| unit.canReach(target, unit.getCargoData().getCastRange())) {
+							if (!unit.isMovementDisabled() || isAtStandingTransport(unit, (CUnit) target)) {
 								receiver.targetOk(target);
 							}
 							else {
@@ -147,6 +146,18 @@ public class CAbilityLoad extends AbstractGenericSingleIconActiveAbility impleme
 			return Math.min(this.castRange, this.transport.getCargoData().getCastRange());
 		}
 		return this.castRange;
+	}
+
+	/**
+	 * Whether a unit can go into a transport that cannot move (Entangled Gold Mine) from where it stands. Measured on
+	 * 1.29: a Wisp goes in once the cells it stands on touch the mine's blocked cells, also diagonally off a corner (56
+	 * off a side of the footprint, as far off a corner each way), not within a circle round the mine's centre.
+	 */
+	public static boolean isAtStandingTransport(final CUnit transport, final CUnit passenger) {
+		if (transport.getUnitType().getBuildingPathingPixelMap() != null) {
+			return passenger.isBesideBuilding(transport);
+		}
+		return transport.canReach(passenger, transport.getCargoData().getCastRange());
 	}
 
 	/** A transport that moves (ship, zeppelin) meets the unit boarding it; one that cannot is walked up to. */
@@ -207,14 +218,13 @@ public class CAbilityLoad extends AbstractGenericSingleIconActiveAbility impleme
 		for (final CAbility potentialLoadAbility : transport.getAbilities()) {
 			if (potentialLoadAbility instanceof CAbilityLoad) {
 				final CAbilityLoad abilityLoad = (CAbilityLoad) potentialLoadAbility;
-				final BooleanAbilityActivationReceiver transportUnitReceiver = BooleanAbilityActivationReceiver.INSTANCE.reset();
+				final BooleanAbilityActivationReceiver transportUnitReceiver = new BooleanAbilityActivationReceiver();
 				abilityLoad.checkCanUse(game, transport, caster.getPlayerIndex(), OrderIds.smart, false,
 						transportUnitReceiver);
 				// NOTE: disabled load ability should enable later in case of under construction
 				// entangled gold mine
 				if (transportUnitReceiver.isOk() || (ignoreDisabled && abilityLoad.isDisabled())) {
-					final ExternStringMsgTargetCheckReceiver<CWidget> transportUnitTargetCheckReceiver = ExternStringMsgTargetCheckReceiver
-							.getInstance();
+					final ExternStringMsgTargetCheckReceiver<CWidget> transportUnitTargetCheckReceiver = new ExternStringMsgTargetCheckReceiver<>();
 					abilityLoad.checkCanTarget(game, transport, caster.getPlayerIndex(), OrderIds.smart, false, caster,
 							transportUnitTargetCheckReceiver.reset());
 					if ((transportUnitTargetCheckReceiver.getTarget() != null)

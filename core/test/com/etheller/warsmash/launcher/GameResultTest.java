@@ -40,6 +40,29 @@ class GameResultTest {
 	}
 
 	@Test
+	void aCinematicsVictoryGoesStraightOnAndAMissionsShowsItsResult() {
+		final GameResult cinematic = won();
+		cinematic.nextLevel = "BloodElves01.w3x";
+		cinematic.straightOn = true;
+		final GameResult read = GameResult.fromJson(cinematic.toJson());
+		assertTrue(read.straightOn);
+		assertTrue(CampaignResult.goesStraightOn(read));
+		assertTrue(CampaignResult.returnsToCampaign(read));
+		final GameResult mission = GameResult.fromJson(won().toJson());
+		assertFalse(mission.straightOn);
+		assertFalse(CampaignResult.goesStraightOn(mission));
+		assertTrue(CampaignResult.shows(mission));
+		final GameResult lost = won();
+		lost.result = "defeat";
+		lost.straightOn = true;
+		assertFalse(CampaignResult.goesStraightOn(lost));
+		final GameResult custom = won();
+		custom.source = LaunchRequest.SOURCE_CUSTOM;
+		custom.straightOn = true;
+		assertFalse(CampaignResult.goesStraightOn(custom));
+	}
+
+	@Test
 	void everyFieldComesBack() {
 		final GameResult read = GameResult.fromJson(won().toJson());
 		assertEquals("victory", read.result);
@@ -78,6 +101,20 @@ class GameResultTest {
 		assertNull(read.score);
 		assertTrue(read.failed());
 		assertFalse(CampaignResult.shows(read));
+	}
+
+	@Test
+	void aFailedStartKeepsItsReasonUnderTheMap() {
+		final GameResult failed = new GameResult();
+		failed.result = "error";
+		failed.map = "Campaign\\FrozenThrone\\NightElfX01.w3x";
+		failed.reason = GameResult.describeFailure(
+				new RuntimeException("CASC parser error", new java.io.FileNotFoundException("data.003 (No such file)")));
+		final GameResult read = GameResult.fromJson(failed.toJson());
+		assertEquals("FileNotFoundException: data.003 (No such file)", read.reason);
+		assertEquals(failed.map + "\nFileNotFoundException: data.003 (No such file)", read.failureText());
+		assertNull(GameResult.fromJson("{\"result\": \"error\", \"map\": \"a.w3x\"}").reason);
+		assertEquals("a.w3x", GameResult.fromJson("{\"result\": \"error\", \"map\": \"a.w3x\"}").failureText());
 	}
 
 	@Test
@@ -159,6 +196,21 @@ class GameResultTest {
 	}
 
 	@Test
+	void aLongMissionNameGoesOnInASecondLine() {
+		// One unit of width a letter, the banner ten letters wide: a line may fill nine and a half of them.
+		assertEquals(java.util.List.of("Chasing Visions"), CampaignResult.nameLines("Chasing Visions", String::length, 20));
+		assertEquals(java.util.List.of("Trudging through", "the Ashes"),
+				CampaignResult.nameLines("Trudging through the Ashes", String::length, 20));
+		assertEquals(java.util.List.of("Unbreakable", "Word"), CampaignResult.nameLines("Unbreakable Word", String::length, 8));
+		final CampaignResult.Layout one = new CampaignResult.Layout(1100, 1600, 720, 1);
+		final CampaignResult.Layout two = new CampaignResult.Layout(1100, 1600, 720, 2);
+		assertEquals(one.nameStep, two.dividerY[1] - one.dividerY[1], 0.01f);
+		assertEquals(one.nameStep, two.difficultyIconY - one.difficultyIconY, 0.01f);
+		assertTrue(one.bannerY < 0);
+		assertTrue(one.titleY > one.bannerY);
+	}
+
+	@Test
 	void theClassicResultFitsItsPanel() {
 		// The mission list's place on the tablet and on the phone, with the frame and buttons of each.
 		assertClassicFits(new CampaignResult.ClassicLayout(1956, 208, 924, 1432, 40, 112));
@@ -191,9 +243,9 @@ class GameResultTest {
 	@Test
 	void theTitleSaysVictoryOrDefeat() {
 		final GameResult result = won();
-		assertEquals("VICTORY", CampaignResult.title(result)[0]);
+		assertEquals("VICTORY", CampaignResult.title(result));
 		result.result = "defeat";
-		assertEquals("DEFEAT", CampaignResult.title(result)[0]);
+		assertEquals("DEFEAT", CampaignResult.title(result));
 	}
 
 	@Test
@@ -237,5 +289,13 @@ class GameResultTest {
 		played.result = "victory";
 		played.score = new GameResult.Score();
 		return played;
+	}
+
+	@Test
+	void resultButtonIsContinueAfterVictoryAndRestartAfterLoss() {
+		final GameResult result = won();
+		assertEquals("CONTINUE", CampaignResult.buttonLabel(result));
+		result.result = "defeat";
+		assertEquals("RESTART", CampaignResult.buttonLabel(result));
 	}
 }

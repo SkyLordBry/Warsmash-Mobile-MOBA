@@ -149,9 +149,14 @@ public class Shaders {
 
 	public static String fogSystem(final boolean supportsUnfoggedMaterial,
 			final String fogIncreasesPixelColorBranchCondition) {
+		return fogSystem(supportsUnfoggedMaterial ? "!u_unfogged" : null, fogIncreasesPixelColorBranchCondition);
+	}
+
+	public static String fogSystem(final String skipFogCondition,
+			final String fogIncreasesPixelColorBranchCondition) {
 		String firstLine;
-		if (supportsUnfoggedMaterial) {
-			firstLine = "      if(!u_unfogged && u_fogParams.x > 0.5) {\r\n";
+		if (skipFogCondition != null) {
+			firstLine = "      if(" + skipFogCondition + " && u_fogParams.x > 0.5) {\r\n";
 		}
 		else {
 			firstLine = "      if(u_fogParams.x > 0.5) {\r\n";
@@ -178,8 +183,25 @@ public class Shaders {
 			;
 		}
 		return firstLine + //
-				"        float fogAmount = clamp(((1.0 / gl_FragCoord.w) - u_fogParams.y) / (u_fogParams.z - u_fogParams.y), 0.0, 1.0);\r\n"
+				"        float fogDepth = 1.0 / gl_FragCoord.w;\r\n" + //
+				"        float fogAmount;\r\n" + //
+				"        if (u_fogParams.x < 1.5) {\r\n" + //
+				"          fogAmount = clamp((fogDepth - u_fogParams.y) / (u_fogParams.z - u_fogParams.y), 0.0, 1.0);\r\n"
 				+ //
+				"        } else if (u_fogParams.x < 2.5) {\r\n" + //
+				"          fogAmount = clamp(1.0 - exp(-u_fogParams.w * fogDepth), 0.0, 1.0);\r\n" + //
+				"        } else {\r\n" + //
+				"          float fogExponent = u_fogParams.w * fogDepth;\r\n" + //
+				"          fogAmount = clamp(1.0 - exp(-fogExponent * fogExponent), 0.0, 1.0);\r\n" + //
+				"        }\r\n"
+				+ //
+				"        fogAmount = min(fogAmount, u_fogColor.a);\r\n" + //
+				// Height fog (w3i v39+): the fog thins out with world height between u_fogHeight.y (full fog) and
+				// u_fogHeight.z (none). u_fogHeight.x is 0 for every map without a height range, which skips this.
+				"        if (u_fogHeight.x > 0.5) {\r\n" + //
+				"          fogAmount *= clamp((u_fogHeight.z - v_fogZ) / (u_fogHeight.z - u_fogHeight.y), 0.0, 1.0);\r\n"
+				+ //
+				"        }\r\n" + //
 				rgbModification + //
 				"      }\r\n";
 	}

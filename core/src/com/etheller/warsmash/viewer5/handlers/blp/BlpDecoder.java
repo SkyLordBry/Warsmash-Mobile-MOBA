@@ -136,7 +136,7 @@ public final class BlpDecoder {
 		return data.getInt((headerSize - 64) + (level * 4));
 	}
 
-	private static ByteBuffer decodeLevel(final ByteBuffer data, final boolean blp1, final int headerSize,
+	private static byte[] decodeLevel(final ByteBuffer data, final boolean blp1, final int headerSize,
 			final int width, final int height, final int mipOffset, final int mipSize) throws IOException {
 		if (data.getInt(4) == CONTENT_JPEG) {
 			return decodeJpeg(data, headerSize, width, height, mipOffset, mipSize);
@@ -149,8 +149,12 @@ public final class BlpDecoder {
 		case BLP2_PALETTE:
 			return decodePaletted(data, headerSize, width, height, mipOffset, alphaDepth);
 		case BLP2_DXT: {
-			final byte[] pixels = DdsDecoder.decodeBlocks(bytes(data, mipOffset, mipSize), width, height,
-					dxtFormat(data.get(10)));
+			final int dxt = dxtFormat(data.get(10));
+			// a size field that claims more than the level can hold must not size the copy
+			final int blockBytes = dxt == DdsDecoder.FOURCC_DXT1 ? 8 : 16;
+			final long levelBytes = (long) ((width + 3) / 4) * ((height + 3) / 4) * blockBytes;
+			final byte[] pixels = DdsDecoder.decodeBlocks(bytes(data, mipOffset, (int) Math.min(mipSize, levelBytes)),
+					width, height, dxt);
 			if (alphaDepth == 0) {
 				// Without alpha bits the game uploads DXT1 as opaque RGB, where the
 				// transparent black of a three color block is plain black.
@@ -158,7 +162,7 @@ public final class BlpDecoder {
 					pixels[i] = (byte) 0xFF;
 				}
 			}
-			return direct(pixels);
+			return pixels;
 		}
 		default: {
 			final byte[] pixels = bytes(data, mipOffset, width * height * 4);
@@ -170,7 +174,7 @@ public final class BlpDecoder {
 					pixels[i + 3] = (byte) 0xFF;
 				}
 			}
-			return direct(pixels);
+			return pixels;
 		}
 		}
 	}
@@ -182,11 +186,12 @@ public final class BlpDecoder {
 	 * many retail images (the campaign loading screen emblems and markers) say 0
 	 * there and still carry their transparency in it.
 	 */
-	private static ByteBuffer decodeJpeg(final ByteBuffer data, final int headerSize, final int width,
+	private static byte[] decodeJpeg(final ByteBuffer data, final int headerSize, final int width,
 			final int height, final int mipOffset, final int mipSize) throws IOException {
 		final int jpegHeaderSize = data.getInt(headerSize);
-		if ((jpegHeaderSize < 0) || (mipSize < 0) || ((headerSize + 4 + jpegHeaderSize) > data.limit())
-				|| ((mipOffset + mipSize) > data.limit())) {
+		if ((jpegHeaderSize < 0) || (mipSize < 0) || (mipOffset < 0)
+				|| (((long) headerSize + 4 + jpegHeaderSize) > data.limit())
+				|| (((long) mipOffset + mipSize) > data.limit())) {
 			throw new IOException("Truncated JPEG BLP file");
 		}
 		final byte[] jpeg = new byte[jpegHeaderSize + mipSize];
@@ -197,41 +202,41 @@ public final class BlpDecoder {
 		final JpegDecoder image = JpegDecoder.decode(jpeg);
 		final byte[] components = image.getComponents();
 		final int componentCount = image.getComponentCount();
-		final ByteBuffer rgba = ByteBuffer.allocateDirect(width * height * 4).order(ByteOrder.nativeOrder());
+		final byte[] rgba = new byte[width * height * 4];
+		int target = 0;
 		for (int y = 0; y < height; y++) {
 			for (int x = 0; x < width; x++) {
 				if ((x < image.getWidth()) && (y < image.getHeight())) {
 					final int source = ((y * image.getWidth()) + x) * componentCount;
-					rgba.put(components[source + Math.min(2, componentCount - 1)]);
-					rgba.put(components[source + Math.min(1, componentCount - 1)]);
-					rgba.put(components[source]);
-					rgba.put(componentCount > 3 ? components[source + 3] : (byte) 0xFF);
+					rgba[target] = components[source + Math.min(2, componentCount - 1)];
+					rgba[target + 1] = components[source + Math.min(1, componentCount - 1)];
+					rgba[target + 2] = components[source];
+					rgba[target + 3] = componentCount > 3 ? components[source + 3] : (byte) 0xFF;
 				}
-				else {
-					rgba.putInt(0);
-				}
+				target += 4;
 			}
 		}
-		rgba.position(0);
 		return rgba;
 	}
 
-	private static ByteBuffer decodePaletted(final ByteBuffer data, final int paletteOffset, final int width,
+	private static byte[] decodePaletted(final ByteBuffer data, final int paletteOffset, final int width,
 			final int height, final int mipOffset, final int alphaBits) throws IOException {
 		if ((paletteOffset + PALETTE_SIZE) > data.limit()) {
 			throw new IOException("Truncated BLP palette");
 		}
 		final int pixelCount = width * height;
-		final byte[] indices = bytes(data, mipOffset, pixelCount + (((pixelCount * alphaBits) + 7) / 8));
+		// only these alpha depths exist; anything else reads as opaque instead of sizing the copy by a bad field
+		final int alphaDepth = (alphaBits == 1) || (alphaBits == 4) || (alphaBits == 8) ? alphaBits : 0;
+		final byte[] indices = bytes(data, mipOffset, pixelCount + (((pixelCount * alphaDepth) + 7) / 8));
 		final byte[] pixels = new byte[pixelCount * 4];
 		for (int i = 0; i < pixelCount; i++) {
 			final int paletteEntry = paletteOffset + ((indices[i] & 0xFF) * 4);
 			pixels[i * 4] = data.get(paletteEntry + 2);
 			pixels[(i * 4) + 1] = data.get(paletteEntry + 1);
 			pixels[(i * 4) + 2] = data.get(paletteEntry);
-			pixels[(i * 4) + 3] = (byte) alpha(indices, pixelCount, alphaBits, i);
+			pixels[(i * 4) + 3] = (byte) alpha(indices, pixelCount, alphaDepth, i);
 		}
-		return direct(pixels);
+		return pixels;
 	}
 
 	private static int alpha(final byte[] data, final int alphaOffset, final int alphaBits, final int pixel) {
@@ -276,10 +281,4 @@ public final class BlpDecoder {
 		return out;
 	}
 
-	private static ByteBuffer direct(final byte[] pixels) {
-		final ByteBuffer rgba = ByteBuffer.allocateDirect(pixels.length).order(ByteOrder.nativeOrder());
-		rgba.put(pixels);
-		rgba.position(0);
-		return rgba;
-	}
 }

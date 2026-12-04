@@ -12,6 +12,7 @@ import com.etheller.interpreter.ast.value.visitor.RealJassValueVisitor;
 public class GlobalScopeAssignable extends Assignable {
 	private final List<VariableEvent> variableEvents = new ArrayList<>();
 	private final GlobalScope globalScope;
+	private boolean uninitialized;
 
 	public GlobalScopeAssignable(final JassType type, final GlobalScope globalScope) {
 		super(type);
@@ -20,6 +21,7 @@ public class GlobalScopeAssignable extends Assignable {
 
 	@Override
 	public void setValue(final JassValue value) {
+		this.uninitialized = false;
 		final JassValue prevValue = getValue();
 		super.setValue(value);
 		if (!this.variableEvents.isEmpty()) {
@@ -32,6 +34,20 @@ public class GlobalScopeAssignable extends Assignable {
 				}
 			}
 		}
+	}
+
+	/** A variable declared without a value: the original game stops a thread that reads it before it was set. */
+	public void markUninitialized() {
+		this.uninitialized = true;
+	}
+
+	/** Holds its value as if set, without the change events a set fires. */
+	public void markSet() {
+		this.uninitialized = false;
+	}
+
+	public boolean isUninitialized() {
+		return this.uninitialized;
 	}
 
 	public void add(final VariableEvent variableEvent) {

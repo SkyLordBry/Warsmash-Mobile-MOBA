@@ -12,7 +12,7 @@ public class ABCallbackGetProjectileUnitTargets extends ABIntegerCallback {
 
 	@Override
 	public Integer callback(CSimulation game, CUnit caster, Map<String, Object> localStore, final int castId) {
-		return (Integer) localStore.get(ABLocalStoreKeys.PROJECTILEUNITTARGETS + castId);
+		return ABLocalStoreKeys.storedInteger(localStore.get(ABLocalStoreKeys.PROJECTILEUNITTARGETS + castId));
 	}
 
 	@Override

@@ -1,5 +1,6 @@
 package com.hiveworkshop.rms.util;
 
+import java.nio.BufferUnderflowException;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 
@@ -11,6 +12,44 @@ public class BinaryReader {
 		buffer.position(0);
 
 		this.buffer = buffer;
+	}
+
+	/** A count read from the data that asks for more bytes than are left: the data is cut or damaged. */
+	public static final class CountBeyondEndException extends BufferUnderflowException {
+		private final String message;
+
+		CountBeyondEndException(final long count, final int elementBytes, final int offset, final int remaining) {
+			this.message = "a count of " + count + " x " + elementBytes + " bytes at byte " + offset + ", but only "
+					+ remaining + " bytes are left";
+		}
+
+		@Override
+		public String getMessage() {
+			return this.message;
+		}
+	}
+
+	/**
+	 * Reads an unsigned 32 bit count of items that each take at least elementBytes of the bytes after it.
+	 *
+	 * @throws CountBeyondEndException if the items cannot all be in the bytes that are left
+	 */
+	public int readCount(final int elementBytes) {
+		final int offset = this.buffer.position();
+		final long count = readUInt32();
+		checkCount(count, elementBytes, offset);
+		return (int) count;
+	}
+
+	private void checkCount(final long count, final int elementBytes, final int offset) {
+		if ((count < 0) || ((count * elementBytes) > this.buffer.remaining())) {
+			throw new CountBeyondEndException(count, elementBytes, offset, this.buffer.remaining());
+		}
+	}
+
+	private int checkedCount(final int count, final int elementBytes) {
+		checkCount(count, elementBytes, this.buffer.position());
+		return count;
 	}
 
 	public int remaining() {
@@ -31,11 +70,17 @@ public class BinaryReader {
 
 	public String read(final int count) {
 		final StringBuilder value = new StringBuilder();
+		boolean terminated = false;
 
 		for (int i = 0; i < count; i++) {
 			final byte b = this.buffer.get();
 
-			if (b != 0) {
+			// Like a C string, as the game reads these fixed size fields: models exported with leftover bytes behind
+			// the terminator would otherwise get them appended to the name.
+			if (b == 0) {
+				terminated = true;
+			}
+			else if (!terminated) {
 				value.append((char) (b & 0xFF));
 			}
 		}
@@ -111,7 +156,7 @@ public class BinaryReader {
 	}
 
 	public byte[] readInt8Array(final int count) {
-		return readInt8Array(new byte[count]);
+		return readInt8Array(new byte[checkedCount(count, 1)]);
 	}
 
 	public short[] readInt16Array(final short[] out) {
@@ -123,7 +168,7 @@ public class BinaryReader {
 	}
 
 	public short[] readInt16Array(final int count) {
-		return readInt16Array(new short[count]);
+		return readInt16Array(new short[checkedCount(count, 2)]);
 	}
 
 	public int[] readInt32Array(final int[] out) {
@@ -135,7 +180,7 @@ public class BinaryReader {
 	}
 
 	public int[] readInt32Array(final int count) {
-		return readInt32Array(new int[count]);
+		return readInt32Array(new int[checkedCount(count, 4)]);
 	}
 
 	public long[] readInt64Array(final long[] out) {
@@ -147,7 +192,7 @@ public class BinaryReader {
 	}
 
 	public long[] readInt64Array(final int count) {
-		return readInt64Array(new long[count]);
+		return readInt64Array(new long[checkedCount(count, 8)]);
 	}
 
 	public short[] readUInt8Array(final short[] out) {
@@ -159,7 +204,7 @@ public class BinaryReader {
 	}
 
 	public short[] readUInt8Array(final int count) {
-		return readUInt8Array(new short[count]);
+		return readUInt8Array(new short[checkedCount(count, 1)]);
 	}
 
 	public int[] readUInt16Array(final int[] out) {
@@ -171,7 +216,16 @@ public class BinaryReader {
 	}
 
 	public int[] readUInt16Array(final int count) {
-		return readUInt16Array(new int[count]);
+		return readUInt16Array(new int[checkedCount(count, 2)]);
+	}
+
+	/** Unsigned 16 bit values kept in their own width: the value is the short's bits, read back with & 0xFFFF. */
+	public short[] readUInt16ShortArray(final int count) {
+		final short[] out = new short[checkedCount(count, 2)];
+		for (int i = 0; i < count; i++) {
+			out[i] = this.buffer.getShort();
+		}
+		return out;
 	}
 
 	public long[] readUInt32Array(final long[] out) {
@@ -183,7 +237,7 @@ public class BinaryReader {
 	}
 
 	public long[] readUInt32Array(final int count) {
-		return readUInt32Array(new long[count]);
+		return readUInt32Array(new long[checkedCount(count, 4)]);
 	}
 
 	public float[] readFloat32Array(final float[] out) {
@@ -195,7 +249,7 @@ public class BinaryReader {
 	}
 
 	public float[] readFloat32Array(final int count) {
-		return readFloat32Array(new float[count]);
+		return readFloat32Array(new float[checkedCount(count, 4)]);
 	}
 
 	public double[] readFloat64Array(final double[] out) {
@@ -207,7 +261,7 @@ public class BinaryReader {
 	}
 
 	public double[] readFloat64Array(final int count) {
-		return readFloat64Array(new double[count]);
+		return readFloat64Array(new double[checkedCount(count, 8)]);
 	}
 
 	public int readTag() {

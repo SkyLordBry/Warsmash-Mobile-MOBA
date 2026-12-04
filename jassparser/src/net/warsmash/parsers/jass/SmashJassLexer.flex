@@ -61,10 +61,11 @@ package net.warsmash.parsers.jass;
 	}
 
 	/*
-	 * Warcraft III reads the escapes \n \t \r \b \f \" and \\ in one pass from left to right, so "a\\nb" is a
-	 * backslash, n and b, and a path like "Maps\\new.txt" keeps its backslash. Any other backslash stays as it is.
+	 * Warcraft III reads the escapes \n \t \r \b \f \" \' and \\ in one pass from left to right, so "a\\nb" is a
+	 * backslash, n and b, and a path like "Maps\\new.txt" keeps its backslash. Any other escape (\q, \0, \x41, a backslash and a
+	 * digit) is a syntax error there that refuses the whole script.
 	 */
-	static String unescapeStringLiteral(final String content) {
+	private String unescapeStringLiteral(final String content) {
 		if (content.indexOf('\\') == -1) {
 			return content;
 		}
@@ -93,12 +94,13 @@ package net.warsmash.parsers.jass;
 				result.append('\f');
 				break;
 			case '"':
+			case '\'':
 			case '\\':
 				result.append(escaped);
 				break;
 			default:
-				result.append(c).append(escaped);
-				break;
+				throw new IllegalStateException((getLine() + 1) + ":" + getColumn() + ": Invalid string escape "
+						+ c + escaped);
 			}
 		}
 		return result.toString();
@@ -171,7 +173,7 @@ package net.warsmash.parsers.jass;
 		if (peekNext() == '.') {
 			zzMarkedPos++;
 			extendDigits(10);
-			yylval = Double.parseDouble(yytext());
+			yylval = com.etheller.interpreter.ast.util.JassNumbers.parseLiteral(yytext());
 			return SmashJassParser.Lexer.REAL;
 		}
 		yylval = parseLiteral(0, 8);
@@ -281,7 +283,9 @@ AND = "and"
 
 ID = ([a-zA-Z_][a-zA-Z_0-9]*)
 
-WS = [ \t]+
+/* The game takes a UTF-8 byte order mark outside strings and comments as a space: some map tools save the script
+   with one in front. */
+WS = [ \t\uFEFF]+
 
 NEWLINE = "//".*?"\r\n" | "//".*?"\n" | "//".*?"\r" | "\r" "\n" | "\n" | "\r" | "//".*?
 

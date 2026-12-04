@@ -5,6 +5,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotSame;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.io.ByteArrayInputStream;
@@ -56,6 +57,54 @@ class SavedObjectGraphTest {
 	static final class NewBuild extends MovedBase {
 	}
 
+	static final class OldPlaced {
+		int value;
+	}
+
+	static final class NewPlaced {
+		int value;
+		boolean unset = true;
+	}
+
+	static final class PlacedHolder {
+		Object placed;
+	}
+
+	static final class OldWidth {
+		int texture;
+		short[] overlay;
+	}
+
+	static final class NewWidth {
+		byte texture;
+		byte[] overlay;
+	}
+
+	static class OldBehavior {
+		int target;
+	}
+
+	static class NewBehavior {
+		int target;
+		boolean throughFog;
+	}
+
+	static final class OldAnonMaker {
+		static Object make(final int kept) {
+			return new OldBehavior() {
+				final int captured = kept;
+			};
+		}
+	}
+
+	static final class NewAnonMaker {
+		static Object make(final int kept) {
+			return new NewBehavior() {
+				final int captured = kept;
+			};
+		}
+	}
+
 	static final class OldHolder {
 		String name;
 		Map<String, Integer> counts;
@@ -73,6 +122,22 @@ class SavedObjectGraphTest {
 		String name;
 		@SavedComponent
 		final Part part = new Part();
+		Map<String, Integer> shared;
+	}
+
+	static final class OldCached {
+		String name;
+		Map<String, Integer> cache;
+		int cacheTick;
+		Map<String, Integer> shared;
+	}
+
+	static final class NewCached {
+		String name;
+		@SavedTransient
+		Map<String, Integer> cache;
+		@SavedTransient
+		int cacheTick;
 		Map<String, Integer> shared;
 	}
 
@@ -138,7 +203,7 @@ class SavedObjectGraphTest {
 		Runnable lambda;
 	}
 
-	private static final class Rules implements SavedObjectGraph.Rules {
+	private static class Rules implements SavedObjectGraph.Rules {
 		private final Map<String, Object> externals = new HashMap<>();
 		private final List<String> droppedFields = new ArrayList<>();
 
@@ -334,6 +399,106 @@ class SavedObjectGraphTest {
 		}
 	}
 
+	private static byte[][] savedAs(final Object old, final String... renames) throws IOException {
+		final ByteArrayOutputStream bodyBytes = new ByteArrayOutputStream();
+		final SavedObjectGraph.Writer writer;
+		try (DataOutputStream bodies = new DataOutputStream(bodyBytes)) {
+			writer = new SavedObjectGraph.Writer(new Rules(), bodies);
+			writer.writeRoot(old);
+		}
+		String table = new String(writer.finishTable(), StandardCharsets.ISO_8859_1);
+		for (int i = 0; i < renames.length; i += 2) {
+			table = table.replace(renames[i], renames[i + 1]);
+		}
+		return new byte[][] { table.getBytes(StandardCharsets.ISO_8859_1), bodyBytes.toByteArray() };
+	}
+
+	private static Object readSaved(final byte[][] saved) throws IOException {
+		try (DataInputStream bodies = new DataInputStream(new ByteArrayInputStream(saved[1]))) {
+			return new SavedObjectGraph.Reader(new Rules(), saved[0], bodies).readRoot();
+		}
+	}
+
+	@Test
+	void wholeNumbersStoredNarrowerKeepTheirValues() throws IOException {
+		final OldWidth old = new OldWidth();
+		old.texture = 12;
+		old.overlay = new short[] { 0, 3, 127, -2 };
+		// The save of an engine that still kept these as an int and a short array.
+		final byte[][] saved = savedAs(old, "$OldWidth", "$NewWidth");
+		SavedObjectGraph.checkClassesMatch(saved[0]);
+		final NewWidth loaded = (NewWidth) readSaved(saved);
+		assertEquals(12, loaded.texture);
+		assertArrayEquals(new byte[] { 0, 3, 127, -2 }, loaded.overlay);
+
+		old.texture = 300;
+		assertThrows(IOException.class, () -> readSaved(savedAs(old, "$OldWidth", "$NewWidth")));
+	}
+
+	@Test
+	void anInPlaceObjectWhoseSaveLacksAFieldIsReported() throws IOException {
+		final PlacedHolder holder = new PlacedHolder();
+		final OldPlaced old = new OldPlaced();
+		old.value = 9;
+		holder.placed = old;
+		final ByteArrayOutputStream bodyBytes = new ByteArrayOutputStream();
+		final SavedObjectGraph.Writer writer;
+		try (DataOutputStream bodies = new DataOutputStream(bodyBytes)) {
+			writer = new SavedObjectGraph.Writer(new PlacedRules(null), bodies);
+			writer.writeRoot(holder);
+		}
+		final String table = new String(writer.finishTable(), StandardCharsets.ISO_8859_1).replace("$OldPlaced",
+				"$NewPlaced");
+		final NewPlaced existing = new NewPlaced();
+		final PlacedRules readRules = new PlacedRules(existing);
+		try (DataInputStream bodies = new DataInputStream(new ByteArrayInputStream(bodyBytes.toByteArray()))) {
+			final PlacedHolder loaded = (PlacedHolder) new SavedObjectGraph.Reader(readRules,
+					table.getBytes(StandardCharsets.ISO_8859_1), bodies).readRoot();
+			assertSame(existing, loaded.placed);
+		}
+		assertEquals(9, existing.value);
+		assertEquals(new HashSet<>(Arrays.asList("unset")), readRules.missing.get(existing));
+	}
+
+	private static final class PlacedRules extends Rules {
+		private final Object existing;
+		private final Map<Object, Set<String>> missing = new IdentityHashMap<>();
+
+		PlacedRules(final Object existing) {
+			this.existing = existing;
+		}
+
+		@Override
+		public String externalName(final Object object) {
+			return (object instanceof OldPlaced) || (object instanceof NewPlaced) ? "placed" : null;
+		}
+
+		@Override
+		public boolean isInPlace(final Object object) {
+			return (object instanceof OldPlaced) || (object instanceof NewPlaced);
+		}
+
+		@Override
+		public Object resolveExternal(final String name) {
+			return this.existing;
+		}
+
+		@Override
+		public void inPlaceFieldsMissing(final Object object, final Set<String> fieldNames) {
+			this.missing.put(object, new HashSet<>(fieldNames));
+		}
+	}
+
+	@Test
+	void anAnonymousClassLoadsWhenOnlyItsSuperclassGainedAField() throws IOException {
+		final byte[][] saved = savedAs(OldAnonMaker.make(5), "$OldAnonMaker", "$NewAnonMaker", "$OldBehavior",
+				"$NewBehavior");
+		SavedObjectGraph.checkClassesMatch(saved[0]);
+		final NewBehavior loaded = (NewBehavior) readSaved(saved);
+		assertEquals(NewAnonMaker.make(0).getClass(), loaded.getClass());
+		assertEquals(false, loaded.throughFog);
+	}
+
 	@Test
 	void fieldsSplitOffIntoAComponentKeepTheirValues() throws IOException {
 		final OldHolder old = new OldHolder();
@@ -368,6 +533,42 @@ class SavedObjectGraphTest {
 		assertNotSame(current.part, reloaded.part);
 		assertEquals(9, reloaded.part.orderId);
 		assertEquals(Integer.valueOf(2), reloaded.part.counts.get("aura"));
+	}
+
+	@Test
+	void aFieldThatBecameATransientCacheIsReadAndLeftOutOfOldSaves() throws IOException {
+		final OldCached old = new OldCached();
+		old.name = "Jaina";
+		old.cache = new HashMap<>();
+		old.cache.put("footman", 4);
+		old.cacheTick = 90;
+		old.shared = old.cache;
+		final ByteArrayOutputStream bodyBytes = new ByteArrayOutputStream();
+		final SavedObjectGraph.Writer writer;
+		try (DataOutputStream bodies = new DataOutputStream(bodyBytes)) {
+			writer = new SavedObjectGraph.Writer(new Rules(), bodies);
+			writer.writeRoot(old);
+		}
+		// The save of an engine that still stored the cache.
+		final byte[] table = new String(writer.finishTable(), StandardCharsets.ISO_8859_1)
+				.replace("$OldCached", "$NewCached").getBytes(StandardCharsets.ISO_8859_1);
+		SavedObjectGraph.checkClassesMatch(table);
+		try (DataInputStream bodies = new DataInputStream(new ByteArrayInputStream(bodyBytes.toByteArray()))) {
+			final NewCached loaded = (NewCached) new SavedObjectGraph.Reader(new Rules(), table, bodies).readRoot();
+			assertEquals("Jaina", loaded.name);
+			assertNull(loaded.cache);
+			assertEquals(0, loaded.cacheTick);
+			assertEquals(Integer.valueOf(4), loaded.shared.get("footman"));
+		}
+
+		final NewCached current = new NewCached();
+		current.name = "Uther";
+		current.cache = new HashMap<>();
+		current.cacheTick = 5;
+		final NewCached reloaded = (NewCached) roundTrip(current, new Rules(), new Rules());
+		assertEquals("Uther", reloaded.name);
+		assertNull(reloaded.cache);
+		assertEquals(0, reloaded.cacheTick);
 	}
 
 	@Test
@@ -452,6 +653,135 @@ class SavedObjectGraphTest {
 			a.flush();
 		}
 		assertArrayEquals(plain.toByteArray(), fast.toByteArray());
+	}
+
+	@Test
+	void chunkedBytesKeepEveryByteAcrossChunkEnds() throws IOException {
+		final ByteArrayOutputStream plain = new ByteArrayOutputStream();
+		final SavedObjectGraph.Bytes chunked = new SavedObjectGraph.Bytes(1);
+		final java.util.Random random = new java.util.Random(7);
+		try (DataOutputStream a = new DataOutputStream(plain)) {
+			final SavedObjectGraph.BytesData b = new SavedObjectGraph.BytesData(chunked);
+			for (int i = 0; i < 20000; i++) {
+				final int kind = random.nextInt(5);
+				final int value = random.nextInt();
+				for (final java.io.DataOutput out : new java.io.DataOutput[] { a, b }) {
+					switch (kind) {
+					case 0:
+						out.writeInt(value);
+						break;
+					case 1:
+						out.writeShort(value);
+						break;
+					case 2:
+						out.writeByte(value);
+						break;
+					case 3:
+						out.writeLong(((long) value << 32) | (value & 0xFFFFFFFFL));
+						break;
+					default:
+						out.write(new byte[(value & 0x7FFFFFFF) % 3000]);
+						break;
+					}
+				}
+			}
+			a.flush();
+		}
+		assertArrayEquals(plain.toByteArray(), chunked.toByteArray());
+		assertEquals(plain.size(), chunked.size());
+		final ByteArrayOutputStream copied = new ByteArrayOutputStream();
+		chunked.writeTo(copied);
+		assertArrayEquals(plain.toByteArray(), copied.toByteArray());
+	}
+
+	@Test
+	void takenBytesFollowTheOnesBeforeAndReleaseWhileWritten() throws IOException {
+		final java.util.Random random = new java.util.Random(11);
+		final byte[] first = new byte[70000];
+		final byte[] second = new byte[1500000];
+		final byte[] third = new byte[123];
+		random.nextBytes(first);
+		random.nextBytes(second);
+		random.nextBytes(third);
+		final SavedObjectGraph.Bytes head = new SavedObjectGraph.Bytes(16);
+		head.write(first, 0, first.length);
+		final SavedObjectGraph.Bytes other = new SavedObjectGraph.Bytes(1);
+		other.write(second, 0, second.length);
+		head.take(other);
+		assertEquals(0, other.size());
+		head.write(third, 0, third.length);
+		final ByteArrayOutputStream expected = new ByteArrayOutputStream();
+		expected.write(first);
+		expected.write(second);
+		expected.write(third);
+		assertEquals(expected.size(), head.size());
+		assertArrayEquals(expected.toByteArray(), head.toByteArray());
+		final ByteArrayOutputStream written = new ByteArrayOutputStream();
+		head.writeToAndRelease(written);
+		assertArrayEquals(expected.toByteArray(), written.toByteArray());
+		assertEquals(0, head.size());
+	}
+
+	@Test
+	void bytesCompressedWhileWrittenUnzipToTheBytesWritten() throws IOException {
+		final java.util.Random random = new java.util.Random(5);
+		final ByteArrayOutputStream plain = new ByteArrayOutputStream();
+		final SavedObjectGraph.Bytes streamed = new SavedObjectGraph.Bytes(1 << 18);
+		final SavedObjectGraph.GzipPipe pipe = new SavedObjectGraph.GzipPipe();
+		try {
+			streamed.streamTo(pipe);
+			final SavedObjectGraph.BytesData b = new SavedObjectGraph.BytesData(streamed);
+			try (DataOutputStream a = new DataOutputStream(plain)) {
+				for (int i = 0; i < 400000; i++) {
+					final int value = random.nextInt(1000);
+					a.writeInt(value);
+					b.writeInt(value);
+					if ((i % 1000) == 0) {
+						final byte[] bytes = new byte[random.nextInt(5000)];
+						random.nextBytes(bytes);
+						a.write(bytes);
+						b.write(bytes);
+					}
+				}
+			}
+			streamed.finishStream();
+			assertEquals(plain.size(), streamed.size());
+			final byte[] unzipped = new java.util.zip.GZIPInputStream(
+					new ByteArrayInputStream(pipe.finish().toByteArray())).readAllBytes();
+			assertArrayEquals(plain.toByteArray(), unzipped);
+		}
+		finally {
+			pipe.abort();
+		}
+	}
+
+	@Test
+	void abortedCompressionStopsItsThread() throws IOException, InterruptedException {
+		final SavedObjectGraph.Bytes streamed = new SavedObjectGraph.Bytes(1 << 18);
+		final SavedObjectGraph.GzipPipe pipe = new SavedObjectGraph.GzipPipe();
+		streamed.streamTo(pipe);
+		streamed.write(new byte[1 << 20], 0, 1 << 20);
+		pipe.abort();
+		for (final Thread thread : Thread.getAllStackTraces().keySet()) {
+			if (thread.getName().equals("Save compression")) {
+				thread.join(5000);
+				assertTrue(!thread.isAlive());
+			}
+		}
+	}
+
+	@Test
+	void tableInChunksIsTheTableInOneArray() throws IOException {
+		final External external = new External("player0");
+		final Thing thing = sample(external);
+		final Rules rules = new Rules();
+		final SavedObjectGraph.Writer first = new SavedObjectGraph.Writer(rules,
+				new DataOutputStream(new ByteArrayOutputStream()));
+		first.writeRoot(thing);
+		final SavedObjectGraph.Writer second = new SavedObjectGraph.Writer(rules,
+				new DataOutputStream(new ByteArrayOutputStream()));
+		second.writeRoot(thing);
+		assertArrayEquals(first.finishTable(), second.finishTableBytes().toByteArray());
 	}
 
 	@Test

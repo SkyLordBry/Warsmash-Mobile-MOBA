@@ -48,6 +48,27 @@ public class CampaignMenuData {
 		}
 	}
 
+	/**
+	 * A custom campaign's data: its texts and mission buttons, shown in the look (background, fog, cursor and sound)
+	 * of the game's campaign of the race whose interface it asks for.
+	 *
+	 * @param look the game's campaign that lends its look, or null for the default one
+	 */
+	public CampaignMenuData(final String header, final String name, final CampaignMenuData look,
+			final List<CampaignMission> missions) {
+		this.header = header;
+		this.name = name;
+		this.defaultOpen = true;
+		this.background = look != null ? look.background : "TutorialBackdrop";
+		this.backgroundFogSettings = look != null ? look.backgroundFogSettings : new FogSettings();
+		this.cursor = look != null ? look.cursor : 0;
+		this.ambientSound = look != null ? look.ambientSound : "";
+		this.introCinematic = null;
+		this.openCinematic = null;
+		this.endCinematic = null;
+		this.missions.addAll(missions);
+	}
+
 	public String getHeader() {
 		return this.header;
 	}

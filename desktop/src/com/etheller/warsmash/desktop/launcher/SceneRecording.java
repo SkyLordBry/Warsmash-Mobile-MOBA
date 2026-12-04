@@ -14,6 +14,7 @@ import org.bytedeco.ffmpeg.avcodec.AVCodecParameters;
 import org.bytedeco.ffmpeg.avcodec.AVPacket;
 import org.bytedeco.ffmpeg.avformat.AVFormatContext;
 import org.bytedeco.ffmpeg.avformat.AVStream;
+import org.bytedeco.ffmpeg.avutil.AVFrame;
 import org.bytedeco.ffmpeg.avutil.AVRational;
 import org.bytedeco.ffmpeg.global.avcodec;
 import org.bytedeco.ffmpeg.global.avformat;
@@ -25,6 +26,7 @@ import com.badlogic.gdx.utils.TimeUtils;
 import com.etheller.warsmash.datasources.DataSource;
 import com.etheller.warsmash.desktop.FfmpegMovieDecoders;
 import com.etheller.warsmash.launcher.LauncherLog;
+import com.etheller.warsmash.launcher.ScenePlacement;
 import com.etheller.warsmash.movie.MovieDecoders;
 import com.etheller.warsmash.movie.MoviePicture;
 import com.etheller.warsmash.movie.MovieTexture;
@@ -55,6 +57,8 @@ final class SceneRecording implements Runnable {
 	private final Thread thread;
 	private volatile boolean cancelled;
 	private long startedAt = -1;
+	/** The width over the height as the recording is meant to be shown, its pixels' own shape counted; 0 until read. */
+	private volatile float displayAspect;
 
 	SceneRecording(final DataSource data, final String path, final String name, final boolean animated) {
 		this.data = data;
@@ -69,34 +73,34 @@ final class SceneRecording implements Runnable {
 		this.thread.start();
 	}
 
-	/** The width of the recording over its height. */
+	/** The width of the recording over its height as it is shown. */
 	float aspect() {
+		if (this.displayAspect > 0) {
+			return this.displayAspect;
+		}
 		return this.texture.hasPicture() ? this.texture.getWidth() / (float) this.texture.getHeight()
 				: RECORDED_ASPECT;
 	}
 
 	/**
-	 * Draws the picture due now so that it covers the place, cropped at the focus across (0 its left edge, 1 its
-	 * right) and in the middle down; nothing until the first picture is decoded.
+	 * Draws the picture due now at its place, the part of it inside the view only; nothing until the first picture
+	 * is decoded.
 	 */
-	void draw(final SpriteBatch batch, final float x, final float y, final float w, final float h, final float focus) {
+	void draw(final SpriteBatch batch, final ScenePlacement placed, final float viewX, final float viewY,
+			final float viewW, final float viewH) {
 		final MoviePicture due = pictureDue(TimeUtils.millis());
 		if (due != null) {
 			this.texture.upload(due);
 			this.free.offer(due);
 		}
-		if (!this.texture.hasPicture() || (w <= 0) || (h <= 0)) {
+		if (!this.texture.hasPicture()) {
 			return;
 		}
-		final float imageW = this.texture.getWidth();
-		final float imageH = this.texture.getHeight();
-		final float scale = Math.max(w / imageW, h / imageH);
-		final float shownW = w / scale;
-		final float shownH = h / scale;
-		final float left = (imageW - shownW) * focus;
-		final float top = (imageH - shownH) / 2;
-		this.texture.draw(batch, x, y, w, h, left / imageW, top / imageH, (left + shownW) / imageW,
-				(top + shownH) / imageH);
+		final float[][] shown = placed.visible(viewX, viewY, viewW, viewH);
+		if (shown != null) {
+			this.texture.draw(batch, shown[1][0], shown[1][1], shown[1][2], shown[1][3], shown[0][0], shown[0][1],
+					shown[0][2], shown[0][3]);
+		}
 	}
 
 	/** The newest picture due by now; the ones before it are passed over. */
@@ -191,6 +195,12 @@ final class SceneRecording implements Runnable {
 			}
 			final AVStream video = format.streams(stream);
 			final AVCodecParameters parameters = video.codecpar();
+			// Some recordings are stored narrower than they are shown, with wide pixels.
+			final AVRational pixel = avformat.av_guess_sample_aspect_ratio(format, video, (AVFrame) null);
+			final float pixelAspect = (pixel.num() > 0) && (pixel.den() > 0) ? pixel.num() / (float) pixel.den() : 1;
+			if (parameters.height() > 0) {
+				this.displayAspect = (parameters.width() * pixelAspect) / parameters.height();
+			}
 			if (parameters.codec_id() != avcodec.AV_CODEC_ID_VP9) {
 				throw new IOException("The scene " + file + " is not VP9");
 			}

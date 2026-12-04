@@ -1,5 +1,6 @@
 package com.etheller.warsmash;
 
+import java.io.File;
 import java.io.IOException;
 import java.io.InputStream;
 import java.nio.ByteBuffer;
@@ -41,6 +42,7 @@ import com.etheller.warsmash.datasources.CompoundDataSourceDescriptor;
 import com.etheller.warsmash.datasources.DataSource;
 import com.etheller.warsmash.datasources.DataSourceDescriptor;
 import com.etheller.warsmash.datasources.FolderDataSourceDescriptor;
+import com.etheller.warsmash.datasources.GameLanguage;
 import com.etheller.warsmash.datasources.MapsFolderDataSourceDescriptor;
 import com.etheller.warsmash.datasources.MpqDataSourceDescriptor;
 import com.etheller.warsmash.datasources.SubdirDataSource;
@@ -79,7 +81,10 @@ import com.etheller.warsmash.viewer5.handlers.w3x.simulation.players.CRace;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CSimulation;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.config.War3MapConfig;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.trigger.enumtypes.CMapDifficulty;
+import com.etheller.warsmash.launcher.DataFolderCheck;
 import com.etheller.warsmash.launcher.GameResult;
+import com.etheller.warsmash.parsers.w3x.War3Campaign;
+import com.etheller.warsmash.viewer5.handlers.w3x.ui.menu.CampaignCatalog;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.campaign.CGameExit;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.campaign.CGameCache;
 import com.etheller.warsmash.viewer5.handlers.w3x.ui.MeleeUI;
@@ -106,6 +111,11 @@ public class WarsmashGdxMapScreen implements InputProcessor, Screen, TouchTarget
 	private WarsmashUI meleeUI;
 	private MeleeUI baseMeleeUI;
 
+	private static final int LAYER_LOWER = 0;
+	private static final int LAYER_UPPER = 1;
+	private static final int LAYER_MODAL = 2;
+	/** Under the models of a map's own frames, GameUI.SCRIPT_SPRITE_DEPTH, and over the console's models. */
+	private static final float UPPER_LAYER_DEPTH = 0.6f;
 	/** Frames a dropped game's screens need to be disposed before the next game loads. */
 	private static final int RESTART_FRAMES = 3;
 	private final WarsmashGdxMultiScreenGame screenManager;
@@ -121,6 +131,16 @@ public class WarsmashGdxMapScreen implements InputProcessor, Screen, TouchTarget
 	private boolean disposed;
 	private long lastBackMillis = -BACK_DEBOUNCE_MILLIS;
 	private boolean scriptFailed;
+	/** A save that could not be loaded leaves the game as soon as it is shown. */
+	private boolean quitAtStart;
+	private MeleeToggleUI toggleUI;
+	private static final int SETUP_STEPS = 7;
+	private int setupStep;
+	private final long[] setupNanos = new long[SETUP_STEPS];
+	private int setupFrames;
+	private long longestSetupFrameNanos;
+	private Jass2.CommonLoad commonLoad;
+	private SavedGame.Loading savedGameLoading;
 	private static final float MAX_INTERFACE_FRAME_TIME = 3 * WarsmashConstants.SIMULATION_STEP_TIME;
 
 	public WarsmashGdxMapScreen(final War3MapViewer mapViewer, final WarsmashGdxMultiScreenGame screenManager,
@@ -148,6 +168,138 @@ public class WarsmashGdxMapScreen implements InputProcessor, Screen, TouchTarget
 		this.baseMeleeUI.quitMission();
 	}
 
+	/**
+	 * Sets up the game in steps, one a frame, while the menu still draws the loading screen: together they took a
+	 * frame of up to a second with nothing drawn. The game's first step waits for {@link #show()}, so nothing the
+	 * player could see or do comes between them.
+	 *
+	 * @return whether the setup is done and the screen can be shown
+	 */
+	public boolean setUpNext() {
+		if (this.setupStep >= SETUP_STEPS) {
+			return true;
+		}
+		final long start = System.nanoTime();
+		if (this.setupStep == 0) {
+			PerfStats.checkSwitchFile();
+			ImageUtils.beginUiTextureRecording();
+			this.sessionResources = SessionResources.begin();
+		}
+		else {
+			// What the menu makes in the frames between belongs to the menu.
+			SessionResources.resume(this.sessionResources);
+		}
+		boolean stepDone = true;
+		try {
+			switch (this.setupStep) {
+			case 0:
+				buildInterface();
+				break;
+			case 1: {
+				// The toggle's only interface is the melee one: its main, a slice a frame.
+				final long mainStart = System.nanoTime();
+				stepDone = this.baseMeleeUI.mainNext();
+				PerfStats.setupPart("interface main slice", mainStart);
+				if (!stepDone) {
+					break;
+				}
+				long part = System.nanoTime();
+				if (this.viewer.isScriptSpeakingLines()) {
+					this.baseMeleeUI.prepareLipSync();
+				}
+				PerfStats.setupPart("lip sync", part);
+				part = System.nanoTime();
+				this.toggleUI.setCurrentUI(0);
+				updateUIScene();
+				PerfStats.setupPart("update ui scene", part);
+				part = System.nanoTime();
+				resize(Gdx.graphics.getWidth(), Gdx.graphics.getHeight());
+				PerfStats.setupPart("resize", part);
+				break;
+			}
+			case 2:
+				try {
+					this.viewer.loadAfterUI();
+				}
+				catch (final IOException e) {
+					throw new RuntimeException(e);
+				}
+				break;
+			case 3:
+				if (this.commonLoad == null) {
+					this.commonLoad = new Jass2.CommonLoad(this.viewer.mapMpq, this.uiViewport, this.uiScene,
+							this.viewer, this.meleeUI, WarsmashConstants.JASS_FILE_LIST);
+				}
+				stepDone = this.commonLoad.next();
+				if (stepDone) {
+					this.commonEnv = this.commonLoad.getEnvironment();
+					this.commonLoad = null;
+				}
+				break;
+			case 4:
+				stepDone = startScriptNext();
+				break;
+			case 5:
+				this.viewer.preloadSoundsAtStart(this.baseMeleeUI.getInterfaceSoundKeys());
+				DataErrors.logReport("map start");
+				ImageUtils.endUiTextureRecording();
+				break;
+			default:
+				if ((this.viewer.getSavedGameToLoad() == null) && !this.scriptFailed) {
+					stepDone = this.viewer.prepareFirstFrameNext();
+				}
+				break;
+			}
+		}
+		finally {
+			SessionResources.end(this.sessionResources);
+		}
+		final long nanos = System.nanoTime() - start;
+		this.setupNanos[this.setupStep] += nanos;
+		this.setupFrames++;
+		this.longestSetupFrameNanos = Math.max(this.longestSetupFrameNanos, nanos);
+		if (stepDone) {
+			this.setupStep++;
+		}
+		return this.setupStep >= SETUP_STEPS;
+	}
+
+	/**
+	 * The part of the setup done, for the loading bar: each step by about the part of a setup it takes (the opening
+	 * steps most, then the interface's main and the script's load).
+	 */
+	public float getSetupRatio() {
+		float done = 0;
+		for (int step = 0; step < this.setupStep; step++) {
+			done += setupStepWeight(step);
+		}
+		if (this.setupStep == (SETUP_STEPS - 1)) {
+			done += setupStepWeight(this.setupStep) * this.viewer.getFirstFrameRatio();
+		}
+		return Math.min(1, done / 100);
+	}
+
+	/** The part of a setup, in percent, the step takes, as measured on a campaign map. */
+	private static float setupStepWeight(final int step) {
+		switch (step) {
+		case 1:
+			return 20;
+		case 3:
+			return 10;
+		case 5:
+			return 8;
+		case 6:
+			return 56;
+		default:
+			return 2;
+		}
+	}
+
+	/** Whether every setup step has run and {@link #show()} only switches to the game. */
+	public boolean isSetUp() {
+		return this.setupStep >= SETUP_STEPS;
+	}
+
 	/*
 	 * (non-Javadoc)
 	 *
@@ -156,19 +308,34 @@ public class WarsmashGdxMapScreen implements InputProcessor, Screen, TouchTarget
 	@Override
 	public void show() {
 		final long showStart = System.nanoTime();
+		while (!setUpNext()) {
+		}
+		SessionResources.resume(this.sessionResources);
 		final ByteBuffer tempByteBuffer = ByteBuffer.allocateDirect(4);
 		tempByteBuffer.order(ByteOrder.LITTLE_ENDIAN);
 		final IntBuffer temp = tempByteBuffer.asIntBuffer();
-
-		this.sessionResources = SessionResources.begin();
 		this.vaoGl = Gdx.gl30;
 		this.vaoGl.glGenVertexArrays(1, temp);
 		this.previousVao = WarsmashGdxGame.VAO;
 		this.vao = temp.get(0);
 		WarsmashGdxGame.VAO = this.vao;
-
 		Gdx.gl30.glBindVertexArray(WarsmashGdxGame.VAO);
+		Gdx.gl30.glClearColor(0.0f, 0.0f, 0.0f, 1); // TODO remove white background
+		Gdx.gl30.glEnable(GL30.GL_SCISSOR_TEST);
 
+		Gdx.input.setInputProcessor(this);
+		// Android's Back would otherwise close the activity and drop the match without a word.
+		Gdx.input.setCatchKey(Input.Keys.BACK, true);
+		if (this.quitAtStart) {
+			Gdx.app.postRunnable(this.baseMeleeUI::quitMission);
+		}
+		this.menuScreen.releaseMenuTemplates();
+		this.menuScreen.releaseLoadingScreen();
+		this.menuScreen.releaseGameTextures();
+		PerfStats.showDone(showStart, this.setupNanos, this.setupFrames, this.longestSetupFrameNanos);
+	}
+
+	private void buildInterface() {
 		final String renderer = Gdx.gl.glGetString(GL20.GL_RENDERER);
 		Log.warn("Renderer: " + renderer);
 
@@ -190,10 +357,8 @@ public class WarsmashGdxMapScreen implements InputProcessor, Screen, TouchTarget
 		}
 
 		Log.info("Loaded");
-		Gdx.gl30.glClearColor(0.0f, 0.0f, 0.0f, 1); // TODO remove white background
-		Gdx.gl30.glEnable(GL30.GL_SCISSOR_TEST);
 
-		final Scene portraitScene = this.viewer.addSimpleScene();
+		final Scene portraitScene = this.viewer.addPortraitScene();
 		this.uiScene = this.viewer.addSimpleScene();
 		this.uiScene.alpha = true;
 		if (ENABLE_AUDIO) {
@@ -234,10 +399,6 @@ public class WarsmashGdxMapScreen implements InputProcessor, Screen, TouchTarget
 
 		this.solidGreenTexture = ImageUtils.getAnyExtensionTexture(this.viewer.dataSource,
 				"ReplaceableTextures\\TeamColor\\TeamColor06.blp");
-
-		Gdx.input.setInputProcessor(this);
-		// Android's Back would otherwise close the activity and drop the match without a word.
-		Gdx.input.setCatchKey(Input.Keys.BACK, true);
 
 		this.shapeRenderer = new ShapeRenderer();
 
@@ -288,12 +449,16 @@ public class WarsmashGdxMapScreen implements InputProcessor, Screen, TouchTarget
 						if ((gameEndListener != null) && ended && (exit.getNextReplay() == null)) {
 							final SavedGame.Loadability loadFailure = SavedGame.consumeLoadFailure();
 							result.loadFailure = loadFailure == null ? null : loadFailure.name();
+							result.nextLevel = exit.hasNextLevel() ? exit.getNextLevel() : null;
+							result.straightOn = (result.nextLevel != null) && "victory".equals(result.result)
+									&& !exit.isNextLevelScoreScreen();
 							WarsmashGdxMapScreen.this.screenManager.setScreen(null);
 							CGameCache.dropUnsaved();
 							gameEndListener.gameEnded(result);
 							return;
 						}
-						WarsmashGdxMapScreen.this.menuScreen.onReturnFromGame(exit.isCampaignSelectScreenForced());
+						WarsmashGdxMapScreen.this.menuScreen.onReturnFromGame(exit.isCampaignSelectScreenForced(),
+								(exit.getNextReplay() != null) || exit.hasNextLevel());
 						WarsmashGdxMapScreen.this.screenManager.setScreen(WarsmashGdxMapScreen.this.menuScreen);
 						if (WarsmashGdxMapScreen.this.scriptFailed) {
 							WarsmashGdxMapScreen.this.menuScreen.showMapLoadError();
@@ -312,70 +477,92 @@ public class WarsmashGdxMapScreen implements InputProcessor, Screen, TouchTarget
 		baseMeleeUI.setResultShownOutside(this.menuScreen.showsResultOutside());
 		baseMeleeUI.setReforgedSkin(this.menuScreen.isReforgedLoadingScreens());
 		this.baseMeleeUI = baseMeleeUI;
-		final MeleeToggleUI toggleUI = new MeleeToggleUI(baseMeleeUI, Arrays.asList(baseMeleeUI));
-		this.meleeUI = toggleUI;
+		this.toggleUI = new MeleeToggleUI(baseMeleeUI, Arrays.asList(baseMeleeUI));
+		this.meleeUI = this.toggleUI;
 		this.viewer.getCommandErrorListener().setDelegate(this.meleeUI);
 		final LibGDXContentLayerModel libgdxContentModel = new LibGDXContentLayerModel(null, this.viewer, "",
 				this.viewer.mapPathSolver, "");
-		final ModelInstance libgdxContentInstance = libgdxContentModel.addInstance();
+		final LibGDXContentLayerModelInstance libgdxContentInstance = (LibGDXContentLayerModelInstance) libgdxContentModel
+				.addInstance();
+		libgdxContentInstance.layer = LAYER_LOWER;
 		libgdxContentInstance.setLocation(0f, 0f, -0.5f);
 		libgdxContentInstance.setScene(this.uiScene);
-		// The interface's 3D models (time of day, cooldowns) sit between the two layers, the cursor above both.
+		// The interface's 3D models (time of day, cooldowns, minimap camps) sit between the first two layers, so the
+		// frames drawn over the minimap cover them too; the models of a map's own frames are over those, under the
+		// dialogs, and the cursor is above all.
+		final LibGDXContentLayerModelInstance upperContentInstance = (LibGDXContentLayerModelInstance) libgdxContentModel
+				.addInstance();
+		upperContentInstance.layer = LAYER_UPPER;
+		upperContentInstance.setLocation(0f, 0f, UPPER_LAYER_DEPTH);
+		upperContentInstance.setScene(this.uiScene);
 		final LibGDXContentLayerModelInstance modalContentInstance = (LibGDXContentLayerModelInstance) libgdxContentModel
 				.addInstance();
-		modalContentInstance.modal = true;
-		modalContentInstance.setLocation(0f, 0f, 0.5f);
+		modalContentInstance.layer = LAYER_MODAL;
+		modalContentInstance.setLocation(0f, 0f, 0.8f);
 		modalContentInstance.setScene(this.uiScene);
-		final long t1 = System.nanoTime();
-		this.meleeUI.main();
-		final long t2 = System.nanoTime();
-		toggleUI.setCurrentUI(0);
+	}
 
-		updateUIScene();
-
-		resize(width, height);
-
-		try {
-			this.viewer.loadAfterUI();
-		}
-		catch (final IOException e) {
-			throw new RuntimeException(e);
-		}
-		final long t3 = System.nanoTime();
-		this.commonEnv = Jass2.loadCommon(this.viewer.mapMpq, this.uiViewport, this.uiScene, this.viewer, this.meleeUI,
-				WarsmashConstants.JASS_FILE_LIST);
+	/**
+	 * Loads the save the game starts from, or runs the map script's main, a slice at a time.
+	 *
+	 * @return whether that is done
+	 */
+	private boolean startScriptNext() {
 		final FileHandle savedGame = this.viewer.getSavedGameToLoad();
 		if (savedGame != null) {
 			try {
-				this.commonEnv.loadSavedGame(this.viewer, savedGame);
+				if (this.savedGameLoading == null) {
+					this.savedGameLoading = this.commonEnv.beginSavedGameLoad(this.viewer, savedGame);
+				}
+				return this.savedGameLoading.next();
 			}
 			catch (final IOException e) {
 				// Nothing of the save has been applied yet. Starting the map instead would pass for a load, so the
 				// game goes back to the menu, which tells why.
 				Log.error("Could not load the saved game " + savedGame.name() + ": " + e.getMessage());
 				SavedGame.loadFailed(savedGame, e);
-				Gdx.app.postRunnable(this.baseMeleeUI::quitMission);
+				this.quitAtStart = true;
+				return true;
+			}
+			catch (final RuntimeException e) {
+				// Past the point where the map's own state was replaced nothing can be started again, so the game
+				// leaves for the menu, which tells that the save could not be loaded.
+				Log.error("Could not finish loading the saved game " + savedGame.name());
+				Log.error(e);
+				SavedGame.loadFailed(savedGame, new IOException("Could not load the saved game", e));
+				this.quitAtStart = true;
+				return true;
 			}
 		}
 		else if (this.commonEnv.getScriptError() != null) {
 			// The original game shows an error for a map whose script does not compile and does not play it.
 			Log.error("The map's script does not compile: " + this.commonEnv.getScriptError().getMessage());
 			this.scriptFailed = true;
-			Gdx.app.postRunnable(this.baseMeleeUI::quitMission);
+			this.quitAtStart = true;
 		}
 		else {
 			this.commonEnv.main();
 		}
-		final long t4 = System.nanoTime();
-		this.viewer.preloadSoundsAtStart(this.baseMeleeUI.getInterfaceSoundKeys());
-		DataErrors.logReport("map start");
-		PerfStats.showDone(showStart, t1, t2, t3, t4);
+		return true;
 	}
 
 	public static DataSource parseDataSources(final DataTable warsmashIni) {
+		return parseDataSources(warsmashIni, GameLanguage.configured(warsmashIni), true);
+	}
+
+	/**
+	 * The data sources in a language of the caller's choice, which leaves the language the running game and the skin
+	 * read in as it is: for text that is wanted in a language besides the chosen one.
+	 */
+	public static DataSource parseDataSources(final DataTable warsmashIni, final String language) {
+		return parseDataSources(warsmashIni, GameLanguage.canonical(language), false);
+	}
+
+	private static DataSource parseDataSources(final DataTable warsmashIni, final String language,
+			final boolean noteLanguage) {
 		final List<DataSourceDescriptor> dataSourcesList = new ArrayList<>();
 		final List<String> allCascPrefixes = new ArrayList<>();
-		parseDataSourceDescriptors(warsmashIni, dataSourcesList, allCascPrefixes);
+		parseDataSourceDescriptors(warsmashIni, dataSourcesList, allCascPrefixes, language, noteLanguage);
 		final DataSource baseCompoundDataSource = new CompoundDataSourceDescriptor(dataSourcesList).createDataSource();
 
 		final List<DataSource> subdirDataSourcesList = new ArrayList<>();
@@ -389,7 +576,18 @@ public class WarsmashGdxMapScreen implements InputProcessor, Screen, TouchTarget
 
 	public static void parseDataSourceDescriptors(final DataTable warsmashIni,
 			final List<DataSourceDescriptor> dataSourcesList, final List<String> allCascPrefixes) {
+		parseDataSourceDescriptors(warsmashIni, dataSourcesList, allCascPrefixes, GameLanguage.configured(warsmashIni),
+				true);
+	}
+
+	private static void parseDataSourceDescriptors(final DataTable warsmashIni,
+			final List<DataSourceDescriptor> dataSourcesList, final List<String> allCascPrefixes,
+			final String language, final boolean noteLanguage) {
 		final Element dataSourcesConfig = warsmashIni.get("DataSources");
+		if (noteLanguage) {
+			GameLanguage.useForSkin(language);
+			GameLanguage.useInGame(warsmashIni);
+		}
 		for (int i = 0; i < dataSourcesConfig.size(); i++) {
 			final String numberText = (i < 10 ? "0" : "") + i;
 			final String type = dataSourcesConfig.getField("Type" + numberText);
@@ -397,6 +595,7 @@ public class WarsmashGdxMapScreen implements InputProcessor, Screen, TouchTarget
 			switch (type) {
 			case "Folder": {
 				dataSourcesList.add(new FolderDataSourceDescriptor(path));
+				addLanguageFolder(dataSourcesList, path, language);
 				break;
 			}
 			case "Maps": {
@@ -410,8 +609,13 @@ public class WarsmashGdxMapScreen implements InputProcessor, Screen, TouchTarget
 			case "CASC": {
 				final String prefixes = dataSourcesConfig.getField("Prefixes" + numberText);
 				final String product = dataSourcesConfig.getField("Product" + numberText);
-				final boolean oldFormat = dataSourcesConfig.getFieldValue("OldFormat" + numberText) == 1;
-				final List<String> parsedPrefixes = Arrays.asList(prefixes.split(","));
+				// An ini without the key (written before 1.30 was told apart) reads the layout from the install.
+				final String oldFormatField = dataSourcesConfig.getField("OldFormat" + numberText);
+				final boolean oldFormat = oldFormatField.isEmpty()
+						? DataFolderCheck.usesOldCascFormat(new File(path))
+						: dataSourcesConfig.getFieldValue("OldFormat" + numberText) == 1;
+				final List<String> parsedPrefixes = new ArrayList<>(
+						GameLanguage.prefixes(Arrays.asList(prefixes.split(",")), language));
 				allCascPrefixes.addAll(parsedPrefixes);
 				dataSourcesList.add(new CascDataSourceDescriptor(path, parsedPrefixes, product, oldFormat));
 				break;
@@ -421,6 +625,21 @@ public class WarsmashGdxMapScreen implements InputProcessor, Screen, TouchTarget
 			default:
 				throw new RuntimeException("Unknown data source type: " + type);
 			}
+		}
+	}
+
+	/**
+	 * The language folder of the chosen language over the folder of the data's own, when the folder has one: a sibling
+	 * of a "_locales\xx.w3mod" folder, or the "_locales" folder of a flat Classic folder.
+	 */
+	static void addLanguageFolder(final List<DataSourceDescriptor> sources, final String path,
+			final String language) {
+		String layer = GameLanguage.siblingFolder(path, language);
+		if (layer == null) {
+			layer = GameLanguage.childFolder(path, language);
+		}
+		if ((layer != null) && new File(layer).isDirectory()) {
+			sources.add(new FolderDataSourceDescriptor(layer));
 		}
 	}
 
@@ -443,6 +662,7 @@ public class WarsmashGdxMapScreen implements InputProcessor, Screen, TouchTarget
 
 	@Override
 	public void render(final float delta) {
+		PerfStats.beginFrame();
 		this.uiCamera.update();
 		Gdx.gl30.glEnable(GL30.GL_SCISSOR_TEST);
 		// Like the game, which runs slower on a slow frame instead of catching up, the interface's fades do not skip
@@ -451,21 +671,25 @@ public class WarsmashGdxMapScreen implements InputProcessor, Screen, TouchTarget
 		final float deltaTime = Math.min(Gdx.graphics.getDeltaTime(), MAX_INTERFACE_FRAME_TIME);
 		Gdx.gl30.glBindVertexArray(WarsmashGdxGame.VAO);
 		this.meleeUI.update(deltaTime);
-		// The first frame makes the models of every unit the map starts with, and used to decode all of their
-		// textures in that one frame: 9.3 seconds of a 12 second first frame on a Helio G88 (measured with
-		// warsmash.perf). The same decoding on the two decoder threads, with the uploads spread over the frames
-		// after it, keeps that frame near the cost of reading the models; the textures show up as they arrive.
-		this.viewer.setDecodeTexturesInBackground(true);
+		PerfStats.end(PerfStats.Section.MELEE_UI);
 		this.viewer.updateAndRender();
 
 		WarsmashGdxGame.leaveViewerState(this.viewer.webGL);
 
 		Gdx.gl30.glActiveTexture(GL30.GL_TEXTURE0);
 		GammaOverlay.render(this.batch);
+		this.meleeUI.afterFrame();
+		PerfStats.end(PerfStats.Section.FRAME_END);
+		if (PerfStats.finishWanted()) {
+			Gdx.gl30.glFinish();
+			PerfStats.end(PerfStats.Section.GPU_WAIT);
+		}
 		FrameLimiter.limit();
+		PerfStats.end(PerfStats.Section.LIMITER);
+		PerfStats.renderEnd();
 	}
 
-	private void renderLibGDXContent(final boolean modal) {
+	private void renderLibGDXContent(final int layer) {
 
 		Gdx.gl30.glClear(GL30.GL_DEPTH_BUFFER_BIT);
 		WarsmashGdxGame.leaveViewerState(this.viewer.webGL);
@@ -477,8 +701,11 @@ public class WarsmashGdxMapScreen implements InputProcessor, Screen, TouchTarget
 		this.batch.setProjectionMatrix(this.uiCamera.combined);
 		final int drawsBefore = this.batch.totalRenderCalls;
 		this.batch.begin();
-		if (modal) {
+		if (layer == LAYER_MODAL) {
 			this.meleeUI.renderModal(this.batch, this.glyphLayout);
+		}
+		else if (layer == LAYER_UPPER) {
+			this.meleeUI.renderUpper(this.batch, this.glyphLayout);
 		}
 		else {
 			this.meleeUI.render(this.batch, this.glyphLayout);
@@ -536,6 +763,10 @@ public class WarsmashGdxMapScreen implements InputProcessor, Screen, TouchTarget
 		ended.result = result;
 		ended.map = this.viewer.getMapFileName();
 		ended.campaign = this.viewer.getCampaign();
+		final War3Campaign customCampaign = War3Campaign.playing();
+		if ((customCampaign != null) && (ended.campaign == CampaignCatalog.CUSTOM_CAMPAIGN)) {
+			ended.customCampaign = customCampaign.getFile().getAbsolutePath();
+		}
 		ended.race = localPlayerRace();
 		try {
 			final CSimulation simulation = this.viewer.simulation;
@@ -743,6 +974,26 @@ public class WarsmashGdxMapScreen implements InputProcessor, Screen, TouchTarget
 	}
 
 	@Override
+	public int inventorySlotAt(final int screenX, final int screenY) {
+		return this.meleeUI.inventorySlotAt(screenX, screenY);
+	}
+
+	@Override
+	public boolean isCarryingItem() {
+		return this.meleeUI.isCarryingItem();
+	}
+
+	@Override
+	public void cancelCarriedItem() {
+		this.meleeUI.cancelCarriedItem();
+	}
+
+	@Override
+	public boolean isOverInterface(final int screenX, final int screenY) {
+		return this.meleeUI.isOverInterface(screenX, screenY);
+	}
+
+	@Override
 	public boolean hasActiveCommand() {
 		return this.meleeUI.hasActiveCommand();
 	}
@@ -783,11 +1034,6 @@ public class WarsmashGdxMapScreen implements InputProcessor, Screen, TouchTarget
 	}
 
 	@Override
-	public boolean mobileControlPointer(final int pointerId, final int action, final float x, final float y) {
-		return this.meleeUI.mobileControlPointer(pointerId, action, x, y);
-	}
-
-	@Override
 	public void selectControlGroupSlot(final int slot) {
 		this.meleeUI.selectControlGroupSlot(slot);
 	}
@@ -808,7 +1054,7 @@ public class WarsmashGdxMapScreen implements InputProcessor, Screen, TouchTarget
 	}
 
 	private class LibGDXContentLayerModelInstance extends ModelInstance {
-		private boolean modal;
+		private int layer;
 
 
 		public LibGDXContentLayerModelInstance(final Model model) {
@@ -837,7 +1083,7 @@ public class WarsmashGdxMapScreen implements InputProcessor, Screen, TouchTarget
 
 		@Override
 		public void renderTranslucent() {
-			renderLibGDXContent(this.modal);
+			renderLibGDXContent(this.layer);
 		}
 
 		@Override
@@ -902,6 +1148,9 @@ public class WarsmashGdxMapScreen implements InputProcessor, Screen, TouchTarget
 
 	@Override
 	public void pause() {
+		if (this.viewer != null) {
+			this.viewer.scriptUiState.setClientActive(false);
+		}
 		// A single player game waits while the app is away from the screen; a network game cannot stop for one
 		// player. The desktop backend calls this whenever the window loses focus, and a game there keeps running.
 		if ((Gdx.app.getType() == ApplicationType.Android) && !this.viewer.isNetworkGame()) {
@@ -912,7 +1161,10 @@ public class WarsmashGdxMapScreen implements InputProcessor, Screen, TouchTarget
 
 	@Override
 	public void resume() {
-		if (this.viewer.isGamePaused(War3MapViewer.PauseSource.BACKGROUND)) {
+		if (this.viewer != null) {
+			this.viewer.scriptUiState.setClientActive(true);
+		}
+		if ((this.viewer != null) && this.viewer.isGamePaused(War3MapViewer.PauseSource.BACKGROUND)) {
 			this.viewer.setGamePaused(War3MapViewer.PauseSource.BACKGROUND, false);
 			Gdx.app.log("Warsmash", "Game resumed at step " + gameStep());
 		}

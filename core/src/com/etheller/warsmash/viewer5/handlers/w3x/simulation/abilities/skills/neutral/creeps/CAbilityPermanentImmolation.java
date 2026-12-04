@@ -89,7 +89,7 @@ public class CAbilityPermanentImmolation extends CAbilityPassiveSpellBase {
 		game.getWorldCollision().enumUnitsInRange(source.getX(), source.getY(), area, (enumUnit) -> {
 			if ((enumUnit == source) || !source.canReach(enumUnit, area)
 					|| !enumUnit.canBeAreaTargetedBy(game, source, CAreaTargetVisibility.ANY, getTargetsAllowed(),
-							BooleanAbilityTargetCheckReceiver.<CWidget>getInstance().reset())) {
+							new BooleanAbilityTargetCheckReceiver<CWidget>())) {
 				return false;
 			}
 			if (this.marksTargets) {

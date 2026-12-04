@@ -10,6 +10,25 @@ public interface TouchTarget {
 
 	boolean isOverInventorySlot(int screenX, int screenY);
 
+	/** @return the inventory slot under the point that can hold an item, or -1 */
+	default int inventorySlotAt(final int screenX, final int screenY) {
+		return -1;
+	}
+
+	/** Whether an item is held on the cursor, picked up from the inventory and waiting for where it goes. */
+	default boolean isCarryingItem() {
+		return false;
+	}
+
+	/** Puts a carried item back where it was, giving no order. */
+	default void cancelCarriedItem() {
+	}
+
+	/** Whether the point is on the interface rather than the world, also where the interface takes no clicks. */
+	default boolean isOverInterface(final int screenX, final int screenY) {
+		return isOverClickableUi(screenX, screenY);
+	}
+
 	/** Whether a command button with autocast is under the point, in screen pixels. */
 	boolean isOverAutocastButton(int screenX, int screenY);
 

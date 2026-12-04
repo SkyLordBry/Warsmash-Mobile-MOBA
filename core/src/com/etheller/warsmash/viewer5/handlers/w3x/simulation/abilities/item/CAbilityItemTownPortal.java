@@ -103,7 +103,8 @@ public class CAbilityItemTownPortal extends CAbilityUnitOrPointTargetSpellBase i
 	private CUnit findTownHall(final CSimulation simulation, final CUnit caster, final float x, final float y) {
 		CUnit best = null;
 		double bestDistance = Double.MAX_VALUE;
-		for (final CUnit unit : simulation.getUnits()) {
+		// A town hall a script made in the same step is already a destination.
+		for (final CUnit unit : simulation.getUnitsIncludingNew()) {
 			if (isOwnTownHall(caster, unit)) {
 				final double distance = unit.distanceSquaredNoCollision(x, y);
 				if (distance < bestDistance) {

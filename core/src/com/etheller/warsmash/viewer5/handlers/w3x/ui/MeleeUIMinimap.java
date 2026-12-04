@@ -1,7 +1,11 @@
 package com.etheller.warsmash.viewer5.handlers.w3x.ui;
 
+import java.nio.ByteBuffer;
 import java.util.Arrays;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Locale;
+import java.util.Map;
 import java.util.function.Function;
 import java.util.function.Predicate;
 import java.util.function.Supplier;
@@ -30,6 +34,11 @@ public class MeleeUIMinimap {
 	private Function<String, Texture> altIconLoader;
 	private String loadedAltIconPath;
 	private Texture loadedAltIcon;
+	private Supplier<String> terrainTexturePath;
+	private String loadedTerrainTexturePath;
+	private Texture loadedTerrainTexture;
+	private Supplier<List<ScriptMinimapIcon>> scriptIcons;
+	private final Map<String, Texture> scriptIconTextures = new HashMap<>();
 	private static final float HERO_STEP = 0.01f;
 	private final Rectangle minimap;
 	private final Rectangle minimapFilledArea;
@@ -44,8 +53,12 @@ public class MeleeUIMinimap {
 	private int iconCount;
 	private byte polarity = -1;
 	private boolean visible = true;
+	private boolean scriptVisible = true;
 	private boolean terrainVisible = true;
 	private boolean maskedAreasPartiallyVisible;
+	// Neutral Hostile dots take MiscData's FogColorCreepNormal / FogColorCreepAllied (dark navy), not the team color.
+	private final float[] creepColor = { 0, 0, 50 / 255f };
+	private final float[] alliedCreepColor = { 0, 0, 50 / 255f };
 	private final float[] cameraFootprint = new float[8];
 	// Measured on 1.29: a remembered building's player-coloured dot in the fog is drawn at 75 % of its colour.
 	private static final float FOGGED_ICON_SHADE = 0.75f;
@@ -56,6 +69,8 @@ public class MeleeUIMinimap {
 	private Pixmap fogPixmap;
 	private Texture fogTexture;
 	private long fogRefreshedMillis;
+	private final byte[] fogAlphaByCell = new byte[256];
+	private byte[] fogBytes;
 
 	public MeleeUIMinimap(final Rectangle displayArea, final Rectangle playableMapArea, final Texture minimapTexture,
 			final Texture[] teamColors, final Texture[] specialIcons) {
@@ -64,35 +79,47 @@ public class MeleeUIMinimap {
 		this.teamColors = teamColors;
 		this.minimap = displayArea;
 		this.specialIcons = specialIcons;
-		final float worldWidth = playableMapArea.getWidth();
-		final float worldHeight = playableMapArea.getHeight();
+		this.minimapFilledArea = new Rectangle();
+		layoutFilledArea();
+	}
+
+	private void layoutFilledArea() {
+		final float worldWidth = this.playableMapArea.getWidth();
+		final float worldHeight = this.playableMapArea.getHeight();
 		final float worldSize = Math.max(worldWidth, worldHeight);
 		final float minimapFilledWidth = (worldWidth / worldSize) * this.minimap.width;
 		final float minimapFilledHeight = (worldHeight / worldSize) * this.minimap.height;
-
-		this.minimapFilledArea = new Rectangle(this.minimap.x + ((this.minimap.width - minimapFilledWidth) / 2),
+		this.minimapFilledArea.set(this.minimap.x + ((this.minimap.width - minimapFilledWidth) / 2),
 				this.minimap.y + ((this.minimap.height - minimapFilledHeight) / 2), minimapFilledWidth,
 				minimapFilledHeight);
 	}
 
-	/** Where the minimap is drawn, in interface coordinates. */
+	/** The minimap frame's area in interface units. */
 	public Rectangle getDisplayArea() {
 		return new Rectangle(this.minimap);
 	}
 
 	/** Moves the minimap (the mobile controls put it where their layout says). */
 	public void setDisplayArea(final Rectangle area) {
-		if (this.minimap.equals(area)) {
-			return;
+		setDisplayArea(area.x, area.y, area.width, area.height);
+	}
+
+	/** Where the minimap sits in the interface: a map script moves and resizes the minimap frame. */
+	public void setDisplayArea(final float x, final float y, final float width, final float height) {
+		if ((x != this.minimap.x) || (y != this.minimap.y) || (width != this.minimap.width)
+				|| (height != this.minimap.height)) {
+			this.minimap.set(x, y, width, height);
+			layoutFilledArea();
 		}
-		this.minimap.set(area);
-		final float worldWidth = this.playableMapArea.getWidth();
-		final float worldHeight = this.playableMapArea.getHeight();
-		final float worldSize = Math.max(worldWidth, worldHeight);
-		final float filledWidth = (worldWidth / worldSize) * this.minimap.width;
-		final float filledHeight = (worldHeight / worldSize) * this.minimap.height;
-		this.minimapFilledArea.set(this.minimap.x + ((this.minimap.width - filledWidth) / 2),
-				this.minimap.y + ((this.minimap.height - filledHeight) / 2), filledWidth, filledHeight);
+	}
+
+	public Rectangle getDisplayArea(final Rectangle out) {
+		return out.set(this.minimap);
+	}
+
+	/** A map script's hiding of the minimap frame, apart from the interface's own showing and hiding. */
+	public void setScriptVisible(final boolean scriptVisible) {
+		this.scriptVisible = scriptVisible;
 	}
 
 	public void setObserverView(final boolean observerView) {
@@ -112,6 +139,53 @@ public class MeleeUIMinimap {
 	public void setAltIconSource(final Supplier<String> altIconPath, final Function<String, Texture> loader) {
 		this.altIconPath = altIconPath;
 		this.altIconLoader = loader;
+	}
+
+	/** Where a script's picture for the minimap's terrain (BlzChangeMinimapTerrainTex) is named; it loads like the icons do. */
+	public void setTerrainTextureSource(final Supplier<String> terrainTexturePath) {
+		this.terrainTexturePath = terrainTexturePath;
+	}
+
+	private Texture terrainTexture() {
+		final String path = (this.terrainTexturePath == null) || (this.altIconLoader == null) ? null
+				: this.terrainTexturePath.get();
+		if ((path == null) || path.isEmpty()) {
+			return this.minimapTexture;
+		}
+		if (!path.equals(this.loadedTerrainTexturePath)) {
+			this.loadedTerrainTexturePath = path;
+			this.loadedTerrainTexture = loadScriptIconTexture(path);
+		}
+		return this.loadedTerrainTexture == null ? this.minimapTexture : this.loadedTerrainTexture;
+	}
+
+	/** The icons map scripts created (CreateMinimapIcon*); their textures come from the alternate icon's loader. */
+	public void setScriptIconSource(final Supplier<List<ScriptMinimapIcon>> scriptIcons) {
+		this.scriptIcons = scriptIcons;
+	}
+
+	private Texture scriptIconTexture(final String path) {
+		if ((path == null) || path.isEmpty() || (this.altIconLoader == null)) {
+			return null;
+		}
+		if (!this.scriptIconTextures.containsKey(path)) {
+			Texture texture = loadScriptIconTexture(path);
+			if ((texture == null) && (path.toLowerCase(Locale.ROOT).endsWith(".mdx") || path.toLowerCase(Locale.ROOT).endsWith(".mdl"))) {
+				// The Reforged data names the icon's model; the sprite batch can only draw the texture of the same name.
+				texture = loadScriptIconTexture(path.substring(0, path.length() - 4) + ".blp");
+			}
+			this.scriptIconTextures.put(path, texture);
+		}
+		return this.scriptIconTextures.get(path);
+	}
+
+	private Texture loadScriptIconTexture(final String path) {
+		try {
+			return this.altIconLoader.apply(path);
+		}
+		catch (final RuntimeException e) {
+			return null;
+		}
 	}
 
 	private Texture altIcon() {
@@ -135,11 +209,13 @@ public class MeleeUIMinimap {
 	public void render(final CSimulation game, final SpriteBatch batch, final Iterable<RenderUnit> units,
 			final List<RenderFogGhost> fogGhosts, final PathingGrid pathingGrid, final CPlayerFogOfWar fogOfWar,
 			final CPlayer player) {
-		if (!this.visible) {
+		if (!this.visible || !this.scriptVisible) {
 			return;
 		}
-		if (this.terrainVisible) {
-			batch.draw(this.minimapTexture, this.minimap.x, this.minimap.y, this.minimap.width, this.minimap.height);
+		// A map without a minimap picture has no terrain texture either; it shows black like the terrain-off view.
+		final Texture terrain = this.terrainVisible ? terrainTexture() : null;
+		if (terrain != null) {
+			batch.draw(terrain, this.minimap.x, this.minimap.y, this.minimap.width, this.minimap.height);
 		}
 		else {
 			batch.setColor(0, 0, 0, 1);
@@ -173,22 +249,40 @@ public class MeleeUIMinimap {
 			final long now = System.currentTimeMillis();
 			if ((now - this.fogRefreshedMillis) >= FOG_REFRESH_MILLIS) {
 				this.fogRefreshedMillis = now;
-				for (int y = 0; y < height; y++) {
-					for (int x = 0; x < width; x++) {
-						final CFogState state = fogOfWar.getFogState(game, x + minX, y + minY);
-						final int rgba;
-						// Measured on 1.29: fog leaves 75 % of the minimap's brightness, a partially visible mask 38 %.
-						if (CFogState.FOGGED.equals(state)) {
-							rgba = 0x0000003F;
-						} else if (CFogState.MASKED.equals(state)) {
-							rgba = this.maskedAreasPartiallyVisible ? 0x0000009F : 0x000000FF;
-						} else {
-							rgba = 0;
-						}
-						// Pixmap rows run top down, the minimap's fog cells bottom up.
-						this.fogPixmap.drawPixel(x, height - 1 - y, rgba);
+				// A put per pixel on the pixmap's direct buffer is slow on Android: the pixels are filled in a plain array
+				// and copied at once, and the settings-dependent look is worked out once per stored value, not per cell.
+				final byte[] cells = fogOfWar.getFogOfWarBuffer().array();
+				final int cellsWide = fogOfWar.getWidth();
+				for (int value = 0; value < 256; value++) {
+					final CFogState state = CFogState.getByMask(game.getFogStateFromSettings((byte) value));
+					// Measured on 1.29: fog leaves 75 % of the minimap's brightness, a partially visible mask 38 %.
+					if (CFogState.FOGGED.equals(state)) {
+						this.fogAlphaByCell[value] = (byte) 0x3F;
+					} else if (CFogState.MASKED.equals(state)) {
+						this.fogAlphaByCell[value] = this.maskedAreasPartiallyVisible ? (byte) 0x9F : (byte) 0xFF;
+					} else {
+						this.fogAlphaByCell[value] = 0;
 					}
 				}
+				if ((this.fogBytes == null) || (this.fogBytes.length != width * height * 4)) {
+					this.fogBytes = new byte[width * height * 4];
+				}
+				final byte[] fogBytes = this.fogBytes;
+				for (int y = 0; y < height; y++) {
+					// Pixmap rows run top down, the minimap's fog cells bottom up.
+					int offset = ((height - 1 - y) * width * 4) + 3;
+					final int row = (y + minY) * cellsWide;
+					for (int x = 0; x < width; x++) {
+						final int cell = row + x + minX;
+						fogBytes[offset] = (cell >= 0) && (cell < cells.length) ? this.fogAlphaByCell[cells[cell] & 0xFF]
+								: 0;
+						offset += 4;
+					}
+				}
+				final ByteBuffer fogPixels = this.fogPixmap.getPixels();
+				fogPixels.position(0);
+				fogPixels.put(fogBytes);
+				fogPixels.position(0);
 				this.fogTexture.draw(this.fogPixmap, 0, 0);
 			}
 			batch.setColor(1f, 1f, 1f, 1f);
@@ -211,21 +305,62 @@ public class MeleeUIMinimap {
 			if (!(simUnit.isHidden() || simUnit.isHideMinimapIcon() || simUnit.isDead())
 					&& (unitVisible || (!unit.hasShownFogGhost() && isExploredLandmark(game, simUnit,
 							unit.getMinimapLandmarkKind(), pathingGrid, fogOfWar, this.maskedAreasPartiallyVisible)))) {
-				addUnitIcon(game, simUnit, unit.getMinimapLandmarkKind(), simUnit.getFakePlayerIndex(),
+				addUnitIcon(game, simUnit, unit.getMinimapLandmarkKind(), simUnit.isUsesAltMinimapIcon(),
+						simUnit.isBuilding(), simUnit.getFakePlayerIndex(),
 						unit.location[0], unit.location[1], player, 1f);
 			}
 		}
 		for (int i = 0, n = fogGhosts.size(); i < n; i++) {
 			final RenderFogGhost ghost = fogGhosts.get(i);
 			if (!ghost.isMinimapIconHidden() && ghost.isShown()) {
-				addUnitIcon(game, ghost.getUnit(), RenderUnit.minimapLandmarkKindOf(ghost.getUnit()),
+				addUnitIcon(game, ghost.getUnit(), ghost.getMinimapLandmarkKind(), ghost.isUsesAltMinimapIcon(), true,
 						ghost.getFakePlayerIndex(), ghost.getX(), ghost.getY(), player, FOGGED_ICON_SHADE);
 			}
 		}
+		addScriptIcons(game, pathingGrid, fogOfWar);
 		drawIcons(batch);
 	}
 
+	private void addScriptIcons(final CSimulation game, final PathingGrid pathingGrid, final CPlayerFogOfWar fogOfWar) {
+		final List<ScriptMinimapIcon> icons = this.scriptIcons == null ? null : this.scriptIcons.get();
+		if (icons == null) {
+			return;
+		}
+		for (int i = icons.size() - 1; i >= 0; i--) {
+			if (icons.get(i).isOrphaned()) {
+				icons.remove(i);
+			}
+		}
+		for (int i = 0, n = icons.size(); i < n; i++) {
+			final ScriptMinimapIcon icon = icons.get(i);
+			if (!icon.isVisible()) {
+				continue;
+			}
+			final float x = icon.getX();
+			final float y = icon.getY();
+			final CFogState fogState = fogOfWar.getFogState(game, pathingGrid.getFogOfWarIndexX(x),
+					pathingGrid.getFogOfWarIndexY(y));
+			if (!this.observerView && ((icon.getFogMask() & fogState.getId()) == 0)) {
+				continue;
+			}
+			Texture texture = scriptIconTexture(icon.getPath());
+			int dimensions = 16;
+			if (texture == null) {
+				texture = whiteTexture();
+				dimensions = 6;
+			}
+			final int offset = dimensions / 2;
+			addIcon(texture, 3,
+					(this.minimapFilledArea.x + (((x - this.playableMapArea.getX()) / this.playableMapArea.getWidth())
+							* this.minimapFilledArea.width)) - offset,
+					(this.minimapFilledArea.y + (((y - this.playableMapArea.getY()) / this.playableMapArea.getHeight())
+							* this.minimapFilledArea.height)) - offset,
+					dimensions, icon.getRed(), icon.getGreen(), icon.getBlue(), 1f);
+		}
+	}
+
 	private void addUnitIcon(final CSimulation game, final CUnit simUnit, final int landmarkKind,
+			final boolean usesAltIcon, final boolean building,
 			final int fakePlayerIndex, final float x, final float y, final CPlayer player, final float shade) {
 		int dimensions = 4;
 		float red = 1f;
@@ -234,7 +369,7 @@ public class MeleeUIMinimap {
 		float alpha = 1f;
 		int layer = 1;
 		final Texture minimapIcon;
-		final Texture altIcon = simUnit.isUsesAltMinimapIcon() ? altIcon() : null;
+		final Texture altIcon = usesAltIcon ? altIcon() : null;
 		if (altIcon != null) {
 			minimapIcon = altIcon;
 			dimensions = 21;
@@ -263,7 +398,7 @@ public class MeleeUIMinimap {
 			minimapIcon = this.specialIcons[2];
 			dimensions = 28;
 		} else {
-			if (simUnit.isBuilding()) {
+			if (building) {
 				dimensions = 10;
 			}
 			layer = 0;
@@ -277,6 +412,14 @@ public class MeleeUIMinimap {
 			}
 			else if (fakePlayerIndex == player.getId()) {
 				minimapIcon = this.specialIcons[5];
+			}
+			else if (game.isNeutralAggressive(fakePlayerIndex)) {
+				minimapIcon = this.specialIcons[5];
+				final float[] creep = player.hasAlliance(fakePlayerIndex, CAllianceType.PASSIVE) ? this.alliedCreepColor
+						: this.creepColor;
+				red = creep[0];
+				green = creep[1];
+				blue = creep[2];
 			}
 			else {
 				minimapIcon = this.teamColors[fakePlayerIndex];
@@ -332,7 +475,7 @@ public class MeleeUIMinimap {
 		final Texture[] textures = this.iconTextures;
 		final float[] values = this.iconValues;
 		final int count = this.iconCount;
-		for (int layer = 0; layer <= 2; layer++) {
+		for (int layer = 0; layer <= 3; layer++) {
 			for (int i = 0; i < count; i++) {
 				final Texture texture = textures[i];
 				if ((texture == null) || (values[i * ICON_VALUES] != layer)) {
@@ -418,7 +561,7 @@ public class MeleeUIMinimap {
 	}
 
 	public boolean containsMouse(final float x, final float y) {
-		return this.minimapFilledArea.contains(x, y);
+		return this.scriptVisible && this.minimapFilledArea.contains(x, y);
 	}
 
 	public void setVisible(final boolean visible) {
@@ -427,6 +570,11 @@ public class MeleeUIMinimap {
 
 	public boolean isVisible() {
 		return this.visible;
+	}
+
+	public void setCreepColors(final float[] normal, final float[] allied) {
+		System.arraycopy(normal, 0, this.creepColor, 0, 3);
+		System.arraycopy(allied, 0, this.alliedCreepColor, 0, 3);
 	}
 
 	public void setMaskedAreasPartiallyVisible(final boolean maskedAreasPartiallyVisible) {

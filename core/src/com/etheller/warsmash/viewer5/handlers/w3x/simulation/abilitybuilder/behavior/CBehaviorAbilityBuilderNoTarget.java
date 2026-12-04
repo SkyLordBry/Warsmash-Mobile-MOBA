@@ -19,6 +19,7 @@ import com.etheller.warsmash.viewer5.handlers.w3x.simulation.behaviors.CBehavior
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.behaviors.CBehaviorVisitor;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.timers.CExactExpiry;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.timers.CTimer;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.trigger.enumtypes.CEffectType;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.trigger.JassGameEventsWar3;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.util.BooleanAbilityActivationReceiver;
 
@@ -43,6 +44,7 @@ public class CBehaviorAbilityBuilderNoTarget implements ABBehavior {
 	private boolean autoOrder;
 
 	private boolean instant = false;
+	private boolean effectAtCastStart = false;
 	private CBehaviorCategory behaviorCategory = null;
 	private int castId = 0;
 	private EnumSet<SecondaryTag> channelTags;
@@ -57,6 +59,11 @@ public class CBehaviorAbilityBuilderNoTarget implements ABBehavior {
 
 	public void setInstant(boolean instant) {
 		this.instant = instant;
+	}
+
+	/** The effect comes at once, with no cast point; the cast backswing still follows it. */
+	public void setEffectAtCastStart(final boolean effectAtCastStart) {
+		this.effectAtCastStart = effectAtCastStart;
 	}
 
 	public void setBehaviorCategory(CBehaviorCategory behaviorCategory) {
@@ -91,7 +98,7 @@ public class CBehaviorAbilityBuilderNoTarget implements ABBehavior {
 		this.castTimeEndTick = this.ability.ignoreCastTime() ? 0
 				: CTimer.wholeSteps(this.ability.getCastTime());
 		this.castPointTicks = this.castTimeEndTick
-				+ CTimer.wholeSteps(this.unit.getUnitType().getCastPoint());
+				+ CTimer.wholeSteps(getCastPoint());
 		this.backswingTicks = this.castPointTicks
 				+ CTimer.wholeSteps(this.unit.getUnitType().getCastBackswingPoint());
 		this.localStore.put(ABLocalStoreKeys.CHANNELING, false);
@@ -113,7 +120,7 @@ public class CBehaviorAbilityBuilderNoTarget implements ABBehavior {
 		this.castTimeEndTick = this.ability.ignoreCastTime() ? 0
 				: CTimer.wholeSteps(this.ability.getCastTime());
 		this.castPointTicks = this.castTimeEndTick
-				+ CTimer.wholeSteps(this.unit.getUnitType().getCastPoint());
+				+ CTimer.wholeSteps(getCastPoint());
 		this.backswingTicks = this.castPointTicks
 				+ CTimer.wholeSteps(this.unit.getUnitType().getCastBackswingPoint());
 		this.localStore.put(ABLocalStoreKeys.CHANNELING, false);
@@ -172,8 +179,9 @@ public class CBehaviorAbilityBuilderNoTarget implements ABBehavior {
 		} else {
 			final int ticksSinceCast = game.getGameTurnTick() - this.castStartTick;
 			if (!this.doneCastTime && ticksSinceCast >= this.castTimeEndTick) {
-				this.ability.checkCanUse(game, unit, issuingPlayerIndex, orderId, autoOrder, BooleanAbilityActivationReceiver.INSTANCE.reset());
-				if (!BooleanAbilityActivationReceiver.INSTANCE.isOk()) {
+				final BooleanAbilityActivationReceiver activation = new BooleanAbilityActivationReceiver();
+				this.ability.checkCanUse(game, unit, issuingPlayerIndex, orderId, autoOrder, activation);
+				if (!activation.isOk()) {
 					cleanupInputs();
 					return this.unit.pollNextOrderBehavior(game);
 				}
@@ -195,7 +203,7 @@ public class CBehaviorAbilityBuilderNoTarget implements ABBehavior {
 					this.unit.getUnitAnimationListener().queueAnimation(PrimaryTag.STAND, SequenceUtils.EMPTY, true);
 				}
 				this.doneCastTime = true;
-				this.castPoint.start(game, this.unit.getUnitType().getCastPoint());
+				this.castPoint.start(game, getCastPoint());
 				startBackswing(game);
 			}
 			if (this.channeling) {
@@ -225,8 +233,11 @@ public class CBehaviorAbilityBuilderNoTarget implements ABBehavior {
 		if (this.backswing == null) {
 			this.backswing = new CExactExpiry();
 		}
-		this.backswing.start(game,
-				this.unit.getUnitType().getCastPoint() + this.unit.getUnitType().getCastBackswingPoint());
+		this.backswing.start(game, getCastPoint() + this.unit.getUnitType().getCastBackswingPoint());
+	}
+
+	private float getCastPoint() {
+		return this.effectAtCastStart ? 0 : this.unit.getUnitType().getCastPoint();
 	}
 
 	private boolean backswingOver(final CSimulation game, final int ticksSinceCast) {
@@ -292,6 +303,8 @@ public class CBehaviorAbilityBuilderNoTarget implements ABBehavior {
 
 			this.ability.runEndCastingActions(game, unit, orderId);
 			this.channeling = (boolean) localStore.get(ABLocalStoreKeys.CHANNELING);
+			// 1.29: a spell without a target takes its Effectart on the caster, the caster being its target.
+			game.createTemporarySpellEffectOnUnit(this.unit, this.ability.getAlias(), CEffectType.EFFECT);
 			this.unit.fireSpellEvents(game, JassGameEventsWar3.EVENT_UNIT_SPELL_EFFECT, this.ability, null);
 		}
 		this.channeling = this.channeling && this.doChannelTick(game, this.unit);

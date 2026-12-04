@@ -214,14 +214,13 @@ public class CAbilityWayGate extends AbstractGenericAliasedAbility
 		for (final CAbility potentialLoadAbility : transport.getAbilities()) {
 			if (potentialLoadAbility instanceof CAbilityWayGate) {
 				final CAbilityWayGate abilityLoad = (CAbilityWayGate) potentialLoadAbility;
-				final BooleanAbilityActivationReceiver transportUnitReceiver = BooleanAbilityActivationReceiver.INSTANCE.reset();
+				final BooleanAbilityActivationReceiver transportUnitReceiver = new BooleanAbilityActivationReceiver();
 				abilityLoad.checkCanUse(game, transport, caster.getPlayerIndex(), ORDER_ID, false,
 						transportUnitReceiver);
 				// NOTE: disabled load ability should enable later in case of under construction
 				// entangled gold mine
 				if (transportUnitReceiver.isOk() || (ignoreDisabled && abilityLoad.isDisabled())) {
-					final ExternStringMsgTargetCheckReceiver<CWidget> transportUnitTargetCheckReceiver = ExternStringMsgTargetCheckReceiver
-							.getInstance();
+					final ExternStringMsgTargetCheckReceiver<CWidget> transportUnitTargetCheckReceiver = new ExternStringMsgTargetCheckReceiver<>();
 					abilityLoad.checkCanTarget(game, transport, caster.getPlayerIndex(), ORDER_ID, false, caster,
 							transportUnitTargetCheckReceiver.reset());
 					if ((transportUnitTargetCheckReceiver.getTarget() != null)

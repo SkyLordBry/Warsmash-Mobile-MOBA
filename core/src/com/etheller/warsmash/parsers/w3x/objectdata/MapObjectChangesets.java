@@ -11,6 +11,7 @@ import com.etheller.warsmash.units.custom.ObjectMap;
 import com.etheller.warsmash.units.custom.WTS;
 import com.etheller.warsmash.units.custom.War3ObjectDataChangeset;
 import com.etheller.warsmash.util.War3ID;
+import com.google.common.io.CountingInputStream;
 import com.google.common.io.LittleEndianDataInputStream;
 
 /**
@@ -74,8 +75,14 @@ final class MapObjectChangesets {
 		if (!this.dataSource.has(file)) {
 			return false;
 		}
-		changeset.load(new LittleEndianDataInputStream(this.dataSource.getResourceAsStream(file)), wts,
-				this.inlineWTS);
+		try (CountingInputStream counted = new CountingInputStream(this.dataSource.getResourceAsStream(file))) {
+			try {
+				changeset.load(new LittleEndianDataInputStream(counted), wts, this.inlineWTS);
+			}
+			catch (final IOException e) {
+				throw new IOException(file + " at byte " + counted.getCount() + ": " + e.getMessage(), e);
+			}
+		}
 		return true;
 	}
 

@@ -2,6 +2,7 @@ package com.etheller.warsmash.viewer5.handlers.w3x.ui.mapsetup;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
 import java.util.function.IntPredicate;
 
 import com.badlogic.gdx.utils.viewport.Viewport;
@@ -61,11 +62,12 @@ public class PlayerSlotPane {
 				"WITHCHILDREN", index);
 		container.add(this.playerSlotFrame);
 
+		// Only the download column can be missing from a slot's layout; the others every slot needs.
 		this.downloadValue = (StringFrame) rootFrame.getFrameByName("DownloadValue", index);
-		this.nameMenu = (PopupMenuFrame) rootFrame.getFrameByName("NameMenu", index);
-		this.raceMenu = (PopupMenuFrame) rootFrame.getFrameByName("RaceMenu", index);
-		this.teamButtonFrame = (GlueButtonFrame) rootFrame.getFrameByName("TeamButton", index);
-		this.colorButtonFrame = (GlueButtonFrame) rootFrame.getFrameByName("ColorButton", index);
+		this.nameMenu = (PopupMenuFrame) requireFrame(rootFrame, "NameMenu", index);
+		this.raceMenu = (PopupMenuFrame) requireFrame(rootFrame, "RaceMenu", index);
+		this.teamButtonFrame = (GlueButtonFrame) requireFrame(rootFrame, "TeamButton", index);
+		this.colorButtonFrame = (GlueButtonFrame) requireFrame(rootFrame, "ColorButton", index);
 
 		// TODO this is a hole in my API to need to do this -- instead it should
 		// probably inflate all frames within a frame by default
@@ -109,7 +111,7 @@ public class PlayerSlotPane {
 			}
 			this.colorMenu.setVisible(!this.colorMenu.isVisible());
 		});
-		this.handicapMenu = (PopupMenuFrame) rootFrame.getFrameByName("HandicapMenu", index);
+		this.handicapMenu = (PopupMenuFrame) requireFrame(rootFrame, "HandicapMenu", index);
 		// Ping is measured only in network games.
 		final UIFrame pingValue = rootFrame.getFrameByName("PingValue", index);
 		if (pingValue != null) {
@@ -117,12 +119,20 @@ public class PlayerSlotPane {
 		}
 	}
 
+	private static UIFrame requireFrame(final GameUI rootFrame, final String name, final int index) {
+		final UIFrame frame = rootFrame.getFrameByName(name, index);
+		if (frame == null) {
+			throw new IllegalStateException("The player slot layout has no " + name + " frame");
+		}
+		return frame;
+	}
+
 	public void setTeamCount(final GameUI rootFrame, final Viewport uiViewport, final int teamCount) {
 		this.teamCount = Math.max(1, teamCount);
 		final List<MenuItem> teamMenuItems = new ArrayList<>();
 		for (int team = 0; team < this.teamCount; team++) {
 			teamMenuItems.add(new MenuItem(
-					String.format(rootFrame.getTemplates().getDecoratedString("TEAM_FORMAT"), team + 1), -2));
+					String.format(Locale.ROOT, rootFrame.getTemplates().getDecoratedString("TEAM_FORMAT"), team + 1), -2));
 		}
 		this.teamMenu.setItems(uiViewport, teamMenuItems);
 	}
@@ -166,14 +176,14 @@ public class PlayerSlotPane {
 	}
 
 	public void setForPlayer(final GameUI rootFrame, final Viewport uiViewport, final CPlayerJass player,
-			boolean fixedPlayerSettings) {
+			boolean lockedComputer) {
 		final List<MenuItem> nameMenuItems = new ArrayList<>();
 		nameMenuItems.add(new MenuItem(rootFrame.getTemplates().getDecoratedString("OPEN"), -2));
 		nameMenuItems.add(new MenuItem(rootFrame.getTemplates().getDecoratedString("CLOSED"), -2));
 		nameMenuItems.add(new MenuItem(rootFrame.getTemplates().getDecoratedString("COMPUTER_NEWBIE"), -2));
 		nameMenuItems.add(new MenuItem(rootFrame.getTemplates().getDecoratedString("COMPUTER_NORMAL"), -2));
 		nameMenuItems.add(new MenuItem(rootFrame.getTemplates().getDecoratedString("COMPUTER_INSANE"), -2));
-		setNameMenuTextByPlayer(rootFrame, player, nameMenuItems, fixedPlayerSettings);
+		setNameMenuTextByPlayer(rootFrame, player, nameMenuItems, lockedComputer);
 		if (this.downloadValue != null) {
 			rootFrame.setText(this.downloadValue, "");
 			this.downloadValue.setVisible(false);
@@ -225,20 +235,18 @@ public class PlayerSlotPane {
 
 		final int team = player.getTeam();
 		rootFrame.setText(this.teamButtonTitle,
-				String.format(rootFrame.getTemplates().getDecoratedString("TEAM_FORMAT"), team + 1));
+				String.format(Locale.ROOT, rootFrame.getTemplates().getDecoratedString("TEAM_FORMAT"), team + 1));
 
-		if (this.handicapMenu != null) {
-			final MenuFrame handicapItems = (MenuFrame) this.handicapMenu.getPopupMenuFrame();
-			final int handicapItem = Math.round((1.0f - player.getHandicap()) * 10);
-			if ((handicapItem >= 0) && (handicapItem < handicapItems.getMenuItemCount())) {
-				rootFrame.setText(
-						((StringFrame) ((GlueTextButtonFrame) this.handicapMenu.getPopupTitleFrame()).getButtonText()),
-						handicapItems.getMenuItem(handicapItem).getText());
-			}
-			this.handicapMenu.setMenuClickListener((button, menuItemIndex) -> PlayerSlotPane.this.playerSlotPaneListener
-					.setPlayerHandicap(PlayerSlotPane.this.index, 1.0f - (menuItemIndex / 10f)));
-			this.handicapMenu.setEnabled(player.getSlotState() == CPlayerSlotState.PLAYING);
+		final MenuFrame handicapItems = (MenuFrame) this.handicapMenu.getPopupMenuFrame();
+		final int handicapItem = Math.round((1.0f - player.getHandicap()) * 10);
+		if ((handicapItem >= 0) && (handicapItem < handicapItems.getMenuItemCount())) {
+			rootFrame.setText(
+					((StringFrame) ((GlueTextButtonFrame) this.handicapMenu.getPopupTitleFrame()).getButtonText()),
+					handicapItems.getMenuItem(handicapItem).getText());
 		}
+		this.handicapMenu.setMenuClickListener((button, menuItemIndex) -> PlayerSlotPane.this.playerSlotPaneListener
+				.setPlayerHandicap(PlayerSlotPane.this.index, 1.0f - (menuItemIndex / 10f)));
+		this.handicapMenu.setEnabled(player.getSlotState() == CPlayerSlotState.PLAYING);
 		this.teamButtonFrame.setEnabled(player.isRaceSelectable() && (this.teamCount > 1));
 		if (!this.teamButtonFrame.isEnabled()) {
 			this.teamMenu.setVisible(false);
@@ -250,7 +258,7 @@ public class PlayerSlotPane {
 	}
 
 	public void setNameMenuTextByPlayer(final GameUI rootFrame, final CPlayerJass player,
-			final List<MenuItem> nameMenuItems, boolean fixedPlayerSettings) {
+			final List<MenuItem> nameMenuItems, boolean lockedComputer) {
 		String name = player.getName();
 		final CPlayerSlotState slotState = player.getSlotState();
 		final CMapControl controller = player.getController();
@@ -283,7 +291,8 @@ public class PlayerSlotPane {
 				default:
 					break;
 				}
-				if (fixedPlayerSettings) {
+				// Only a computer the map itself sets is locked; one the host picks stays changeable.
+				if (lockedComputer) {
 					this.nameMenu.setEnabled(false);
 				}
 			}

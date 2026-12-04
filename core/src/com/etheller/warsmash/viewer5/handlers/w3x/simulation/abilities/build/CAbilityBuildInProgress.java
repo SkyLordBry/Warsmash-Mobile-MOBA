@@ -35,6 +35,12 @@ public class CAbilityBuildInProgress extends AbstractCAbility {
 	public void onTick(final CSimulation game, final CUnit unit) {
 	}
 
+	/** Measured on 1.29: the cancel order's events come before the cancel events. */
+	@Override
+	public boolean firesOrderEventsBeforeQueueCheck(final int orderId) {
+		return true;
+	}
+
 	@Override
 	public boolean checkBeforeQueue(final CSimulation game, final CUnit caster, final int playerIndex,
 			final int orderId, final boolean autoOrder, final AbilityTarget target) {

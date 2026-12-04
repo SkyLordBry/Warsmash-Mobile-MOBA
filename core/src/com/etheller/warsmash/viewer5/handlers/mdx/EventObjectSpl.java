@@ -8,6 +8,9 @@ import com.etheller.warsmash.viewer5.handlers.w3x.environment.IVec3;
 
 public class EventObjectSpl
 		extends EmittedObject<MdxComplexInstance, EventObjectEmitter<EventObjectEmitterObject, EventObjectSpl>> {
+	private static final Matrix4 worldMatrixHeap = new Matrix4();
+	private static final Quaternion worldRotationHeap = new Quaternion();
+	private static final Vector3 worldScaleHeap = new Vector3();
 	private static final Vector3 vertexHeap = new Vector3();
 
 	public final float[] vertices = new float[12];
@@ -25,10 +28,10 @@ public class EventObjectSpl
 		final float[] vertices = this.vertices;
 		final float scale = emitterObject.scale;
 		final MdxNode node = instance.nodes[emitterObject.index];
-		final Matrix4 worldMatrix = node.worldMatrix;
+		final Matrix4 worldMatrix = node.getWorldMatrix(worldMatrixHeap);
 		final Vector3 pivot = node.pivot;
-		final Quaternion worldRotation = node.worldRotation;
-		final Vector3 worldScale = node.worldScale;
+		final Quaternion worldRotation = node.getWorldRotation(worldRotationHeap);
+		final Vector3 worldScale = node.getWorldScale(worldScaleHeap);
 
 		this.health = emitterObject.lifeSpan;
 

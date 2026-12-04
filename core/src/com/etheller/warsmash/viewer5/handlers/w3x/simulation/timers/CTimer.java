@@ -44,12 +44,34 @@ public abstract class CTimer {
 	public void resetTimeoutTime(final float timeoutTime) {
 		this.timeoutTime = timeoutTime;
 		this.segmentTime = timeoutTime;
-		this.engineFireTick = (int) Math.round(this.scheduleTime / WarsmashConstants.SIMULATION_STEP_TIME)
-				+ wholeSteps(timeoutTime);
+		if (isExactTiming()) {
+			this.engineFireTick = (int) Math.ceil(((this.scheduleTime + timeoutTime)
+					/ WarsmashConstants.SIMULATION_STEP_TIME) - 1e-3);
+		}
+		else {
+			this.engineFireTick = (int) Math.round(this.scheduleTime / WarsmashConstants.SIMULATION_STEP_TIME)
+					+ wholeSteps(timeoutTime);
+		}
+	}
+
+	public boolean hasExactTiming() {
+		return isExactTiming();
+	}
+
+	/**
+	 * A timer that only drives the display (it reads the simulation, never changes it). The determinism checksum
+	 * leaves it out, so a build that does that work somewhere else hashes the same.
+	 */
+	public boolean isRenderOnly() {
+		return false;
 	}
 
 	public boolean isRepeats() {
 		return this.repeats;
+	}
+
+	public boolean isPaused() {
+		return this.paused;
 	}
 
 	public boolean isRunning() {
@@ -236,8 +258,11 @@ public abstract class CTimer {
 		final double firedAt = this.scheduleTime + this.segmentTime;
 		final double outerTime = simulation.getTimerFiringExactTime();
 		if (isExactTiming()) {
-			simulation.setTimerFiringExactTime(Math.min(firedAt,
-					simulation.getGameTurnTick() * (double) WarsmashConstants.SIMULATION_STEP_TIME));
+			// A timer that could not fire in the step of its expiry (a 0 s one) fires at the start of a later step,
+			// so that what it starts does not count from a time before the steps already gone.
+			final double stepEnd = simulation.getGameTurnTick() * (double) WarsmashConstants.SIMULATION_STEP_TIME;
+			simulation.setTimerFiringExactTime(
+					Math.min(Math.max(firedAt, stepEnd - WarsmashConstants.SIMULATION_STEP_TIME), stepEnd));
 		}
 		try {
 			onFire(simulation);

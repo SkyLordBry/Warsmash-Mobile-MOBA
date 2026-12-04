@@ -59,6 +59,8 @@ import com.etheller.interpreter.ast.util.JassSettings;
 import com.etheller.interpreter.ast.value.ArrayJassType;
 import com.etheller.interpreter.ast.value.BooleanJassValue;
 import com.etheller.interpreter.ast.value.CodeJassValue;
+import com.etheller.interpreter.ast.value.InstructionCodeJassValue;
+import com.etheller.interpreter.ast.value.HandleJassType;
 import com.etheller.interpreter.ast.value.JassType;
 import com.etheller.interpreter.ast.value.JassValue;
 import com.etheller.interpreter.ast.value.JassValueVisitor;
@@ -85,6 +87,7 @@ public class InstructionAppendingJassStatementVisitor
 	private final ArrayDeque<LoopImpl> loopStartInstructionPtrs = new ArrayDeque<>();
 	private int localsOpCost;
 	private StructJassType enclosingStructType;
+	private JassType returnType;
 
 	public InstructionAppendingJassStatementVisitor(final List<JassInstruction> instructions, final Scope scope,
 			final List<JassParameter> parameters) {
@@ -115,6 +118,20 @@ public class InstructionAppendingJassStatementVisitor
 	 */
 	public int getLocalsOpCost() {
 		return this.localsOpCost;
+	}
+
+	/** The parameters and locals of the function: the slots its frame holds below its temporaries. */
+	public int getFrameSlots() {
+		return this.nextLocalId;
+	}
+
+	/** Conversions of the parameters at function entry. */
+	public void addParameterConversions(final List<JassParameter> parameters) {
+		for (final JassParameter parameter : parameters) {
+			if (parameter.getType() == JassType.REAL) {
+				this.instructions.add(new ParameterAsRealInstruction(getLocalId(parameter.getIdentifier())));
+			}
+		}
 	}
 
 	public int getLocalId(final String name) {
@@ -248,7 +265,7 @@ public class InstructionAppendingJassStatementVisitor
 			this.instructions.add(new DeclareLocalArrayInstruction(arrayType));
 		}
 		else {
-			this.instructions.add(new PushLiteralInstruction(type.getNullValue()));
+			this.instructions.add(new DeclareUninitializedLocalInstruction(type.getNullValue()));
 		}
 		return null;
 	}
@@ -263,6 +280,7 @@ public class InstructionAppendingJassStatementVisitor
 		}
 		else {
 			this.scope.createGlobal(statement.getQualifiers(), identifier, type);
+			this.scope.getAssignableGlobalById(this.scope.getGlobalId(identifier)).markUninitialized();
 		}
 		return null;
 	}
@@ -310,9 +328,22 @@ public class InstructionAppendingJassStatementVisitor
 		return null;
 	}
 
+	public void setReturnType(final JassType returnType) {
+		this.returnType = returnType;
+	}
+
 	@Override
 	public Void visit(final JassReturnStatement statement) {
 		insertExpressionInstructions(statement.getExpression());
+		if (this.returnType == JassType.INTEGER) {
+			this.instructions.add(HandleIdAsIntegerInstruction.INSTANCE);
+		}
+		else if (this.returnType instanceof HandleJassType) {
+			this.instructions.add(new IntegerAsHandleInstruction((HandleJassType) this.returnType));
+		}
+		else if (this.returnType == JassType.REAL) {
+			this.instructions.add(IntegerBitsAsRealInstruction.INSTANCE);
+		}
 		this.instructions.add(ReturnInstruction.RETURN_VALUE);
 		return null;
 	}
@@ -743,7 +774,7 @@ public class InstructionAppendingJassStatementVisitor
 		if (userFunctionInstructionPtr == null) {
 			throw new RuntimeException("Unable to find function: " + identifier);
 		}
-		this.instructions.add(new PushLiteralInstruction(new CodeJassValue(userFunctionInstructionPtr)));
+		this.instructions.add(new PushLiteralInstruction(new InstructionCodeJassValue(userFunctionInstructionPtr)));
 		return null;
 	}
 
@@ -762,7 +793,7 @@ public class InstructionAppendingJassStatementVisitor
 			// TODO looking in method table here means that a static struct method call
 			// cannot be called recursively, nor from above its declaration
 			final Integer nonvirtualBranchInstructionPtr = staticType.getMethodTable().get(tableIndex);
-			this.instructions.add(new PushLiteralInstruction(new CodeJassValue(nonvirtualBranchInstructionPtr)));
+			this.instructions.add(new PushLiteralInstruction(new InstructionCodeJassValue(nonvirtualBranchInstructionPtr)));
 		}
 		else {
 			insertExpressionInstructions(structExpression);

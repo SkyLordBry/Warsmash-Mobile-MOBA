@@ -5,6 +5,7 @@ import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CUnit;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.CAbility;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.targeting.AbilityTarget;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.behaviors.CBehavior;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.util.ExternStringMsgAbilityActivationReceiver;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.util.ExternStringMsgTargetCheckReceiver;
 
 public class COrderNoTarget implements COrder {
@@ -58,9 +59,10 @@ public class COrderNoTarget implements COrder {
 			}
 			return caster.pollNextOrderBehavior(game);
 		}
-		ability.checkCanUse(game, caster, this.playerIndex, this.orderId, this.autoOrder, this.abilityActivationReceiver.reset());
-		if (this.abilityActivationReceiver.isUseOk()) {
-			final ExternStringMsgTargetCheckReceiver<Void> targetReceiver = (ExternStringMsgTargetCheckReceiver<Void>) targetCheckReceiver;
+		final ExternStringMsgAbilityActivationReceiver activation = new ExternStringMsgAbilityActivationReceiver();
+		ability.checkCanUse(game, caster, this.playerIndex, this.orderId, this.autoOrder, activation);
+		if (activation.isUseOk()) {
+			final ExternStringMsgTargetCheckReceiver<Void> targetReceiver = new ExternStringMsgTargetCheckReceiver<Void>();
 			ability.checkCanTargetNoTarget(game, caster, this.playerIndex, this.orderId, this.autoOrder, targetReceiver.reset());
 			if (targetReceiver.getExternStringKey() == null) { 
 				caster.fireOrderEvents(game, this);
@@ -72,7 +74,7 @@ public class COrderNoTarget implements COrder {
 			}
 		} else {
 			game.getCommandErrorListener().showInterfaceError(caster.getPlayerIndex(),
-					this.abilityActivationReceiver.getExternStringKey());
+					activation.getExternStringKey());
 			return caster.pollNextOrderBehavior(game);
 		}
 	}

@@ -563,6 +563,77 @@
 			}
 		}
 	},{
+		"ids": [{"id":"Arpb", "castId": "replenish", "autoCastOnId": "replenishon", "autoCastOffId": "replenishoff", "autoCastType": "NOTARGET"}],
+		"type": "INHERIT",
+		"parentId": "Arpl",
+		"displayFields": {
+			"effectAtCastStart": {
+				"type": "rawBoolean",
+				"value": "true"
+			}
+		},
+		"reuseActions": {
+			"effect": [{
+				"type": "heal",
+				"target": {
+					"type": "getEnumUnit"
+				},
+				"amount": {
+					"type": "getAbilityDataAsFloat",
+					"dataField": "A"
+				}
+			},{
+				"type": "addMp",
+				"target": {
+					"type": "getEnumUnit"
+				},
+				"amount": {
+					"type": "getAbilityDataAsFloat",
+					"dataField": "B"
+				}
+			}]
+		},
+		"reuseCallbacks": {
+			"checkValidTarget": {
+				"type": "and",
+				"conditions": [{
+					"type": "or",
+					"conditions": [{
+						"type": "i!=0",
+						"value": {
+							"type": "getAbilityDataAsInteger",
+							"dataField": "C"
+						}
+					},{
+						"type": "not",
+						"condition": {
+							"type": "isUnitMaxHp",
+							"unit": {
+								"type": "getMatchingUnit"
+							}
+						}
+					}]
+				},{
+					"type": "or",
+					"conditions": [{
+						"type": "i!=0",
+						"value": {
+							"type": "getAbilityDataAsInteger",
+							"dataField": "D"
+						}
+					},{
+						"type": "not",
+						"condition": {
+							"type": "isUnitMaxMp",
+							"unit": {
+								"type": "getMatchingUnit"
+							}
+						}
+					}]
+				}]
+			}
+		}
+	},{
 		"ids": [{"id":"Acrs", "castId": "curse", "autoCastOnId": "curseon", "autoCastOffId": "curseoff", "autoCastType": "ATTACKINGALLY"}],
 		"type": "NORMAL_UNITTARGET",
 		"extraAutoTargetConditions": [{

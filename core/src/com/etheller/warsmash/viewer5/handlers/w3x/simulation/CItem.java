@@ -1,25 +1,32 @@
 package com.etheller.warsmash.viewer5.handlers.w3x.simulation;
 
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Set;
 
 import com.badlogic.gdx.math.Rectangle;
 import com.etheller.warsmash.util.War3ID;
 import com.etheller.warsmash.viewer5.handlers.w3x.environment.PathingGrid;
 import com.etheller.warsmash.viewer5.handlers.w3x.environment.PathingGrid.MovementType;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.CAbility;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.inventory.CAbilityInventory;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.targeting.AbilityTargetVisitor;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.combat.CAttackType;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.combat.CDamageFlags;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.combat.CTargetType;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.item.CEquipmentType;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.item.CItemTag;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.trigger.enumtypes.CDamageType;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.util.AbilityTargetCheckReceiver;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.util.CommandStringErrorKeys;
 
 public class CItem extends CWidget {
+	private java.util.Map<War3ID, Integer> carriedCooldownEnds;
 	private final static int COLLISION_SIZE = 16;
 	private War3ID typeId;
 	private CItemType itemType;
 	private boolean hidden;
+	private boolean removed;
 	private boolean invulnerable;
 	private int charges;
 	private CAbilityInventory containedInventory;
@@ -33,6 +40,20 @@ public class CItem extends CWidget {
 	private War3ID dropId;
 	// Set only by SetItemPlayer; -1 is neutral passive, the owner of every map item.
 	private int playerIndex = -1;
+	// The player color a script gave the model (SetItemColor); -1 leaves the model as it is. Only the picture.
+	private int scriptColor = -1;
+	// What a script set on this one item through the object fields; null reads what the item type says.
+	private War3ID skinId;
+	private String nameOverride;
+	private String descriptionOverride;
+	private Boolean perishableOverride;
+	private Boolean activelyUsedOverride;
+	private Boolean useAutomaticallyOverride;
+	private Boolean includeAsRandomChoiceOverride;
+	// The abilities this one item gives its carrier, after a script added or removed one; null reads what the item
+	// type says. groundAbilities are the abilities of an item lying on the ground, made when a script asks for them.
+	private List<War3ID> abilityIds;
+	private List<CAbility> groundAbilities;
 
 	public CItem(final int handleId, final float x, final float y, final float life, final War3ID typeId,
 			final CItemType itemTypeInstance) {
@@ -57,9 +78,19 @@ public class CItem extends CWidget {
 		this.dropOnDeath = this.itemType.isDroppedWhenCarrierDies();
 		this.droppable = this.itemType.isCanBeDropped();
 		this.pawnable = this.itemType.isPawnable();
-		
+		this.skinId = null;
+		this.nameOverride = null;
+		this.descriptionOverride = null;
+		this.perishableOverride = null;
+		this.activelyUsedOverride = null;
+		this.useAutomaticallyOverride = null;
+		this.includeAsRandomChoiceOverride = null;
+		this.abilityIds = null;
+		this.groundAbilities = null;
+
 		game.updateItemModel(this);
-		if (this.containedInventory != null) {
+		// a worn item has no numbered slot to go back to
+		if ((this.containedInventory != null) && (slot >= 0)) {
 			this.containedInventory.giveItem(game, this.containedUnit, this, slot, false);
 		}
 		
@@ -155,6 +186,14 @@ public class CItem extends CWidget {
 		return this.hidden;
 	}
 
+	public void setRemoved() {
+		this.removed = true;
+	}
+
+	public boolean isRemoved() {
+		return this.removed;
+	}
+
 	@Override
 	public float getMaxLife() {
 		return this.itemType.getMaxLife();
@@ -201,6 +240,26 @@ public class CItem extends CWidget {
 		return this.charges;
 	}
 
+	/**
+	 * Measured on 1.29: the cooldown of an item without charges stays with the item, so whoever picks it up next
+	 * finds it still running; a charged item's cooldown stays with the unit that used it.
+	 */
+	public void carryCooldown(final War3ID abilityCode, final int endTick) {
+		if (this.carriedCooldownEnds == null) {
+			this.carriedCooldownEnds = new java.util.HashMap<>();
+		}
+		this.carriedCooldownEnds.put(abilityCode, endTick);
+	}
+
+	public java.util.Map<War3ID, Integer> getCarriedCooldownEnds() {
+		return (this.carriedCooldownEnds == null) ? java.util.Collections.<War3ID, Integer>emptyMap()
+				: this.carriedCooldownEnds;
+	}
+
+	public void clearCarriedCooldowns() {
+		this.carriedCooldownEnds = null;
+	}
+
 	public void setCharges(final int charges) {
 		this.charges = charges;
 	}
@@ -240,12 +299,126 @@ public class CItem extends CWidget {
 		return this.registeredEnumRectangle;
 	}
 
+	public int getScriptColor() {
+		return this.scriptColor;
+	}
+
+	public void setScriptColor(final int scriptColor) {
+		this.scriptColor = scriptColor;
+	}
+
 	public int getPlayerIndex() {
 		return this.playerIndex;
 	}
 
 	public void setPlayerIndex(final int playerIndex) {
 		this.playerIndex = playerIndex;
+	}
+
+	/** The skin the item shows (BlzSetItemSkin); its own type until a script gives it another. */
+	public War3ID getSkinId() {
+		return this.skinId == null ? this.typeId : this.skinId;
+	}
+
+	public void setSkinId(final War3ID skinId) {
+		this.skinId = skinId;
+	}
+
+	public String getNameOverride() {
+		return this.nameOverride;
+	}
+
+	public void setNameOverride(final String nameOverride) {
+		this.nameOverride = nameOverride;
+	}
+
+	public String getDescriptionOverride() {
+		return this.descriptionOverride;
+	}
+
+	public void setDescriptionOverride(final String descriptionOverride) {
+		this.descriptionOverride = descriptionOverride;
+	}
+
+	public boolean isPerishable() {
+		return (this.perishableOverride != null) ? this.perishableOverride : this.itemType.isPerishable();
+	}
+
+	public void setPerishable(final boolean perishable) {
+		this.perishableOverride = perishable;
+	}
+
+	public boolean isActivelyUsed() {
+		return (this.activelyUsedOverride != null) ? this.activelyUsedOverride : this.itemType.isActivelyUsed();
+	}
+
+	public void setActivelyUsed(final boolean activelyUsed) {
+		this.activelyUsedOverride = activelyUsed;
+	}
+
+	public boolean isUseAutomaticallyWhenAcquired() {
+		return (this.useAutomaticallyOverride != null) ? this.useAutomaticallyOverride
+				: this.itemType.isUseAutomaticallyWhenAcquired();
+	}
+
+	public void setUseAutomaticallyWhenAcquired(final boolean useAutomatically) {
+		this.useAutomaticallyOverride = useAutomatically;
+	}
+
+	public boolean isIncludeAsRandomChoice() {
+		return (this.includeAsRandomChoiceOverride != null) ? this.includeAsRandomChoiceOverride
+				: this.itemType.isIncludeAsRandomChoice();
+	}
+
+	public void setIncludeAsRandomChoice(final boolean includeAsRandomChoice) {
+		this.includeAsRandomChoiceOverride = includeAsRandomChoice;
+	}
+
+	/** The ids of the abilities this item gives its carrier. */
+	public List<War3ID> getAbilityIds() {
+		return (this.abilityIds != null) ? this.abilityIds : this.itemType.getAbilityList();
+	}
+
+	public boolean addAbilityId(final War3ID abilityId) {
+		if (getAbilityIds().contains(abilityId)) {
+			return false;
+		}
+		if (this.abilityIds == null) {
+			this.abilityIds = new ArrayList<>(this.itemType.getAbilityList());
+		}
+		this.abilityIds.add(abilityId);
+		return true;
+	}
+
+	public boolean removeAbilityId(final War3ID abilityId) {
+		if (!getAbilityIds().contains(abilityId)) {
+			return false;
+		}
+		if (this.abilityIds == null) {
+			this.abilityIds = new ArrayList<>(this.itemType.getAbilityList());
+		}
+		this.abilityIds.remove(abilityId);
+		return true;
+	}
+
+	public List<CAbility> getGroundAbilities() {
+		return this.groundAbilities;
+	}
+
+	public void setGroundAbilities(final List<CAbility> groundAbilities) {
+		this.groundAbilities = groundAbilities;
+	}
+
+	public int getStackMax() {
+		return this.itemType.getStackMax();
+	}
+
+	public CEquipmentType getEquipmentType() {
+		return this.itemType.getEquipmentType();
+	}
+
+	public CItemTag getItemTag() {
+		return this.itemType.getItemTag();
 	}
 
 	public boolean isDropOnDeath() {

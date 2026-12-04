@@ -67,7 +67,9 @@ com_crashlytics_export_strings.xml
 
 /build/
 /android/build/
+/android/.cxx/
 /core/build/
+/lua/build/
 /desktop/build/
 /html/build/
 /ios/build/
@@ -139,10 +141,17 @@ Thumbs.db
 ## data
 /core/data
 /core/assets/Logs
+/core/Logs
 /core/assets/Save
 /core/assets/Replay
 /core/assets/texture-cache
 
 ## The game data folder chosen in the desktop launcher
 /core/assets/warsmash.user.ini
+## Engine configurations that tests and tools write per run; the build id must not depend on them
+/core/assets/warsmash.local*.ini
+## Map data custom maps store while they run
+/core/assets/CustomMapData/
 /core/assets/CustomKeys.txt
+## Texture list the game screen records for the next start
+/core/assets/ui-textures.lst

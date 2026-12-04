@@ -10,6 +10,9 @@ import com.etheller.warsmash.viewer5.Scene;
  * A spawned model particle.
  */
 public class Particle extends EmittedObject<MdxComplexInstance, ParticleEmitter> {
+	private static final Vector3 worldScaleHeap = new Vector3();
+	private static final Vector3 worldLocationHeap = new Vector3();
+	private static final Quaternion worldRotationHeap = new Quaternion();
 	private static final Quaternion rotationHeap = new Quaternion();
 	private static final Quaternion rotationHeap2 = new Quaternion();
 	private static final float[] latitudeHeap = new float[1];
@@ -42,7 +45,7 @@ public class Particle extends EmittedObject<MdxComplexInstance, ParticleEmitter>
 		final ParticleEmitterObject emitterObject = emitter.emitterObject;
 		final MdxNode node = instance.nodes[emitterObject.index];
 		final MdxComplexInstance internalInstance = this.internalInstance;
-		final Vector3 scale = node.worldScale;
+		final Vector3 scale = node.getWorldScale(worldScaleHeap);
 		final Vector3 velocity = this.velocity;
 
 		emitterObject.getLatitude(latitudeHeap, sequence, frame, counter);
@@ -64,7 +67,7 @@ public class Particle extends EmittedObject<MdxComplexInstance, ParticleEmitter>
 		rotationHeap.transform(velocity);
 
 		// World rotation
-		node.worldRotation.transform(velocity);
+		node.getWorldRotation(worldRotationHeap).transform(velocity);
 
 		// Apply speed
 		velocity.scl(speedHeap[0]);
@@ -74,8 +77,9 @@ public class Particle extends EmittedObject<MdxComplexInstance, ParticleEmitter>
 
 		scene.addInstance(internalInstance);
 
-		internalInstance.setTransformation(node.worldLocation, rotationHeap.setFromAxisRad(RenderMathUtils.VEC3_UNIT_Z,
-				RenderMathUtils.randomInRange(0, (float) Math.PI * 2)), node.worldScale);
+		internalInstance.setTransformation(node.getWorldLocation(worldLocationHeap), rotationHeap.setFromAxisRad(
+				RenderMathUtils.VEC3_UNIT_Z, RenderMathUtils.randomInRange(0, (float) Math.PI * 2)),
+				node.getWorldScale(worldScaleHeap));
 		internalInstance.setSequence(0);
 		internalInstance.show();
 	}

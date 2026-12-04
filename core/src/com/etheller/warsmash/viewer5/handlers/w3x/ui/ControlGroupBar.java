@@ -9,16 +9,18 @@ import com.badlogic.gdx.graphics.g2d.SpriteBatch;
 import com.badlogic.gdx.math.Vector2;
 import com.badlogic.gdx.utils.viewport.ExtendViewport;
 import com.badlogic.gdx.utils.viewport.Viewport;
+import com.etheller.warsmash.input.touch.TouchInputRouter;
 import com.etheller.warsmash.input.touch.VirtualModifiers;
 import com.etheller.warsmash.input.touch.VirtualModifiers.ShiftState;
 import com.etheller.warsmash.parsers.fdf.GameUI;
 
 /**
- * Touch-only column of square buttons on the right screen edge above the console, under the right thumb next to the
+ * Column of square buttons on the right screen edge above the console, under the right thumb next to the
  * command card: the used control groups from the top down in key order 1..9, 0, then a plus button that fills the next
- * free group, and Shift at the bottom. On screens wider than 4:3 it sits in the side margin of the 4:3 interface, clear
- * of its frames. A group shows its key, the icon of its strongest unit and how many units it holds; Shift looks pressed
- * while it is held.
+ * free group. On screens wider than 4:3 it sits in the side margin of the 4:3 interface, clear of its frames. A
+ * group shows its key, the icon of its strongest unit and how many units it holds. The touch Shift button is not part
+ * of the column: it sits at the left, right of the idle worker button's slot, and looks pressed while it is held.
+ * With a mouse and keyboard the column is the same without the Shift button, as the keyboard has one.
  */
 final class ControlGroupBar {
 	static final int SLOT_COUNT = 10;
@@ -90,8 +92,18 @@ final class ControlGroupBar {
 		return GameUI.convertX(this.uiViewport, SHIFT_WIDTH);
 	}
 
+	/** Shift starts where the idle worker button's slot ends, so it stays put while that button is hidden. */
+	private float shiftX() {
+		return MeleeUIControlGroups.idleWorkerLeft((ExtendViewport) this.uiViewport)
+				+ GameUI.convertY(this.uiViewport, MeleeUIControlGroups.HERO_BUTTON_SIZE)
+				+ GameUI.convertX(this.uiViewport, GAP);
+	}
+
+	/** Centered on the idle worker button's row. */
 	private float shiftBottom() {
-		return rowBottom(SHIFT_SLOT) - (shiftHeight() / 2);
+		final float idleBottom = GameUI.convertY(this.uiViewport, MeleeUIControlGroups.IDLE_WORKER_BOTTOM);
+		final float idleSize = GameUI.convertY(this.uiViewport, MeleeUIControlGroups.HERO_BUTTON_SIZE);
+		return idleBottom + ((idleSize - shiftHeight()) / 2);
 	}
 
 	/**
@@ -104,7 +116,9 @@ final class ControlGroupBar {
 		final float size = rowHeight();
 		final float right = columnRight();
 		final float shiftBottom = shiftBottom();
-		if ((this.temp.x <= right) && (this.temp.x >= (right - shiftWidth())) && (this.temp.y >= shiftBottom)
+		final float shiftX = shiftX();
+		if (TouchInputRouter.isActive() && (this.temp.x >= shiftX) && (this.temp.x <= (shiftX + shiftWidth()))
+				&& (this.temp.y >= shiftBottom)
 				&& (this.temp.y <= (shiftBottom + shiftHeight()))) {
 			return SHIFT_SLOT;
 		}
@@ -153,11 +167,15 @@ final class ControlGroupBar {
 				batch.draw(this.plusIcon, x, bottom, size, size);
 			}
 		}
+		if (!TouchInputRouter.isActive()) {
+			font.setColor(Color.WHITE);
+			return;
+		}
 		final boolean shiftHeld = VirtualModifiers.getShiftState() == ShiftState.HELD;
 		final float shiftBottom = shiftBottom();
 		final float shiftWidth = shiftWidth();
 		final float shiftHeight = shiftHeight();
-		final float shiftX = columnRight() - shiftWidth;
+		final float shiftX = shiftX();
 		drawRegion(batch, shiftHeld ? PUSHED : NORMAL, shiftX, shiftBottom, shiftWidth, shiftHeight);
 		if (shiftHeld) {
 			batch.setBlendFunction(GL20.GL_SRC_ALPHA, GL20.GL_ONE);

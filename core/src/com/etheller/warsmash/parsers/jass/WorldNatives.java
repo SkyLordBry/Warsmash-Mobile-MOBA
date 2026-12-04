@@ -77,7 +77,7 @@ final class WorldNatives extends CommonNatives {
 					final Double b = arguments.get(6).visit(RealJassValueVisitor.getInstance());
 					war3MapViewer.worldScene.fogSettings.color = new Color(r.floatValue(), g.floatValue(),
 							b.floatValue(), 1.0f);
-					war3MapViewer.worldScene.fogSettings.density = density.floatValue();
+					war3MapViewer.worldScene.fogSettings.setDensityPerUnit(density.floatValue());
 					war3MapViewer.worldScene.fogSettings.start = start.floatValue();
 					war3MapViewer.worldScene.fogSettings.end = end.floatValue();
 					war3MapViewer.worldScene.fogSettings.setStyleByIndex(fogStyle + 1);
@@ -91,15 +91,22 @@ final class WorldNatives extends CommonNatives {
 		jassProgramVisitor.getJassNativeManager().createNative("GetFloatGameState",
 				(arguments, globalScope, triggerScope) -> {
 					final CGameState gameState = arguments.get(0).visit(ObjectJassValueVisitor.getInstance());
+					if (gameState == null) {
+						return RealJassValue.ZERO;
+					}
 					switch (gameState) {
 					case TIME_OF_DAY:
 						return RealJassValue.of(this.simulation.getScriptTimeOfDay());
 					}
-					throw new IllegalArgumentException("Not a float game state: " + gameState);
+					// A state of the other kind reads as 0, as natives do with a value they have no use for.
+					return RealJassValue.ZERO;
 				});
 		jassProgramVisitor.getJassNativeManager().createNative("GetIntegerGameState",
 				(arguments, globalScope, triggerScope) -> {
 					final CGameState gameState = arguments.get(0).visit(ObjectJassValueVisitor.getInstance());
+					if (gameState == null) {
+						return IntegerJassValue.ZERO;
+					}
 					switch (gameState) {
 					case DISCONNECTED:
 						return IntegerJassValue.of(this.simulation.getDisconnectedGameState());
@@ -107,7 +114,7 @@ final class WorldNatives extends CommonNatives {
 						return IntegerJassValue
 								.of(this.simulation.getDivineInterventionGameState());
 					}
-					throw new IllegalArgumentException("Not an integer game state: " + gameState);
+					return IntegerJassValue.ZERO;
 				});
 		jassProgramVisitor.getJassNativeManager().createNative("SetIntegerGameState",
 				(arguments, globalScope, triggerScope) -> {
@@ -125,12 +132,15 @@ final class WorldNatives extends CommonNatives {
 				(arguments, globalScope, triggerScope) -> {
 					final CGameState gameState = arguments.get(0).visit(ObjectJassValueVisitor.getInstance());
 					final float value = arguments.get(1).visit(RealJassValueVisitor.getInstance()).floatValue();
+					if (gameState == null) {
+						return null;
+					}
 					switch (gameState) {
 					case TIME_OF_DAY:
 						this.simulation.setGameTimeOfDay(value);
 						return null;
 					}
-					throw new IllegalArgumentException("Not a float game state: " + gameState);
+					return null;
 				});
 		jassProgramVisitor.getJassNativeManager().createNative("PauseGame",
 				(arguments, globalScope, triggerScope) -> {
@@ -345,13 +355,12 @@ final class WorldNatives extends CommonNatives {
 		jassProgramVisitor.getJassNativeManager().createNative("FogEnable",
 				(arguments, globalScope, triggerScope) -> {
 					final boolean enable = arguments.get(0).visit(BooleanJassValueVisitor.getInstance());
-					if (enable && !this.simulation.isFogEnabled()) {
-						// Measured on 1.29: turning fog back on fogs what was seen until the next fog update.
-						for (int i = 0; i < this.simulation.getGameData().getMaxPlayers(); i++) {
-							this.simulation.getPlayer(i).getFogOfWar().convertVisibleToFogged();
-						}
-					}
+					final boolean turnedOn = enable && !this.simulation.isFogEnabled();
 					this.simulation.setFogEnabled(enable);
+					if (turnedOn) {
+						// Measured on 1.29: turning fog back on shows at once what the units see now and fogs the rest.
+						this.simulation.updateFogOfWar();
+					}
 					return null;
 				});
 		jassProgramVisitor.getJassNativeManager().createNative("IsFogEnabled",

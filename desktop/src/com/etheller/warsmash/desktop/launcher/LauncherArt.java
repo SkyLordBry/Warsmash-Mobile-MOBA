@@ -9,6 +9,8 @@ import java.util.LinkedHashMap;
 import java.util.Locale;
 import java.util.Map;
 
+import com.badlogic.gdx.Gdx;
+import com.badlogic.gdx.files.FileHandle;
 import com.badlogic.gdx.graphics.Pixmap;
 import com.badlogic.gdx.graphics.Texture;
 import com.badlogic.gdx.graphics.g2d.BitmapFont;
@@ -20,8 +22,11 @@ import com.etheller.warsmash.launcher.CampaignChoice;
 import com.etheller.warsmash.launcher.LauncherImages;
 import com.etheller.warsmash.launcher.LauncherLog;
 import com.etheller.warsmash.launcher.SkinArt;
+import com.etheller.warsmash.units.DataTable;
+import com.etheller.warsmash.units.Element;
 import com.etheller.warsmash.util.ArgbImage;
 import com.etheller.warsmash.util.DataSourceFileHandle;
+import com.etheller.warsmash.util.StringBundle;
 
 /**
  * The launcher's art on the desktop: the same files of the game data the Android launcher prepares into its cache,
@@ -51,8 +56,18 @@ final class LauncherArt {
 		}
 	}
 
+	/** Stands for the data's own font among the font generators. */
+	private static final String LANGUAGE_FONT = "language";
 	/** Fonts of the bold face are kept under their size plus this. */
 	private static final int BOLD_KEY = 1 << 16;
+	/** Stands for the wide font, which draws the text the skin's Latin fonts have no signs for. */
+	private static final String WIDE_FONT = "wide";
+	private static final int WIDE_KEY = 1 << 17;
+	/** Last resort for the wide font where the game data lacks it: files of the system with Chinese and Korean. */
+	private static final String[] SYSTEM_WIDE_FONTS = { "C:/Windows/Fonts/msyh.ttc", "C:/Windows/Fonts/malgun.ttf",
+			"C:/Windows/Fonts/msjh.ttc", "/System/Library/Fonts/PingFang.ttc",
+			"/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc",
+			"/usr/share/fonts/truetype/noto/NotoSansCJK-Regular.ttc" };
 
 	final boolean reforged;
 	private final DataSource data;
@@ -63,6 +78,8 @@ final class LauncherArt {
 	private final Map<String, Texture> owned = new HashMap<>();
 	private final Map<String, FreeTypeFontGenerator> generators = new HashMap<>();
 	private Map<String, String> missionPictures;
+	/** The font file the data's own skin names where it is not Friz Quadrata; empty for none, null until read. */
+	private String languageFont;
 	/** While set, the pictures made are made without colour and darker. */
 	private boolean muting;
 
@@ -306,18 +323,34 @@ final class LauncherArt {
 	 * interface for headings and names (the text font where the data lacks it).
 	 */
 	BitmapFont font(final int pixels, final boolean bold) {
-		final int size = Math.max(6, Math.min(400, pixels)) + (bold ? BOLD_KEY : 0);
+		return font(pixels, bold, null);
+	}
+
+	/**
+	 * As {@link #font(int, boolean)}, for a text: one with Chinese, Japanese or Korean signs, or signs the skin's own
+	 * font lacks (Cyrillic in the Classic font), is set in the game data's global font (the system's where the data
+	 * lacks it) when the skin's own font is a Latin one.
+	 */
+	BitmapFont font(final int pixels, final boolean bold, final String text) {
+		final boolean wide = (text != null) && !fontName(bold).equals(LANGUAGE_FONT)
+				&& (needsWide(text) || lacksSigns(generator(bold), text));
+		final int size = Math.max(6, Math.min(400, pixels)) + (wide ? WIDE_KEY : bold ? BOLD_KEY : 0);
 		BitmapFont font = this.fonts.get(size);
 		if (font == null) {
-			final FreeTypeFontGenerator generator = generator(bold);
+			final FreeTypeFontGenerator generator = wide ? wideGenerator() : generator(bold);
+			if (wide && (generator == null)) {
+				return font(pixels, bold, null);
+			}
 			if (generator == null) {
 				font = new BitmapFont(true);
 			}
 			else {
 				final FreeTypeFontParameter parameter = new FreeTypeFontParameter();
-				parameter.size = size % BOLD_KEY;
+				parameter.size = size & (BOLD_KEY - 1);
 				parameter.flip = true;
 				parameter.characters = CHARACTERS;
+				// Names and strings of the data may use signs the preset lacks (Chinese, Korean, Cyrillic).
+				parameter.incremental = true;
 				parameter.minFilter = Texture.TextureFilter.Linear;
 				parameter.magFilter = Texture.TextureFilter.Linear;
 				font = generator.generateFont(parameter);
@@ -330,14 +363,63 @@ final class LauncherArt {
 		return font;
 	}
 
+	/** Whether a text has signs of the Han, Hangul or kana scripts, which the skin's Latin fonts lack. */
+	static boolean needsWide(final CharSequence text) {
+		for (int i = 0; i < text.length(); i++) {
+			final char c = text.charAt(i);
+			if (((c >= 0x1100) && (c <= 0x11FF)) || ((c >= 0x2E80) && (c <= 0xA4CF)) || ((c >= 0xAC00) && (c <= 0xD7FF))
+					|| ((c >= 0xF900) && (c <= 0xFAFF)) || ((c >= 0xFE30) && (c <= 0xFE4F))
+					|| ((c >= 0xFF00) && (c <= 0xFFEF))) {
+				return true;
+			}
+		}
+		return false;
+	}
+
+	private static boolean lacksSigns(final FreeTypeFontGenerator generator, final CharSequence text) {
+		if (generator == null) {
+			return false;
+		}
+		for (int i = 0; i < text.length(); i++) {
+			final char c = text.charAt(i);
+			if ((c >= 0x80) && !Character.isWhitespace(c) && !generator.hasGlyph(c)) {
+				return true;
+			}
+		}
+		return false;
+	}
+
+	private FreeTypeFontGenerator wideGenerator() {
+		if (!this.generators.containsKey(WIDE_FONT)) {
+			FreeTypeFontGenerator generator = null;
+			try {
+				final String path = pathOf(SkinArt.FONT_GLOBAL);
+				if ((path != null) && this.data.has(path)) {
+					generator = new FreeTypeFontGenerator(new DataSourceFileHandle(this.data, path));
+				}
+				for (int i = 0; (generator == null) && (i < SYSTEM_WIDE_FONTS.length); i++) {
+					final FileHandle file = Gdx.files.absolute(SYSTEM_WIDE_FONTS[i]);
+					if (file.exists()) {
+						generator = new FreeTypeFontGenerator(file);
+					}
+				}
+			}
+			catch (final RuntimeException e) {
+				LauncherLog.w("Unable to read the wide font", e);
+			}
+			this.generators.put(WIDE_FONT, generator);
+		}
+		return this.generators.get(WIDE_FONT);
+	}
+
 	private FreeTypeFontGenerator generator(final boolean bold) {
 		final String name = fontName(bold);
 		if (!this.generators.containsKey(name)) {
 			FreeTypeFontGenerator generator = null;
-			final SkinArt.Item item = this.items.get(name);
+			final String path = name.equals(LANGUAGE_FONT) ? this.languageFont : pathOf(name);
 			try {
-				if ((item != null) && this.data.has(item.path)) {
-					generator = new FreeTypeFontGenerator(new DataSourceFileHandle(this.data, item.path));
+				if ((path != null) && this.data.has(path)) {
+					generator = new FreeTypeFontGenerator(new DataSourceFileHandle(this.data, path));
 				}
 			}
 			catch (final RuntimeException e) {
@@ -348,13 +430,55 @@ final class LauncherArt {
 		return this.generators.get(name);
 	}
 
-	/** The skin's font file: the Reforged interface's own where the game data has it, else Friz Quadrata. */
+	private String pathOf(final String name) {
+		final SkinArt.Item item = this.items.get(name);
+		return item == null ? null : item.path;
+	}
+
+	/**
+	 * The skin's font file: the one the game's own skin names when it is not one of the launcher's Latin fonts (they
+	 * have no Chinese, Korean or Cyrillic signs), else the Reforged interface's where the game data has it, else Friz
+	 * Quadrata.
+	 */
 	private String fontName(final boolean bold) {
+		if (languageFont().length() > 0) {
+			return LANGUAGE_FONT;
+		}
 		final String own = bold ? SkinArt.FONT_BOLD : SkinArt.FONT_MASTER;
 		if (this.reforged && this.items.containsKey(own) && this.data.has(this.items.get(own).path)) {
 			return own;
 		}
 		return SkinArt.FONT;
+	}
+
+	/** Whether a font file is one the launcher's skin uses for Latin text, which the data's skin may name as well. */
+	private static boolean isLatinFont(final String path) {
+		for (final SkinArt.Item item : SkinArt.items(true)) {
+			if ((SkinArt.FONT.equals(item.name) || SkinArt.FONT_MASTER.equals(item.name)
+					|| SkinArt.FONT_BOLD.equals(item.name)) && item.path.equalsIgnoreCase(path)) {
+				return true;
+			}
+		}
+		return false;
+	}
+
+	private String languageFont() {
+		if (this.languageFont == null) {
+			this.languageFont = "";
+			try (InputStream stream = this.data.getResourceAsStream("UI\\war3skins.txt")) {
+				final DataTable skins = new DataTable(StringBundle.EMPTY);
+				skins.readTXT(stream, true);
+				final Element defaults = skins.get("Default");
+				final String font = defaults == null ? null : defaults.getField("MasterFont");
+				if ((font != null) && !font.isEmpty() && !isLatinFont(font) && this.data.has(font)) {
+					this.languageFont = font;
+				}
+			}
+			catch (final IOException | RuntimeException e) {
+				LauncherLog.w("Unable to read the skin's font", e);
+			}
+		}
+		return this.languageFont;
 	}
 
 	/** Fonts are made for a scale; a new scale makes them again. */

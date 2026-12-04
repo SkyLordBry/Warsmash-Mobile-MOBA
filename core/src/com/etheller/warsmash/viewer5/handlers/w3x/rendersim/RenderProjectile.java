@@ -62,7 +62,7 @@ public class RenderProjectile implements RenderEffect {
 			impactZ = widgetTarget.getImpactZ();
 			flyHeight = widgetTarget.getFlyHeight();
 		}
-		this.targetHeight = (war3MapViewer.terrain.getGroundHeight(targetX, targetY) + flyHeight + impactZ);
+		this.targetHeight = (war3MapViewer.getFlyHeightBase(widgetTarget, targetX, targetY) + flyHeight + impactZ);
 		this.arcPeakHeight = arc * startingDistance;
 		this.yaw = (float) StrictMath.atan2(dyToTarget, dxToTarget);
 		this.deathTime = war3MapViewer.simulation.getGameplayConstants().getBulletDeathTime();
@@ -151,7 +151,7 @@ public class RenderProjectile implements RenderEffect {
 
 		final boolean everythingDone = this.simulationProjectile.isDone() && (this.modelInstance.sequenceEnded
 				|| (this.deathTimeElapsed >= this.deathTime));
-		if (everythingDone) {
+		if (everythingDone && !war3MapViewer.worldScene.leaveParticles(this.modelInstance)) {
 			war3MapViewer.worldScene.removeInstance(this.modelInstance);
 		}
 		return everythingDone;

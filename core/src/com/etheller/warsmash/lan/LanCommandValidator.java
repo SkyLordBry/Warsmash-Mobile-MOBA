@@ -1,5 +1,6 @@
 package com.etheller.warsmash.lan;
 
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.campaign.CGameCacheSync;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.players.CPlayerCommandCodec;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.players.CPlayerUnitOrderListener;
 
@@ -12,6 +13,8 @@ import net.warsmash.lan.protocol.LanProtocol;
  * saving). Ownership of the units is the executor's check, on every machine alike.
  */
 public final class LanCommandValidator implements LanHost.CommandValidator {
+	/** BlzSendSyncData takes no longer prefix or data; a command carrying more came from no engine. */
+	private static final int MAX_SYNC_BYTES = 255;
 	/** Orders for more units than a selection can hold are no player's. */
 	private static final int MAX_UNITS = 1024;
 
@@ -191,5 +194,33 @@ public final class LanCommandValidator implements LanHost.CommandValidator {
 			number(x);
 			number(y);
 		}
+
+		@Override
+		public void syncData(final String prefix, final String data) {
+			notForReferee();
+			final int maxData = CGameCacheSync.isCacheSync(prefix) ? CGameCacheSync.MAX_DATA_BYTES : MAX_SYNC_BYTES;
+			if ((prefix == null) || prefix.isEmpty() || (utf8Length(prefix) > MAX_SYNC_BYTES) || (data == null)
+					|| (utf8Length(data) > maxData)) {
+				this.valid = false;
+			}
+		}
+
+		@Override
+		public void keyEvent(final int key, final int metaKey, final boolean down) {
+			notForReferee();
+		}
+
+		@Override
+		public void frameEvent(final int frameId, final int eventType, final float value, final String text) {
+			notForReferee();
+			number(value);
+			if ((frameId < 0) || (eventType < 0)) {
+				this.valid = false;
+			}
+		}
+	}
+
+	private static int utf8Length(final String text) {
+		return text.getBytes(java.nio.charset.StandardCharsets.UTF_8).length;
 	}
 }

@@ -5,9 +5,14 @@ import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CSimulation;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CUnit;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.CAbility;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.skills.util.CBuffTimed;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.targeting.AbilityPointTarget;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.targeting.AbilityTarget;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.combat.attacks.CUnitAttack;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.combat.attacks.listeners.CUnitAttackEffectListenerStacking;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.combat.attacks.listeners.CUnitAttackPreDamageListener;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.combat.attacks.listeners.CUnitAttackPreDamageListenerDamageModResult;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.combat.attacks.listeners.CUnitAttackPreDamageListenerPriority;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.combat.attacks.replacement.CUnitAttackSettings;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.unit.NonStackingStatBuff;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.unit.NonStackingStatBuffType;
 
@@ -21,7 +26,7 @@ public class CBuffDrunkenHaze extends CBuffTimed {
 	private final float missChance;
 	private final NonStackingStatBuff moveSpeedDebuff;
 	private final NonStackingStatBuff attackSpeedDebuff;
-	private final CUnitAttackPreDamageListener missListener;
+	private final MissListener missListener;
 
 	public CBuffDrunkenHaze(final int handleId, final War3ID alias, final float duration, final float missChance,
 			final float moveSpeedReduction, final float attackSpeedReduction) {
@@ -31,13 +36,27 @@ public class CBuffDrunkenHaze extends CBuffTimed {
 				-moveSpeedReduction);
 		this.attackSpeedDebuff = new NonStackingStatBuff(NonStackingStatBuffType.ATKSPD, STACKING_KEY,
 				-attackSpeedReduction);
-		this.missListener = (simulation, attacker, target, impactLocation, attack, settings, damageResult) -> {
-			if (simulation.getSeededRandom().nextFloat() < CBuffDrunkenHaze.this.missChance) {
+		this.missListener = new MissListener(missChance);
+	}
+
+	/** A class and not a lambda, so that a saved game keeps the listener the unit holds. */
+	private static final class MissListener implements CUnitAttackPreDamageListener {
+		private final float missChance;
+
+		private MissListener(final float missChance) {
+			this.missChance = missChance;
+		}
+
+		@Override
+		public CUnitAttackEffectListenerStacking onAttack(final CSimulation simulation, final CUnit attacker,
+				final AbilityTarget target, final AbilityPointTarget attackImpactLocation, final CUnitAttack attack,
+				final CUnitAttackSettings settings, final CUnitAttackPreDamageListenerDamageModResult damageResult) {
+			if (simulation.getSeededRandom().nextFloat() < this.missChance) {
 				damageResult.setMiss(true);
 				return new CUnitAttackEffectListenerStacking(false, true);
 			}
 			return new CUnitAttackEffectListenerStacking();
-		};
+		}
 	}
 
 	@Override

@@ -316,6 +316,9 @@ final class ProjectileBuffNatives extends CommonNatives {
 		jassProgramVisitor.getJassNativeManager().createNative("SetProjectileDone",
 				(arguments, globalScope, triggerScope) -> {
 					final CProjectile projectile = nullable(arguments, 0, ObjectJassValueVisitor.getInstance());
+					if (projectile == null) {
+						return null;
+					}
 					final boolean done = arguments.get(1).visit(BooleanJassValueVisitor.getInstance());
 
 					projectile.setDone(done);
@@ -324,6 +327,9 @@ final class ProjectileBuffNatives extends CommonNatives {
 		jassProgramVisitor.getJassNativeManager().createNative("SetProjectileReflected",
 				(arguments, globalScope, triggerScope) -> {
 					final CProjectile projectile = nullable(arguments, 0, ObjectJassValueVisitor.getInstance());
+					if (projectile == null) {
+						return null;
+					}
 					final boolean reflected = arguments.get(1).visit(BooleanJassValueVisitor.getInstance());
 
 					projectile.setReflected(reflected);
@@ -332,6 +338,9 @@ final class ProjectileBuffNatives extends CommonNatives {
 		jassProgramVisitor.getJassNativeManager().createNative("SetProjectileTargetUnit",
 				(arguments, globalScope, triggerScope) -> {
 					final CProjectile projectile = nullable(arguments, 0, ObjectJassValueVisitor.getInstance());
+					if (projectile == null) {
+						return null;
+					}
 					final CUnit target = nullable(arguments, 1, ObjectJassValueVisitor.getInstance());
 
 					projectile.setTarget(target);
@@ -340,7 +349,13 @@ final class ProjectileBuffNatives extends CommonNatives {
 		jassProgramVisitor.getJassNativeManager().createNative("SetProjectileTargetLoc",
 				(arguments, globalScope, triggerScope) -> {
 					final CProjectile projectile = nullable(arguments, 0, ObjectJassValueVisitor.getInstance());
+					if (projectile == null) {
+						return null;
+					}
 					final AbilityPointTarget target = nullable(arguments, 1, ObjectJassValueVisitor.getInstance());
+					if (target == null) {
+						return null;
+					}
 
 					projectile.setTarget(new AbilityPointTarget(target.x, target.y));
 					return null;
@@ -348,24 +363,36 @@ final class ProjectileBuffNatives extends CommonNatives {
 		jassProgramVisitor.getJassNativeManager().createNative("IsProjectileReflected",
 				(arguments, globalScope, triggerScope) -> {
 					final CProjectile projectile = nullable(arguments, 0, ObjectJassValueVisitor.getInstance());
+					if (projectile == null) {
+						return BooleanJassValue.FALSE;
+					}
 
 					return BooleanJassValue.of(projectile.isReflected());
 				});
 		jassProgramVisitor.getJassNativeManager().createNative("GetProjectileX",
 				(arguments, globalScope, triggerScope) -> {
 					final CProjectile projectile = nullable(arguments, 0, ObjectJassValueVisitor.getInstance());
+					if (projectile == null) {
+						return RealJassValue.ZERO;
+					}
 
 					return RealJassValue.of(projectile.getX());
 				});
 		jassProgramVisitor.getJassNativeManager().createNative("GetProjectileY",
 				(arguments, globalScope, triggerScope) -> {
 					final CProjectile projectile = nullable(arguments, 0, ObjectJassValueVisitor.getInstance());
+					if (projectile == null) {
+						return RealJassValue.ZERO;
+					}
 
 					return RealJassValue.of(projectile.getY());
 				});
 		jassProgramVisitor.getJassNativeManager().createNative("GetProjectileSource",
 				(arguments, globalScope, triggerScope) -> {
 					final CProjectile projectile = nullable(arguments, 0, ObjectJassValueVisitor.getInstance());
+					if (projectile == null) {
+						return unitType.getNullValue();
+					}
 
 					return new HandleJassValue(unitType, projectile.getSource());
 				});
@@ -407,6 +434,9 @@ final class ProjectileBuffNatives extends CommonNatives {
 		jassProgramVisitor.getJassNativeManager().createNative("AddUnitNonStackingDisplayBuff",
 				(arguments, globalScope, triggerScope) -> {
 					final CUnit unit = arguments.get(0).visit(ObjectJassValueVisitor.getInstance());
+					if (unit == null) {
+						return null;
+					}
 					final String stackingKey = nullable(arguments, 1, StringJassValueVisitor.getInstance());
 					final CBuff buff = arguments.get(2).visit(ObjectJassValueVisitor.getInstance());
 					unit.addNonStackingDisplayBuff(this.simulation, stackingKey, buff);
@@ -415,6 +445,9 @@ final class ProjectileBuffNatives extends CommonNatives {
 		jassProgramVisitor.getJassNativeManager().createNative("RemoveUnitNonStackingDisplayBuff",
 				(arguments, globalScope, triggerScope) -> {
 					final CUnit unit = arguments.get(0).visit(ObjectJassValueVisitor.getInstance());
+					if (unit == null) {
+						return null;
+					}
 					final String stackingKey = nullable(arguments, 1, StringJassValueVisitor.getInstance());
 					final CBuff buff = arguments.get(2).visit(ObjectJassValueVisitor.getInstance());
 					unit.removeNonStackingDisplayBuff(this.simulation, stackingKey, buff);
@@ -623,6 +656,9 @@ final class ProjectileBuffNatives extends CommonNatives {
 		jassProgramVisitor.getJassNativeManager().createNative("AddDestructableBuff",
 				(arguments, globalScope, triggerScope) -> {
 					final CDestructable unit = arguments.get(0).visit(ObjectJassValueVisitor.getInstance());
+					if (unit == null) {
+						return null;
+					}
 					final CDestructableBuff buff = arguments.get(1).visit(ObjectJassValueVisitor.getInstance());
 					unit.add(this.simulation, buff);
 					return null;
@@ -630,6 +666,9 @@ final class ProjectileBuffNatives extends CommonNatives {
 		jassProgramVisitor.getJassNativeManager().createNative("RemoveDestructableBuff",
 				(arguments, globalScope, triggerScope) -> {
 					final CDestructable unit = arguments.get(0).visit(ObjectJassValueVisitor.getInstance());
+					if (unit == null) {
+						return null;
+					}
 					final CDestructableBuff buff = arguments.get(1).visit(ObjectJassValueVisitor.getInstance());
 					unit.remove(this.simulation, buff);
 					return null;
@@ -724,6 +763,9 @@ final class ProjectileBuffNatives extends CommonNatives {
 		jassProgramVisitor.getJassNativeManager().createNative("AddUnitNonStackingStatBonus",
 				(arguments, globalScope, triggerScope) -> {
 					final CUnit unit = nullable(arguments, 0, ObjectJassValueVisitor.getInstance());
+					if (unit == null) {
+						return null;
+					}
 					final NonStackingStatBuff buff = arguments.get(1).visit(ObjectJassValueVisitor.getInstance());
 					unit.addNonStackingStatBuff(this.simulation, buff);
 					return null;
@@ -731,6 +773,9 @@ final class ProjectileBuffNatives extends CommonNatives {
 		jassProgramVisitor.getJassNativeManager().createNative("RemoveUnitNonStackingStatBonus",
 				(arguments, globalScope, triggerScope) -> {
 					final CUnit unit = nullable(arguments, 0, ObjectJassValueVisitor.getInstance());
+					if (unit == null) {
+						return null;
+					}
 					final NonStackingStatBuff buff = arguments.get(1).visit(ObjectJassValueVisitor.getInstance());
 					unit.removeNonStackingStatBuff(this.simulation, buff);
 					return null;
@@ -738,8 +783,14 @@ final class ProjectileBuffNatives extends CommonNatives {
 		jassProgramVisitor.getJassNativeManager().createNative("RecomputeStatBonusesOnUnit",
 				(arguments, globalScope, triggerScope) -> {
 					final CUnit unit = nullable(arguments, 0, ObjectJassValueVisitor.getInstance());
+					if (unit == null) {
+						return null;
+					}
 					final NonStackingStatBuffType whichBuffType = arguments.get(1)
 							.visit(ObjectJassValueVisitor.getInstance());
+					if (whichBuffType == null) {
+						return null;
+					}
 					if (whichBuffType.isHeroStat()) {
 						unit.computeDerivedHeroFields(this.simulation, whichBuffType);
 					}
@@ -751,6 +802,9 @@ final class ProjectileBuffNatives extends CommonNatives {
 		jassProgramVisitor.getJassNativeManager().createNative("UpdateNonStackingStatBonus",
 				(arguments, globalScope, triggerScope) -> {
 					final NonStackingStatBuff buff = nullable(arguments, 0, ObjectJassValueVisitor.getInstance());
+					if (buff == null) {
+						return null;
+					}
 					final float value = arguments.get(1).visit(RealJassValueVisitor.getInstance()).floatValue();
 					buff.setValue(value);
 					return null;
@@ -758,6 +812,9 @@ final class ProjectileBuffNatives extends CommonNatives {
 		jassProgramVisitor.getJassNativeManager().createNative("GetNonStackingStatBonusType",
 				(arguments, globalScope, triggerScope) -> {
 					final NonStackingStatBuff buff = nullable(arguments, 0, ObjectJassValueVisitor.getInstance());
+					if (buff == null) {
+						return nonstackingstatbufftypeType.getNullValue();
+					}
 					return new HandleJassValue(nonstackingstatbufftypeType, buff.getBuffType());
 				});
 		// state mod buffs
@@ -780,6 +837,9 @@ final class ProjectileBuffNatives extends CommonNatives {
 		jassProgramVisitor.getJassNativeManager().createNative("AddUnitStateMod",
 				(arguments, globalScope, triggerScope) -> {
 					final CUnit unit = nullable(arguments, 0, ObjectJassValueVisitor.getInstance());
+					if (unit == null) {
+						return null;
+					}
 					final StateModBuff buff = arguments.get(1).visit(ObjectJassValueVisitor.getInstance());
 					unit.addStateModBuff(buff);
 					return null;
@@ -787,6 +847,9 @@ final class ProjectileBuffNatives extends CommonNatives {
 		jassProgramVisitor.getJassNativeManager().createNative("RemoveUnitStateMod",
 				(arguments, globalScope, triggerScope) -> {
 					final CUnit unit = nullable(arguments, 0, ObjectJassValueVisitor.getInstance());
+					if (unit == null) {
+						return null;
+					}
 					final StateModBuff buff = arguments.get(1).visit(ObjectJassValueVisitor.getInstance());
 					unit.removeStateModBuff(buff);
 					return null;
@@ -794,6 +857,9 @@ final class ProjectileBuffNatives extends CommonNatives {
 		jassProgramVisitor.getJassNativeManager().createNative("RecomputeStateModsOnUnit",
 				(arguments, globalScope, triggerScope) -> {
 					final CUnit unit = nullable(arguments, 0, ObjectJassValueVisitor.getInstance());
+					if (unit == null) {
+						return null;
+					}
 					final StateModBuffType whichBuffType = arguments.get(1)
 							.visit(ObjectJassValueVisitor.getInstance());
 					unit.computeUnitState(this.simulation, whichBuffType);
@@ -802,6 +868,9 @@ final class ProjectileBuffNatives extends CommonNatives {
 		jassProgramVisitor.getJassNativeManager().createNative("UpdateStateMod",
 				(arguments, globalScope, triggerScope) -> {
 					final StateModBuff buff = nullable(arguments, 0, ObjectJassValueVisitor.getInstance());
+					if (buff == null) {
+						return null;
+					}
 					final int value = arguments.get(1).visit(IntegerJassValueVisitor.getInstance()).intValue();
 					buff.setValue(value);
 					return null;

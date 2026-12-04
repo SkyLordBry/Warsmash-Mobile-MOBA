@@ -934,7 +934,7 @@
 				"condition": {
 					"type": "doesUnitHaveBuff",
 					"unit": {
-						"type": "getAbilityTargetedUnit"
+						"type": "getCastingUnit"
 					},
 					"id": {
 						"type": "getFirstBuffId"
@@ -1019,7 +1019,7 @@
 				"duration": {
 					"type": "getAbilityDuration",
 					"target": {
-						"type": "getAbilityTargetedUnit"
+						"type": "getCastingUnit"
 					}
 				},
 				"statBuffs": [{
@@ -1046,7 +1046,7 @@
 			},{
 				"type": "addBuff",
 				"target": {
-					"type": "getAbilityTargetedUnit"
+					"type": "getCastingUnit"
 				},
 				"buff": {
 					"type": "getLastCreatedBuff"

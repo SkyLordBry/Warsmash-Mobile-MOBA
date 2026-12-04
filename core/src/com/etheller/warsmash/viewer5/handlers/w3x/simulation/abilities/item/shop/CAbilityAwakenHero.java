@@ -15,6 +15,7 @@ import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.targeting
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.behaviors.CBehavior;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.orders.OrderIds;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.players.CPlayer;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.trigger.JassGameEventsWar3;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.util.AbilityActivationReceiver;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.util.AbilityTargetCheckReceiver;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.util.BooleanAbilityActivationReceiver;
@@ -69,7 +70,7 @@ public class CAbilityAwakenHero extends AbstractGenericAliasedAbility {
 		}
 		else if ((heroType.getFoodUsed() != 0)
 				&& ((player.getFoodUsed() + heroType.getFoodUsed()) > player.getFoodCapLimit())) {
-			receiver.activationCheckFailed(CommandStringErrorKeys.NOT_ENOUGH_FOOD);
+			receiver.activationCheckFailed(player.getFoodErrorKey(heroType.getFoodUsed()));
 		}
 		else {
 			receiver.useOk();
@@ -162,6 +163,10 @@ public class CAbilityAwakenHero extends AbstractGenericAliasedAbility {
 		player.setUnitFoodUsed(hero, heroType.getFoodUsed());
 		player.setUnitFoodMade(hero, heroType.getFoodMade());
 		game.heroReviveEvent(tavern, hero);
+		// Measured on 1.29: an instant revive at a tavern fires the finish events only, with the hero back and its
+		// food used.
+		hero.fireHeroReviveEvents(game, JassGameEventsWar3.EVENT_UNIT_HERO_REVIVE_FINISH,
+				JassGameEventsWar3.EVENT_PLAYER_HERO_REVIVE_FINISH);
 	}
 
 	@Override

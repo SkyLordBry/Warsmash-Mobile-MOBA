@@ -70,14 +70,27 @@ public abstract class CAbstractRangedBehavior implements CRangedBehavior {
 
 	protected abstract void resetBeforeMoving(CSimulation simulation);
 
+	/** True while the unit still stands before walking to a target out of its range. */
+	protected boolean holdsBeforeMoving(final CSimulation simulation) {
+		return false;
+	}
+
+	/** True while the unit stands before walking to a target out of its range that the walk would still go to. */
+	protected boolean holdsForLostTarget(final CSimulation simulation) {
+		return false;
+	}
+
 	@Override
 	public final CBehavior update(final CSimulation simulation) {
-		if (!checkTargetStillValid(simulation)) {
+		if (!checkTargetStillValid(simulation) && !holdsForLostTarget(simulation)) {
 			return updateOnInvalidTarget(simulation);
 		}
 		if (!isWithinRange(simulation)) {
 			if ((this.moveBehavior == null) || this.disableMove) {
 				return this.unit.pollNextOrderBehavior(simulation);
+			}
+			if (holdsBeforeMoving(simulation)) {
+				return this;
 			}
 			this.wasInRange = false;
 			cancelCastTurn(simulation);

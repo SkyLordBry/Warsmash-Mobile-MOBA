@@ -1,6 +1,7 @@
 package com.etheller.warsmash.viewer5.handlers.w3x.simulation.util;
 
 public final class ExternStringMsgTargetCheckReceiver<TARGET_TYPE> implements AbilityTargetCheckReceiver<TARGET_TYPE> {
+    /** Shared by the user interface only; simulation code makes its own receiver, as a script event can re-enter a check. */
     private static final ExternStringMsgTargetCheckReceiver<?> INSTANCE = new ExternStringMsgTargetCheckReceiver<>();
 
     public static <T> ExternStringMsgTargetCheckReceiver<T> getInstance() {

@@ -11,8 +11,8 @@ import java.util.List;
 public class CQuestLog {
 	private final List<CQuest> quests = new ArrayList<>();
 	private final List<CDefeatCondition> defeatConditions = new ArrayList<>();
-	private Runnable changeListener = () -> {
-	};
+	// Not a lambda: a saved game does not keep one, and the interface sets its own listener again.
+	private Runnable changeListener;
 
 	public void setChangeListener(final Runnable changeListener) {
 		this.changeListener = changeListener;
@@ -54,6 +54,8 @@ public class CQuestLog {
 	}
 
 	void changed() {
-		this.changeListener.run();
+		if (this.changeListener != null) {
+			this.changeListener.run();
+		}
 	}
 }

@@ -1,8 +1,11 @@
 package com.etheller.warsmash.viewer5.handlers.w3x.simulation;
 
 import java.util.ArrayList;
+import java.util.List;
 import java.util.Random;
 import java.util.Set;
+
+import com.badlogic.gdx.math.Rectangle;
 import com.etheller.warsmash.util.ArgbImage;
 import com.etheller.warsmash.viewer5.handlers.w3x.environment.PathingGrid.MovementType;
 import com.etheller.warsmash.viewer5.handlers.w3x.environment.PathingGrid;
@@ -17,6 +20,8 @@ import com.etheller.warsmash.viewer5.handlers.w3x.simulation.region.CRegionManag
  */
 final class CUnitPlacement {
 	private static final int STRUCTURE_PLACE_ATTEMPTS = 24;
+	private static final int STRUCTURE_PUSH_MIN_FROM_CENTER = 209;
+	private static final int STRUCTURE_PUSH_SPREAD = 34;
 
 	private CUnitPlacement() {
 	}
@@ -90,6 +95,23 @@ final class CUnitPlacement {
 		}
 		setPoint(self, outputX, outputY, collision, game.getRegionManager());
 		game.unitRepositioned(self);
+	}
+
+	/**
+	 * Measured (1.29): a unit that stands over others when it is paused by a script, or when it is idle and takes a
+	 * stop, hold, move or smart order, goes at once (same tick) to the first free cell of the placement spiral from
+	 * its own cell; a unit that fits stays. Units are handled in the order the calls come, each against the current
+	 * places of the rest.
+	 */
+	static void separateFromOverlapping(final CUnit self, final CSimulation game) {
+		if (self.removedFromGame || self.isDead() || self.isHidden() || self.isBuilding() || self.movement.pathingDisabled
+				|| (self.getMovementType() == MovementType.FLY)) {
+			return;
+		}
+		final float[] free = findFreePoint(self, self.getX(), self.getY(), game);
+		if ((free[0] != self.getX()) || (free[1] != self.getY())) {
+			setPointAndCheckUnstuck(self, free[0], free[1], game);
+		}
 	}
 
 	/**
@@ -233,6 +255,30 @@ final class CUnitPlacement {
 		game.unitRepositioned(self);
 	}
 
+	/**
+	 * A unit standing where a structure is started (by a builder walking to the site) is not nudged to the nearest
+	 * free cell. Measured on 1.29 (Footman and Knight under a Farm): it jumps along the axis it lies nearest to (the
+	 * vertical one when level, upwards on the centre line) to a point 209 to 242 from the structure's centre (the
+	 * same for a Farm and a Barracks, whatever its size), keeping its place across that axis plus 0 to 31. A point that
+	 * does not fit goes through the ordinary free-cell search.
+	 */
+	static void pushOutOfNewStructure(final CUnit self, final CSimulation game, final CUnit structure) {
+		final float offsetX = self.getX() - structure.getX();
+		final float offsetY = self.getY() - structure.getY();
+		final boolean alongX = Math.abs(offsetX) > Math.abs(offsetY);
+		final Random random = game.getSeededRandom();
+		final float distance = STRUCTURE_PUSH_MIN_FROM_CENTER + random.nextInt(STRUCTURE_PUSH_SPREAD);
+		final float across = random.nextInt(32);
+		if (alongX) {
+			setPointAndCheckUnstuck(self, structure.getX() + (offsetX < 0 ? -distance : distance), self.getY() + across,
+					game);
+		}
+		else {
+			setPointAndCheckUnstuck(self, self.getX() + across, structure.getY() + (offsetY < 0 ? -distance : distance),
+					game);
+		}
+	}
+
 	static void setPoint(final CUnit self, final float newX, final float newY, final CWorldCollision collision,
 			final CRegionManager regionManager) {
 		final float prevX = self.getX();
@@ -256,6 +302,15 @@ final class CUnitPlacement {
 		if (self.pendingRegionEvents == null) {
 			self.pendingRegionEvents = new ArrayList<>();
 		}
+		if (self.regionEventsLate) {
+			regionManager.queueLateUnit(self);
+		}
+		if (self.regionEventsLate && enter) {
+			// the triggers the region has now are the ones that get the event, the latest registered first
+			self.pendingRegionEvents.add(0,
+					new PendingRegionEvent(region, true, new ArrayList<>(region.getEnterTriggers())));
+			return;
+		}
 		self.pendingRegionEvents.add(new PendingRegionEvent(region, enter));
 	}
 
@@ -267,8 +322,19 @@ final class CUnitPlacement {
 		regionManager.checkRegions(
 				self.placement.collisionRectangle == null ? CWidget.tempRect.set(self.getX(), self.getY(), 0, 0) : self.placement.collisionRectangle,
 				regionCheckerImpl.reset(self, regionManager));
+		// A leave trigger may move the unit again, which swaps and clears both sets, so the leaving regions are
+		// collected before any of them is dispatched.
+		List<CRegion> left = null;
 		for (final CRegion region : self.priorContainingRegions) {
 			if (!self.containingRegions.contains(region)) {
+				if (left == null) {
+					left = new ArrayList<>();
+				}
+				left.add(region);
+			}
+		}
+		if (left != null) {
+			for (final CRegion region : left) {
 				dispatchRegionEvent(self, regionManager, region, false);
 			}
 		}
@@ -295,9 +361,11 @@ final class CUnitPlacement {
 			final float targetX = target.getX();
 			final float targetY = target.getY();
 			// Measured on 1.29: a unit attacks a destructable from up to range / 32 cells off its pathing (a footman
-			// 2 cells off a gate), one cell less than the building check allows; a zero range (a Wisp on a tree) keeps one cell.
+			// 2 cells off a gate), one cell less than the building check allows; a zero range (a Wisp on a tree) is
+			// met by the footprint touching the tree from any side, where the footprint reaches either way off the
+			// unit's own cell.
 			if ((pathingPixelMap != null) && canReachToPathing(self, range, targetDest.getPathingRotation(), pathingPixelMap,
-					targetX, targetY, Math.max(1f, (range * range) / (32f * 32f)))) {
+					targetX, targetY, Math.max(1f, (range * range) / (32f * 32f)), range <= 0f)) {
 				return true;
 			}
 		}
@@ -329,9 +397,25 @@ final class CUnitPlacement {
 				rangeInCells * rangeInCells);
 	}
 
+	/**
+	 * Measured: a worker raising a structure over a mine (an Acolyte over a Gold Mine) starts once its footprint
+	 * touches the mine's blocked cells, from any side. canReachToPathing keeps a cell more off the footprint than that.
+	 */
+	static boolean canReachToPathingTouching(final CUnit self, final float rotationForPathing,
+			final ArgbImage buildingPathingPixelMap, final float targetX, final float targetY) {
+		return canReachToPathing(self, 0, rotationForPathing, buildingPathingPixelMap, targetX, targetY, 1, true);
+	}
+
 	static boolean canReachToPathing(final CUnit self, final float range, final float rotationForPathing,
 			final ArgbImage buildingPathingPixelMap, final float targetX, final float targetY,
 			final float rangeInCellsSquare) {
+		return canReachToPathing(self, range, rotationForPathing, buildingPathingPixelMap, targetX, targetY,
+				rangeInCellsSquare, false);
+	}
+
+	private static boolean canReachToPathing(final CUnit self, final float range, final float rotationForPathing,
+			final ArgbImage buildingPathingPixelMap, final float targetX, final float targetY,
+			final float rangeInCellsSquare, final boolean touching) {
 		if (buildingPathingPixelMap == null) {
 			return canReach(self, targetX, targetY, range);
 		}
@@ -380,7 +464,7 @@ final class CUnitPlacement {
 						// a point of the footprint within the reach (a footprint cell diagonal to the building's
 						// corner cell counts as one cell off both ways)
 						final boolean near = (((dx * dx) + (dy * dy)) <= rangeInCellsSquare)
-								|| (((fx * fx) + (fy * fy)) <= (rangeInCellsSquare - 1));
+								|| (((fx * fx) + (fy * fy)) <= (touching ? rangeInCellsSquare : (rangeInCellsSquare - 1)));
 						if (near) {
 							if (((getRGBFromPixelData(self, buildingPathingPixelMap, checkX, checkY, rotation)
 									& 0xFF0000) >>> 16) > 127) {
@@ -449,8 +533,38 @@ final class CUnitPlacement {
 		setPointAndCheckUnstuck(self, structure.getX(), structure.getY(), simulation);
 	}
 
-	static boolean isInRegion(final CUnit self, final CRegion region) {
-		return self.containingRegions.contains(region);
+	/**
+	 * The unit's footprint touches the region right now. A region made after the unit last moved (a trigger action
+	 * making one for the unit that just entered a rect) is not in the unit's cached region set yet, so the cache alone
+	 * would answer false for it.
+	 */
+	static boolean isInRegion(final CUnit self, final CRegion region, final CRegionManager regionManager) {
+		if (self.containingRegions.contains(region)) {
+			return true;
+		}
+		final RegionMatchImpl match = new RegionMatchImpl(region);
+		regionManager.checkRegions(
+				self.placement.collisionRectangle == null ? new Rectangle(self.getX(), self.getY(), 0, 0)
+						: self.placement.collisionRectangle,
+				match);
+		return match.found;
+	}
+
+	private static final class RegionMatchImpl implements CRegionEnumFunction {
+		private final CRegion target;
+		private boolean found;
+
+		private RegionMatchImpl(final CRegion target) {
+			this.target = target;
+		}
+
+		@Override
+		public boolean call(final CRegion region) {
+			if (region == this.target) {
+				this.found = true;
+			}
+			return this.found;
+		}
 	}
 
 	static final class RegionCheckerImpl implements CRegionEnumFunction {

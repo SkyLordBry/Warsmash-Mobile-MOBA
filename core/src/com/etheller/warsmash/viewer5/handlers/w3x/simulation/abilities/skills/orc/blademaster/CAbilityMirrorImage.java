@@ -51,6 +51,7 @@ public class CAbilityMirrorImage extends CAbilityNoTargetSpellBase {
 	private final List<CUnit> images = new ArrayList<>();
 	private boolean casterEventPending;
 	private boolean hiding;
+	private boolean bladestormSinceCast;
 
 	public CAbilityMirrorImage(final int handleId, final War3ID alias) {
 		super(handleId, alias);
@@ -84,6 +85,7 @@ public class CAbilityMirrorImage extends CAbilityNoTargetSpellBase {
 			}
 		}
 		this.images.clear();
+		this.bladestormSinceCast = false;
 		this.spots.clear();
 		this.arrivalTicks.clear();
 		this.casterEventPending = false;
@@ -169,6 +171,30 @@ public class CAbilityMirrorImage extends CAbilityNoTargetSpellBase {
 	public void doChannelEnd(final CSimulation game, final CUnit unit, final AbilityTarget target,
 			final boolean interrupted) {
 		reveal(game, unit);
+	}
+
+	/** Whether the unit is an image of the last cast. */
+	public boolean isImage(final CUnit unit) {
+		return this.images.contains(unit);
+	}
+
+	/** The caster has whirled with Bladestorm since the last cast. */
+	public void onBladestorm() {
+		this.bladestormSinceCast = true;
+	}
+
+	public boolean isBladestormSinceCast() {
+		return this.bladestormSinceCast;
+	}
+
+	/** Whether an image of the last cast is still alive. */
+	public boolean hasLivingImages() {
+		for (final CUnit image : this.images) {
+			if (!image.isDead() && !image.isRemovedFromGame()) {
+				return true;
+			}
+		}
+		return false;
 	}
 
 	/**

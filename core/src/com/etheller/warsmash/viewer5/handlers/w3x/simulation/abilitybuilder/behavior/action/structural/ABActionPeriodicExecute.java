@@ -56,14 +56,16 @@ public class ABActionPeriodicExecute implements ABAction {
 		boolean run = true;
 		while (run && (currentTick >= (int) nextActiveTick) && (iter < HARD_LOOP_CAP)) {
 			final boolean wasChanneling = Boolean.TRUE.equals(localStore.get(ABLocalStoreKeys.CHANNELING));
-			final double step = periodSteps(this.delaySeconds.callback(game, caster, localStore, castId));
+			final float delaySeconds = this.delaySeconds.callback(game, caster, localStore, castId);
+			final boolean zeroDelay = !(delaySeconds > 0);
+			final double step = periodSteps(delaySeconds);
 			if (nextActiveTick <= 0) {
 				final boolean runInitial = (this.initialTick != null)
 						&& this.initialTick.callback(game, caster, localStore, castId);
-				if (runInitial || (step <= 0)) {
+				if (runInitial || zeroDelay) {
 					run = runPeriodicActions(game, caster, localStore, castId);
 				}
-				if (step <= 0) {
+				if (zeroDelay) {
 					nextActiveTick = currentTick + 1;
 					break;
 				}
@@ -71,7 +73,7 @@ public class ABActionPeriodicExecute implements ABAction {
 			}
 			else {
 				run = runPeriodicActions(game, caster, localStore, castId);
-				if (step <= 0) {
+				if (zeroDelay) {
 					nextActiveTick = currentTick + 1;
 					break;
 				}
@@ -111,6 +113,10 @@ public class ABActionPeriodicExecute implements ABAction {
 	 * float) counts as exactly that, so its periods neither come a step early nor drift.
 	 */
 	private static double periodSteps(final float seconds) {
+		if (!(seconds > 0)) {
+			// no delay: the actions run once in each step, not over and over in the same step
+			return 1;
+		}
 		final double steps = seconds / (double) WarsmashConstants.SIMULATION_STEP_TIME;
 		final int whole = CTimer.wholeSteps(seconds);
 		return Math.abs(steps - whole) < 1e-3 ? whole : steps;

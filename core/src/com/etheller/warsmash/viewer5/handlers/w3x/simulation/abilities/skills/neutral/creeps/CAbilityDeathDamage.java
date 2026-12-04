@@ -62,7 +62,7 @@ public class CAbilityDeathDamage extends CAbilityPassiveSpellBase {
 		final float radius = StrictMath.max(this.partialDamageRadius, this.fullDamageRadius);
 		game.getWorldCollision().enumUnitsInRange(x, y, radius, (enumUnit) -> {
 			if ((enumUnit != unit) && enumUnit.canBeTargetedBy(game, unit, false, getTargetsAllowed(),
-					BooleanAbilityTargetCheckReceiver.<CWidget>getInstance().reset())) {
+					new BooleanAbilityTargetCheckReceiver<CWidget>())) {
 				final float damage = enumUnit.canReach(x, y, this.fullDamageRadius) ? this.fullDamageAmount
 						: this.partialDamageAmount;
 				// Measured on 1.29: armor reduces the damage and heroes take 70 % (Footman, Knight, Ghoul, Farm and

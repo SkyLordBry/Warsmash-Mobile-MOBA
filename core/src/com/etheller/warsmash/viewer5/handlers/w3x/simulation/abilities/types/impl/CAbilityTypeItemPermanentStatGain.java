@@ -19,6 +19,11 @@ public class CAbilityTypeItemPermanentStatGain extends CAbilityType<CAbilityType
 	}
 
 	@Override
+	public CAbilityTypeItemStatBonusLevelData getItemStatBonus() {
+		return getLevelCount() > 0 ? getLevelData(0) : null;
+	}
+
+	@Override
 	public CAbility createAbility(final int handleId) {
 		final CAbilityTypeItemStatBonusLevelData levelData = getLevelData(0);
 		return new CAbilityItemPermanentStatGain(handleId, getCode(), getAlias(), levelData.getStrength(), levelData.getAgility(),
@@ -28,7 +33,7 @@ public class CAbilityTypeItemPermanentStatGain extends CAbilityType<CAbilityType
 	@Override
 	public void setLevel(final CSimulation game, final CUnit unit, final CLevelingAbility existingAbility, final int level) {
 
-		final CAbilityTypeLevelData levelData = getLevelData(level - 1);
+		final CAbilityTypeLevelData levelData = getLevelData(existingAbility, level - 1);
 		final CLevelingAbility heroAbility = (existingAbility);
 
 		// TODO ignores fields

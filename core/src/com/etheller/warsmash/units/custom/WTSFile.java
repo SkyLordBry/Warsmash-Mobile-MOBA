@@ -18,6 +18,7 @@ import java.util.Map;
  */
 public class WTSFile implements WTS {
 	private final InputStream source;
+	private static final String HEADER = "STRING";
 	private final Map<Integer, String> trigStrings = new Hashtable<>();
 
 	private static enum ParseState {
@@ -45,8 +46,9 @@ public class WTSFile implements WTS {
 		while (currentLine != null) {
 			switch (state) {
 			case NEXT_TRIGSTR:
-				if (currentLine.startsWith("STRING ")) {
-					id = Integer.parseInt(currentLine.substring(7));
+				final int key = headerKey(currentLine);
+				if (key >= 0) {
+					id = key;
 					state = ParseState.START_OF_DATA;
 				}
 				break;
@@ -59,7 +61,8 @@ public class WTSFile implements WTS {
 
 			case END_OF_DATA:
 				if (currentLine.startsWith("}")) {
-					this.trigStrings.put(id, data.toString());
+					// the first entry of a key stays, as in the game
+					this.trigStrings.putIfAbsent(id, data.toString());
 					data.setLength(0);
 					state = ParseState.NEXT_TRIGSTR;
 				}
@@ -74,6 +77,41 @@ public class WTSFile implements WTS {
 			currentLine = sourceReader.readLine();
 		}
 		sourceReader.close();
+	}
+
+	/**
+	 * The key of a header line, or -1 when the line is none. Like the game: "STRING" anywhere on the line (files whose
+	 * byte order mark was encoded twice have it after those bytes), then a space or tab, then the first digits after
+	 * it, whatever comes before or after them ("STRING x22y33" is 22, "STRING -190" is 190).
+	 */
+	static int headerKey(final String line) {
+		int at = line.indexOf(HEADER);
+		while (at != -1) {
+			int i = at + HEADER.length();
+			if ((i < line.length()) && ((line.charAt(i) == ' ') || (line.charAt(i) == '\t'))) {
+				while ((i < line.length()) && !isDigit(line.charAt(i))) {
+					i++;
+				}
+				if (i == line.length()) {
+					return -1;
+				}
+				long key = 0;
+				while ((i < line.length()) && isDigit(line.charAt(i))) {
+					key = (key * 10) + (line.charAt(i) - '0');
+					if (key > Integer.MAX_VALUE) {
+						return -1;
+					}
+					i++;
+				}
+				return (int) key;
+			}
+			at = line.indexOf(HEADER, at + 1);
+		}
+		return -1;
+	}
+
+	private static boolean isDigit(final char c) {
+		return (c >= '0') && (c <= '9');
 	}
 
 	public WTSFile(final InputStream inputStream) throws IOException {

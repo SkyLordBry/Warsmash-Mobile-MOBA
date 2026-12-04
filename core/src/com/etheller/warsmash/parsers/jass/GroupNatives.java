@@ -3,15 +3,12 @@ package com.etheller.warsmash.parsers.jass;
 import com.badlogic.gdx.math.Rectangle;
 import com.etheller.interpreter.ast.debug.JassException;
 import com.etheller.interpreter.ast.function.JassFunction;
-import com.etheller.interpreter.ast.scope.GlobalScope;
-import com.etheller.interpreter.ast.scope.TriggerExecutionScope;
 import com.etheller.interpreter.ast.scope.trigger.TriggerBooleanExpression;
 import com.etheller.interpreter.ast.value.BooleanJassValue;
 import com.etheller.interpreter.ast.value.CodeJassValue;
 import com.etheller.interpreter.ast.value.HandleJassType;
 import com.etheller.interpreter.ast.value.HandleJassValue;
 import com.etheller.interpreter.ast.value.IntegerJassValue;
-import com.etheller.interpreter.ast.value.JassValue;
 import com.etheller.interpreter.ast.value.visitor.BooleanJassValueVisitor;
 import com.etheller.interpreter.ast.value.visitor.CodeJassValueVisitor;
 import com.etheller.interpreter.ast.value.visitor.IntegerJassValueVisitor;
@@ -54,8 +51,8 @@ final class GroupNatives extends CommonNatives {
 						new UnitGroup(this.simulation.getHandleIdAllocator().createHandleId())));
 		jassProgramVisitor.getJassNativeManager().createNative("DestroyGroup",
 				(arguments, globalScope, triggerScope) -> {
-					final List<CUnit> group = arguments.get(0)
-							.visit(ObjectJassValueVisitor.<List<CUnit>>getInstance());
+					final List<CUnit> group = nullable(arguments, 0,
+							ObjectJassValueVisitor.<List<CUnit>>getInstance());
 					release(group);
 					return null;
 				});
@@ -73,15 +70,20 @@ final class GroupNatives extends CommonNatives {
 				});
 		jassProgramVisitor.getJassNativeManager().createNative("GroupRemoveUnit",
 				(arguments, globalScope, triggerScope) -> {
-					final List<CUnit> group = arguments.get(0)
-							.visit(ObjectJassValueVisitor.<List<CUnit>>getInstance());
-					final CUnit whichUnit = arguments.get(1).visit(ObjectJassValueVisitor.<CUnit>getInstance());
-					group.remove(whichUnit);
+					final List<CUnit> group = nullable(arguments, 0,
+							ObjectJassValueVisitor.<List<CUnit>>getInstance());
+					final CUnit whichUnit = nullable(arguments, 1, ObjectJassValueVisitor.<CUnit>getInstance());
+					if (group != null) {
+						group.remove(whichUnit);
+					}
 					return null;
 				});
 		final JassFunction groupAddGroupFast = (arguments, globalScope, triggerScope) -> {
-			final List<CUnit> group = arguments.get(0).visit(ObjectJassValueVisitor.<List<CUnit>>getInstance());
-			final List<CUnit> addGroup = arguments.get(1).visit(ObjectJassValueVisitor.<List<CUnit>>getInstance());
+			final List<CUnit> group = nullable(arguments, 0, ObjectJassValueVisitor.<List<CUnit>>getInstance());
+			final List<CUnit> addGroup = nullable(arguments, 1, ObjectJassValueVisitor.<List<CUnit>>getInstance());
+			if ((group == null) || (addGroup == null)) {
+				return null;
+			}
 			// TODO: this is not fast. This is slow. use HashSet<Unit> to be fast.
 			for (final CUnit unit : addGroup) {
 				if (!group.contains(unit)) {
@@ -93,9 +95,12 @@ final class GroupNatives extends CommonNatives {
 		jassProgramVisitor.getJassNativeManager().createNative("BlzGroupAddGroupFast", groupAddGroupFast);
 		jassProgramVisitor.getJassNativeManager().createNative("GroupAddGroupFast", groupAddGroupFast);
 		final JassFunction groupRemoveGroupFast = (arguments, globalScope, triggerScope) -> {
-			final List<CUnit> group = arguments.get(0).visit(ObjectJassValueVisitor.<List<CUnit>>getInstance());
-			final List<CUnit> removeGroup = arguments.get(1)
-					.visit(ObjectJassValueVisitor.<List<CUnit>>getInstance());
+			final List<CUnit> group = nullable(arguments, 0, ObjectJassValueVisitor.<List<CUnit>>getInstance());
+			final List<CUnit> removeGroup = nullable(arguments, 1,
+					ObjectJassValueVisitor.<List<CUnit>>getInstance());
+			if ((group == null) || (removeGroup == null)) {
+				return null;
+			}
 			group.removeAll(removeGroup);
 			return null;
 		};
@@ -103,20 +108,26 @@ final class GroupNatives extends CommonNatives {
 		jassProgramVisitor.getJassNativeManager().createNative("GroupRemoveGroupFast", groupRemoveGroupFast);
 		jassProgramVisitor.getJassNativeManager().createNative("GroupClear",
 				(arguments, globalScope, triggerScope) -> {
-					final List<CUnit> group = arguments.get(0)
-							.visit(ObjectJassValueVisitor.<List<CUnit>>getInstance());
+					final List<CUnit> group = nullable(arguments, 0,
+							ObjectJassValueVisitor.<List<CUnit>>getInstance());
+					if (group == null) {
+						return null;
+					}
 					group.clear();
 					return null;
 				});
 		final JassFunction groupGetSize = (arguments, globalScope, triggerScope) -> {
-			final List<CUnit> group = arguments.get(0).visit(ObjectJassValueVisitor.<List<CUnit>>getInstance());
-			return IntegerJassValue.of(group.size());
+			final List<CUnit> group = nullable(arguments, 0, ObjectJassValueVisitor.<List<CUnit>>getInstance());
+			return IntegerJassValue.of((group == null) ? 0 : group.size());
 		};
 		jassProgramVisitor.getJassNativeManager().createNative("BlzGroupGetSize", groupGetSize);
 		jassProgramVisitor.getJassNativeManager().createNative("GroupGetSize", groupGetSize);
 		final JassFunction groupGetUnitAt = (arguments, globalScope, triggerScope) -> {
-			final List<CUnit> group = arguments.get(0).visit(ObjectJassValueVisitor.<List<CUnit>>getInstance());
+			final List<CUnit> group = nullable(arguments, 0, ObjectJassValueVisitor.<List<CUnit>>getInstance());
 			final int index = arguments.get(1).visit(IntegerJassValueVisitor.getInstance());
+			if ((group == null) || (index < 0) || (index >= group.size())) {
+				return unitType.getNullValue();
+			}
 			return new HandleJassValue(unitType, group.get(index));
 		};
 		jassProgramVisitor.getJassNativeManager().createNative("BlzGroupUnitAt", groupGetUnitAt);
@@ -162,8 +173,11 @@ final class GroupNatives extends CommonNatives {
 
 		jassProgramVisitor.getJassNativeManager().createNative("GroupEnumUnitsOfType",
 				(arguments, globalScope, triggerScope) -> {
-					final List<CUnit> group = arguments.get(0)
-							.visit(ObjectJassValueVisitor.<List<CUnit>>getInstance());
+					final List<CUnit> group = nullable(arguments, 0,
+							ObjectJassValueVisitor.<List<CUnit>>getInstance());
+					if (group == null) {
+						return null;
+					}
 					// As in the original, every enumeration replaces the contents of the group.
 					group.clear();
 					final String unitname = arguments.get(1).visit(StringJassValueVisitor.getInstance());
@@ -181,8 +195,11 @@ final class GroupNatives extends CommonNatives {
 				});
 		jassProgramVisitor.getJassNativeManager().createNative("GroupEnumUnitsOfPlayer",
 				(arguments, globalScope, triggerScope) -> {
-					final List<CUnit> group = arguments.get(0)
-							.visit(ObjectJassValueVisitor.<List<CUnit>>getInstance());
+					final List<CUnit> group = nullable(arguments, 0,
+							ObjectJassValueVisitor.<List<CUnit>>getInstance());
+					if (group == null) {
+						return null;
+					}
 					group.clear();
 					final CPlayerJass player = arguments.get(1)
 							.visit(ObjectJassValueVisitor.<CPlayerJass>getInstance());
@@ -203,11 +220,17 @@ final class GroupNatives extends CommonNatives {
 				});
 		jassProgramVisitor.getJassNativeManager().createNative("GroupEnumUnitsSelected",
 				(arguments, globalScope, triggerScope) -> {
-					final List<CUnit> group = arguments.get(0)
-							.visit(ObjectJassValueVisitor.<List<CUnit>>getInstance());
+					final List<CUnit> group = nullable(arguments, 0,
+							ObjectJassValueVisitor.<List<CUnit>>getInstance());
+					if (group == null) {
+						return null;
+					}
 					group.clear();
 					final CPlayerJass player = arguments.get(1)
 							.visit(ObjectJassValueVisitor.<CPlayerJass>getInstance());
+					if (player == null) {
+						return null;
+					}
 					final TriggerBooleanExpression filter = nullable(arguments, 2,
 							ObjectJassValueVisitor.<TriggerBooleanExpression>getInstance());
 					final List<CUnit> selected = new ArrayList<>(
@@ -222,8 +245,11 @@ final class GroupNatives extends CommonNatives {
 				});
 		jassProgramVisitor.getJassNativeManager().createNative("GroupEnumUnitsOfTypeCounted",
 				(arguments, globalScope, triggerScope) -> {
-					final List<CUnit> group = arguments.get(0)
-							.visit(ObjectJassValueVisitor.<List<CUnit>>getInstance());
+					final List<CUnit> group = nullable(arguments, 0,
+							ObjectJassValueVisitor.<List<CUnit>>getInstance());
+					if (group == null) {
+						return null;
+					}
 					group.clear();
 					final String unitname = arguments.get(1).visit(StringJassValueVisitor.getInstance());
 					final TriggerBooleanExpression filter = nullable(arguments, 2,
@@ -246,8 +272,11 @@ final class GroupNatives extends CommonNatives {
 				});
 		jassProgramVisitor.getJassNativeManager().createNative("GroupEnumUnitsInRect",
 				(arguments, globalScope, triggerScope) -> {
-					final List<CUnit> group = arguments.get(0)
-							.visit(ObjectJassValueVisitor.<List<CUnit>>getInstance());
+					final List<CUnit> group = nullable(arguments, 0,
+							ObjectJassValueVisitor.<List<CUnit>>getInstance());
+					if (group == null) {
+						return null;
+					}
 					group.clear();
 					final Rectangle rect = nullable(arguments, 1, ObjectJassValueVisitor.<Rectangle>getInstance());
 					if (rect != null) {
@@ -267,8 +296,11 @@ final class GroupNatives extends CommonNatives {
 				});
 		jassProgramVisitor.getJassNativeManager().createNative("GroupEnumUnitsInRectCounted",
 				(arguments, globalScope, triggerScope) -> {
-					final List<CUnit> group = arguments.get(0)
-							.visit(ObjectJassValueVisitor.<List<CUnit>>getInstance());
+					final List<CUnit> group = nullable(arguments, 0,
+							ObjectJassValueVisitor.<List<CUnit>>getInstance());
+					if (group == null) {
+						return null;
+					}
 					group.clear();
 					final Rectangle rect = arguments.get(1).visit(ObjectJassValueVisitor.<Rectangle>getInstance());
 					final TriggerBooleanExpression filter = nullable(arguments, 2,
@@ -296,8 +328,11 @@ final class GroupNatives extends CommonNatives {
 				});
 		jassProgramVisitor.getJassNativeManager().createNative("GroupEnumUnitsInRange",
 				(arguments, globalScope, triggerScope) -> {
-					final List<CUnit> group = arguments.get(0)
-							.visit(ObjectJassValueVisitor.<List<CUnit>>getInstance());
+					final List<CUnit> group = nullable(arguments, 0,
+							ObjectJassValueVisitor.<List<CUnit>>getInstance());
+					if (group == null) {
+						return null;
+					}
 					group.clear();
 					final float x = arguments.get(1).visit(RealJassValueVisitor.getInstance()).floatValue();
 					final float y = arguments.get(2).visit(RealJassValueVisitor.getInstance()).floatValue();
@@ -319,11 +354,17 @@ final class GroupNatives extends CommonNatives {
 				});
 		jassProgramVisitor.getJassNativeManager().createNative("GroupEnumUnitsInRangeOfLoc",
 				(arguments, globalScope, triggerScope) -> {
-					final List<CUnit> group = arguments.get(0)
-							.visit(ObjectJassValueVisitor.<List<CUnit>>getInstance());
+					final List<CUnit> group = nullable(arguments, 0,
+							ObjectJassValueVisitor.<List<CUnit>>getInstance());
+					if (group == null) {
+						return null;
+					}
 					group.clear();
 					final AbilityPointTarget whichLocation = arguments.get(1)
 							.visit(ObjectJassValueVisitor.<AbilityPointTarget>getInstance());
+					if (whichLocation == null) {
+						return null;
+					}
 					final float x = whichLocation.x;
 					final float y = whichLocation.y;
 					final float radius = arguments.get(2).visit(RealJassValueVisitor.getInstance()).floatValue();
@@ -344,8 +385,11 @@ final class GroupNatives extends CommonNatives {
 				});
 		jassProgramVisitor.getJassNativeManager().createNative("GroupEnumUnitsInRangeCounted",
 				(arguments, globalScope, triggerScope) -> {
-					final List<CUnit> group = arguments.get(0)
-							.visit(ObjectJassValueVisitor.<List<CUnit>>getInstance());
+					final List<CUnit> group = nullable(arguments, 0,
+							ObjectJassValueVisitor.<List<CUnit>>getInstance());
+					if (group == null) {
+						return null;
+					}
 					group.clear();
 					final float x = arguments.get(1).visit(RealJassValueVisitor.getInstance()).floatValue();
 					final float y = arguments.get(2).visit(RealJassValueVisitor.getInstance()).floatValue();
@@ -376,11 +420,17 @@ final class GroupNatives extends CommonNatives {
 				});
 		jassProgramVisitor.getJassNativeManager().createNative("GroupEnumUnitsInRangeOfLocCounted",
 				(arguments, globalScope, triggerScope) -> {
-					final List<CUnit> group = arguments.get(0)
-							.visit(ObjectJassValueVisitor.<List<CUnit>>getInstance());
+					final List<CUnit> group = nullable(arguments, 0,
+							ObjectJassValueVisitor.<List<CUnit>>getInstance());
+					if (group == null) {
+						return null;
+					}
 					group.clear();
 					final AbilityPointTarget whichLocation = arguments.get(1)
 							.visit(ObjectJassValueVisitor.<AbilityPointTarget>getInstance());
+					if (whichLocation == null) {
+						return null;
+					}
 					final float x = whichLocation.x;
 					final float y = whichLocation.y;
 					final float radius = arguments.get(2).visit(RealJassValueVisitor.getInstance()).floatValue();
@@ -429,9 +479,9 @@ final class GroupNatives extends CommonNatives {
 				});
 		jassProgramVisitor.getJassNativeManager().createNative("FirstOfGroup",
 				(arguments, globalScope, triggerScope) -> {
-					final List<CUnit> group = arguments.get(0)
-							.visit(ObjectJassValueVisitor.<List<CUnit>>getInstance());
-					if (group.isEmpty()) {
+					final List<CUnit> group = nullable(arguments, 0,
+							ObjectJassValueVisitor.<List<CUnit>>getInstance());
+					if ((group == null) || group.isEmpty()) {
 						return unitType.getNullValue();
 					}
 					return new HandleJassValue(unitType, group.get(0));
@@ -440,7 +490,13 @@ final class GroupNatives extends CommonNatives {
 		jassProgramVisitor.getJassNativeManager().createNative("GroupEnumUnitsInRangeOfUnit",
 				(arguments, globalScope, triggerScope) -> {
 					final List<CUnit> group = nullable(arguments, 0, ObjectJassValueVisitor.getInstance());
+					if (group == null) {
+						return null;
+					}
 					final CUnit whichUnit = arguments.get(1).visit(ObjectJassValueVisitor.getInstance());
+					if (whichUnit == null) {
+						return null;
+					}
 					final float x = whichUnit.getX();
 					final float y = whichUnit.getY();
 					final float radius = arguments.get(2).visit(RealJassValueVisitor.getInstance()).floatValue();
@@ -462,7 +518,13 @@ final class GroupNatives extends CommonNatives {
 		jassProgramVisitor.getJassNativeManager().createNative("GroupEnumUnitsInRangeOfUnitCounted",
 				(arguments, globalScope, triggerScope) -> {
 					final List<CUnit> group = nullable(arguments, 0, ObjectJassValueVisitor.getInstance());
+					if (group == null) {
+						return null;
+					}
 					final CUnit whichUnit = arguments.get(1).visit(ObjectJassValueVisitor.getInstance());
+					if (whichUnit == null) {
+						return null;
+					}
 					final float x = whichUnit.getX();
 					final float y = whichUnit.getY();
 					final float radius = arguments.get(2).visit(RealJassValueVisitor.getInstance()).floatValue();

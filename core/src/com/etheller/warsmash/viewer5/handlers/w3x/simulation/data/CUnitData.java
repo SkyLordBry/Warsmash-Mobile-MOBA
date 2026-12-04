@@ -8,6 +8,7 @@ import java.util.EnumMap;
 import java.util.EnumSet;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.Iterator;
 import java.util.List;
 import java.util.Map;
 import java.util.Random;
@@ -17,8 +18,10 @@ import com.etheller.warsmash.units.GameObject;
 import com.etheller.warsmash.units.ObjectData;
 import com.etheller.warsmash.util.ArgbImage;
 import com.etheller.warsmash.util.Log;
+import com.etheller.warsmash.util.SafeParse;
 import com.etheller.warsmash.util.War3ID;
 import com.etheller.warsmash.util.WarsmashConstants;
+import com.etheller.warsmash.viewer5.handlers.w3x.save.SavedTransient;
 import com.etheller.warsmash.viewer5.handlers.w3x.AnimationTokens.SecondaryTag;
 import com.etheller.warsmash.viewer5.handlers.w3x.SequenceUtils;
 import com.etheller.warsmash.viewer5.handlers.w3x.environment.PathingGrid;
@@ -222,6 +225,7 @@ public class CUnitData {
 
 	private static final String CAN_FLEE = "canFlee"; // replaced from 'ufle'
 	private static final String CAN_SLEEP = "canSleep";
+	private static final String HIDE_ON_MINIMAP = "hideOnMinimap"; // replaced from 'uhom'
 	private static final String STOCK_MAX = "stockMax"; // replaced from 'usma'
 	private static final String STOCK_REPLENISH_INTERVAL = "stockRegen"; // replaced from 'usrg'
 	private static final String STOCK_START_DELAY = "stockStart"; // replaced from 'usst'
@@ -254,10 +258,14 @@ public class CUnitData {
 	private final ObjectData unitData;
 	private final Map<War3ID, CUnitType> unitIdToUnitType = new HashMap<>();
 	private final Map<War3ID, CUnitType> unitIdToUnitTypeLightweight = new HashMap<>();
+	private final Map<War3ID, int[]> unitIdToStockData = new HashMap<>();
 	private final Map<String, War3ID> jassLegacyNameToUnitId = new HashMap<>();
+	private final Set<String> jassLegacyNameMisses = new HashSet<>();
 	private final Map<War3ID, List<War3ID>> unitIdToTechEquivalents = new HashMap<>();
 	private Map<War3ID, List<War3ID>> unitIdToUpgradedFrom;
 	private int lightweightScannedKeyCount = -1;
+	@SavedTransient
+	private transient Iterator<String> lightweightScan;
 	private final CAbilityData abilityData;
 	private final CUpgradeData upgradeData;
 	private CItemData itemData;
@@ -337,12 +345,8 @@ public class CUnitData {
 		}
 	}
 
-	public void addDefaultAbilitiesToUnit(final CSimulation simulation, final HandleIdAllocator handleIdAllocator,
-			final CUnitType unitTypeInstance, final boolean resetMana, final int manaInitial, final int speed,
-			final CUnit unit) {
-		if (speed > 0) {
-			unit.add(simulation, new CAbilityMove(handleIdAllocator.createId()));
-		}
+	/** Every unit owns copies of its type's attacks, because upgrades and scripts change them per unit. */
+	private static void giveUnitItsOwnAttacks(final CUnit unit, final CUnitType unitTypeInstance) {
 		final List<CUnitAttack> unitSpecificAttacks = new ArrayList<>();
 		for (final CUnitAttack attack : unitTypeInstance.getAttacks()) {
 			unitSpecificAttacks.add(attack.copy());
@@ -350,6 +354,15 @@ public class CUnitData {
 		unit.setUnitSpecificAttacks(unitSpecificAttacks);
 		unit.setUnitSpecificCurrentAttacks(
 				getEnabledAttacks(unitSpecificAttacks, unitTypeInstance.getAttacksEnabled()));
+	}
+
+	public void addDefaultAbilitiesToUnit(final CSimulation simulation, final HandleIdAllocator handleIdAllocator,
+			final CUnitType unitTypeInstance, final boolean resetMana, final int manaInitial, final int speed,
+			final CUnit unit) {
+		if (speed > 0) {
+			unit.add(simulation, new CAbilityMove(handleIdAllocator.createId()));
+		}
+		giveUnitItsOwnAttacks(unit, unitTypeInstance);
 		if (!unit.getCurrentAttacks().isEmpty()) {
 			unit.add(simulation, new CAbilityAttack(handleIdAllocator.createId()));
 		}
@@ -454,13 +467,7 @@ public class CUnitData {
 		if ((speed <= 0) && (preMove != null)) {
 			unit.remove(simulation, preMove);
 		}
-		final List<CUnitAttack> unitSpecificAttacks = new ArrayList<>();
-		for (final CUnitAttack attack : unitTypeInstance.getAttacks()) {
-			unitSpecificAttacks.add(attack.copy());
-		}
-		unit.setUnitSpecificAttacks(unitSpecificAttacks);
-		unit.setUnitSpecificCurrentAttacks(
-				getEnabledAttacks(unitSpecificAttacks, unitTypeInstance.getAttacksEnabled()));
+		giveUnitItsOwnAttacks(unit, unitTypeInstance);
 		final CAbilityAttack preAttack = unit.getFirstAbilityOfType(CAbilityAttack.class);
 		if (!unit.getCurrentAttacks().isEmpty() && (preAttack == null)) {
 			unit.add(simulation, new CAbilityAttack(handleIdAllocator.createId()));
@@ -795,8 +802,9 @@ public class CUnitData {
 				goldBountyAwardedSides, lumberBountyAwardedBase, lumberBountyAwardedDice, lumberBountyAwardedSides,
 				neutralBuildingShowMinimapIcon, tilesets, special);
 		unitTypeInstance.setCanSleep(unitType.getFieldAsBoolean(CAN_SLEEP, 0));
+		unitTypeInstance.setHideOnMinimap(hideOnMinimap(unitType));
 		unitTypeInstance.setOrientationInterpolation(unitType.getFieldAsInteger(ORIENTATION_INTERPOLATION, 0));
-		unitTypeInstance.setStock(unitType.getFieldAsInteger(STOCK_MAX, 0),
+		unitTypeInstance.setStock(stockMaxOf(unitType),
 				unitType.getFieldAsInteger(STOCK_REPLENISH_INTERVAL, 0),
 				unitType.getFieldAsInteger(STOCK_START_DELAY, 0), unitType.getFieldAsInteger(STOCK_INITIAL, 0));
 		applyTechEquivalents(unitTypeInstance);
@@ -860,31 +868,11 @@ public class CUnitData {
 			if (!item.isEmpty() && (item.length() == 4)) {
 				int level;
 				if (i < requirementsLevelsString.size()) {
-					if (requirementsLevelsString.get(i).isEmpty()) {
-						level = 1;
-					}
-					else {
-						try {
-							level = Integer.parseInt(requirementsLevelsString.get(i));
-						}
-						catch (final NumberFormatException exc) {
-							level = 1;
-						}
-					}
+					level = SafeParse.parseInt(requirementsLevelsString.get(i), 1);
 				}
 				else if (requirementsLevelsString.size() > 0) {
 					final String requirementLevel = requirementsLevelsString.get(requirementsLevelsString.size() - 1);
-					if (requirementLevel.isEmpty()) {
-						level = 1;
-					}
-					else {
-						try {
-							level = Integer.parseInt(requirementLevel);
-						}
-						catch (final NumberFormatException exc) {
-							level = 1;
-						}
-					}
+					level = SafeParse.parseInt(requirementLevel, 1);
 				}
 				else {
 					level = 1;
@@ -997,7 +985,7 @@ public class CUnitData {
 		final String weaponSound = unitType.getFieldAsString(keys.weaponSound, 0);
 		final String weaponTypeName = unitType.getFieldAsString(keys.weaponType, 0);
 		CWeaponType weaponType = CWeaponType.NONE;
-		if (!"_".equals(weaponTypeName)) {
+		if (!"_".equals(weaponTypeName) && !weaponTypeName.isEmpty()) {
 			weaponType = CWeaponType.parseWeaponType(weaponTypeName);
 		}
 		if ((fallbackKeys != null) && !previousAttacks.isEmpty()) {
@@ -1077,10 +1065,6 @@ public class CUnitData {
 		return attack;
 	}
 
-	public float getPropulsionWindow(final War3ID unitTypeId) {
-		return this.unitData.get(unitTypeId.asStringValue()).getFieldAsFloat(PROPULSION_WINDOW, 0);
-	}
-
 	public int getFormationRank(final War3ID unitTypeId) {
 		final GameObject unitType = this.unitData.get(unitTypeId.asStringValue());
 		return unitType == null ? 0 : unitType.getFieldAsInteger("formation", 0);
@@ -1132,38 +1116,6 @@ public class CUnitData {
 
 	public int getDefense(final War3ID unitTypeId) {
 		return this.unitData.get(unitTypeId.asStringValue()).getFieldAsInteger(DEFENSE, 0);
-	}
-
-	public int getA1ProjectileSpeed(final War3ID unitTypeId) {
-		return this.unitData.get(unitTypeId.asStringValue()).getFieldAsInteger(ATTACK1_PROJECTILE_SPEED, 0);
-	}
-
-	public float getA1ProjectileArc(final War3ID unitTypeId) {
-		return this.unitData.get(unitTypeId.asStringValue()).getFieldAsFloat(ATTACK1_PROJECTILE_ARC, 0);
-	}
-
-	public int getA2ProjectileSpeed(final War3ID unitTypeId) {
-		return this.unitData.get(unitTypeId.asStringValue()).getFieldAsInteger(ATTACK2_PROJECTILE_SPEED, 0);
-	}
-
-	public float getA2ProjectileArc(final War3ID unitTypeId) {
-		return this.unitData.get(unitTypeId.asStringValue()).getFieldAsFloat(ATTACK2_PROJECTILE_ARC, 0);
-	}
-
-	public String getA1MissileArt(final War3ID unitTypeId) {
-		return this.unitData.get(unitTypeId.asStringValue()).getFieldAsString(ATTACK1_MISSILE_ART, 0);
-	}
-
-	public String getA2MissileArt(final War3ID unitTypeId) {
-		return this.unitData.get(unitTypeId.asStringValue()).getFieldAsString(ATTACK2_MISSILE_ART, 0);
-	}
-
-	public float getA1Cooldown(final War3ID unitTypeId) {
-		return this.unitData.get(unitTypeId.asStringValue()).getFieldAsFloat(ATTACK1_COOLDOWN, 0);
-	}
-
-	public float getA2Cooldown(final War3ID unitTypeId) {
-		return this.unitData.get(unitTypeId.asStringValue()).getFieldAsFloat(ATTACK2_COOLDOWN, 0);
 	}
 
 	public float getProjectileLaunchX(final War3ID unitTypeId) {
@@ -1234,9 +1186,42 @@ public class CUnitData {
 		return getUnitTypeInstance(rawcode, buildingPathingPixelMap, unitType);
 	}
 
+	/**
+	 * The stock a shop starts a sold unit type with, {maximum, replenish interval, start delay, initial}, read from
+	 * the data without making the whole unit type: a shop only needs these when it is made, and the type is made when
+	 * something else asks for it. Null for a type the game does not have.
+	 */
+	/** Measured on 1.29: a sold unit whose data leaves the maximum stock blank has a stock of one. */
+	private static int stockMaxOf(final GameObject unitType) {
+		return Math.max(1, unitType.getFieldAsInteger(STOCK_MAX, 0));
+	}
+
+	public int[] getStockData(final War3ID rawcode) {
+		final CUnitType made = this.unitIdToUnitType.get(rawcode);
+		if (made != null) {
+			return new int[] { made.getStockMax(), made.getStockReplenishInterval(), made.getStockStartDelay(),
+					made.getStockInitial() };
+		}
+		int[] stock = this.unitIdToStockData.get(rawcode);
+		if (stock == null) {
+			final GameObject unitType = this.unitData.get(rawcode.asStringValue());
+			if ((unitType == null) || WarsmashConstants.isOutOfMapVersion(unitType, this.mapGameVersion)) {
+				return null;
+			}
+			stock = new int[] { stockMaxOf(unitType),
+					unitType.getFieldAsInteger(STOCK_REPLENISH_INTERVAL, 0),
+					unitType.getFieldAsInteger(STOCK_START_DELAY, 0), unitType.getFieldAsInteger(STOCK_INITIAL, 0) };
+			this.unitIdToStockData.put(rawcode, stock);
+		}
+		return stock.clone();
+	}
+
 	public CUnitType getUnitTypeByJassLegacyName(final String jassLegacyName) {
 		final War3ID typeId = this.jassLegacyNameToUnitId.get(jassLegacyName);
 		if (typeId == null) {
+			if (this.jassLegacyNameMisses.contains(jassLegacyName)) {
+				return null;
+			}
 			// VERY inefficient, but this is a crazy system anyway, they should not be using
 			// this!
 			Log.warn(
@@ -1251,9 +1236,22 @@ public class CUnitData {
 					return getUnitType(foundTypeId);
 				}
 			}
+			this.jassLegacyNameMisses.add(jassLegacyName);
 			return null;
 		}
 		return getUnitType(typeId);
+	}
+
+	/**
+	 * Object editor changes and a map's own UnitUI.slk land in the UnitUI table, while the Reforged data also lists the
+	 * field in UnitSkin.txt, which a plain lookup finds first and so hid every map's setting.
+	 */
+	private static boolean hideOnMinimap(final GameObject unitType) {
+		final String unitUi = unitType.getFieldOfTable("UnitUI", HIDE_ON_MINIMAP);
+		if ((unitUi != null) && !unitUi.isEmpty()) {
+			return SafeParse.parseInt(unitUi.trim(), 0) != 0;
+		}
+		return unitType.getFieldAsBoolean(HIDE_ON_MINIMAP, 0);
 	}
 
 	private CUnitType getUnitTypeInstanceLightweight(final War3ID typeId, final GameObject unitType) {
@@ -1307,6 +1305,34 @@ public class CUnitData {
 			}
 		}
 		return choices.isEmpty() ? null : choices.get(random.nextInt(choices.size()));
+	}
+
+	/**
+	 * {@link #getAllUnitTypesLightweight()} for the types it has not made yet, a slice of time at a time, so that the
+	 * loading screen keeps being drawn; the types are made in the same order.
+	 *
+	 * @return whether every type is made
+	 */
+	public boolean scanUnitTypesLightweightFor(final long nanos) {
+		final Set<String> keys = this.unitData.keySet();
+		if ((this.lightweightScannedKeyCount == keys.size()) || (this.unitIdToUnitTypeLightweight.size() >= keys.size())) {
+			this.lightweightScan = null;
+			this.lightweightScannedKeyCount = keys.size();
+			return true;
+		}
+		if (this.lightweightScan == null) {
+			this.lightweightScan = keys.iterator();
+		}
+		final long end = System.nanoTime() + nanos;
+		while (this.lightweightScan.hasNext()) {
+			getUnitTypeLightweight(War3ID.fromString(this.lightweightScan.next()));
+			if (System.nanoTime() >= end) {
+				return false;
+			}
+		}
+		this.lightweightScan = null;
+		this.lightweightScannedKeyCount = keys.size();
+		return true;
 	}
 
 	public Collection<CUnitType> getAllUnitTypesLightweight() {

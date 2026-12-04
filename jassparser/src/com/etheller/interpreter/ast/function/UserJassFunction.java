@@ -15,7 +15,7 @@ import com.etheller.interpreter.ast.value.JassType;
  */
 public final class UserJassFunction {
 	private final EnumSet<JassQualifier> qualifiers;
-	private final List<JassStatement> statements;
+	private List<JassStatement> statements;
 	private final List<JassParameter> parameters;
 	private final JassType returnType;
 
@@ -35,10 +35,9 @@ public final class UserJassFunction {
 		return this.statements;
 	}
 
-	public void clearStatements() {
-		if (this.statements != null) {
-			this.statements.clear();
-		}
+	/** The statements are only read to make the instructions, which run in their place; the tree is not kept. */
+	public void releaseStatements() {
+		this.statements = null;
 	}
 
 	public List<JassParameter> getParameters() {

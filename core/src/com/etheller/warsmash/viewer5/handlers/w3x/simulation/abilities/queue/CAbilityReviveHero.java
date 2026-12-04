@@ -44,7 +44,7 @@ public final class CAbilityReviveHero extends AbstractCAbility {
 							receiver.useOk();
 						}
 						else {
-							receiver.activationCheckFailed(CommandStringErrorKeys.NOT_ENOUGH_FOOD);
+							receiver.activationCheckFailed(player.getFoodErrorKey(deadHero.getUnitType().getFoodUsed()));
 						}
 					}
 					else {

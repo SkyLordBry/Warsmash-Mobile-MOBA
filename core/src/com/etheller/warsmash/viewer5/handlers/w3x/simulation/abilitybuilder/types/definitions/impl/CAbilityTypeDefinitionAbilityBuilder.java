@@ -34,7 +34,9 @@ public class CAbilityTypeDefinitionAbilityBuilder
 			for (int level = 1; level <= levels; level++) {
 				levelData.add(createLevelData(abilityEditorData, level));
 			}
-			return innerCreateAbilityType(alias, abilityEditorData, levelData);
+			final CAbilityType<?> abilityType = innerCreateAbilityType(alias, abilityEditorData, levelData);
+			attachLevelDataSource(abilityType, abilityEditorData);
+			return abilityType;
 		} else {
 			return innerCreateAbilityType(alias, null, null);
 		}
@@ -54,8 +56,8 @@ public class CAbilityTypeDefinitionAbilityBuilder
 		final String[] effectStrings = abilityEditorData.readSLKTag(EFFECT+level).split(",");
 		final String unitIdStr = abilityEditorData.readSLKTag(UNIT_ID+level);
 		War3ID unitId = War3ID.NONE;
-		if (unitIdStr != null && !unitIdStr.isEmpty() && unitIdStr.length() == 4) {
-			unitId = War3ID.fromString(unitIdStr);
+		if (unitIdStr != null && unitIdStr.length() >= 4) {
+			unitId = War3ID.fromFieldValue(unitIdStr);
 		}
 		
 		final List<String> data = new ArrayList<>();
@@ -63,12 +65,12 @@ public class CAbilityTypeDefinitionAbilityBuilder
 		List<War3ID> effects = new ArrayList<>();
 		for (String buff : buffStrings) {
 			if (buff != null && !buff.isEmpty()) {
-				buffs.add(War3ID.fromString(buff));
+				buffs.add(War3ID.fromFieldValue(buff));
 			}
 		}
 		for (String effect : effectStrings) {
 			if (effect != null && !effect.isEmpty()) {
-				effects.add(War3ID.fromString(effect));
+				effects.add(War3ID.fromFieldValue(effect));
 			}
 		}
 		String[] letters = { "A", "B", "C", "D", "E", "F", "G", "H", "I" };

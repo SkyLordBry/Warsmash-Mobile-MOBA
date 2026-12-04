@@ -96,6 +96,7 @@ public class CUnitType {
 	private final int properNamesCount;
 	private final boolean canFlee;
 	private boolean canSleep;
+	private boolean hideOnMinimap;
 	private int orientationInterpolation;
 	private int stockMax;
 	private int stockReplenishInterval;
@@ -538,6 +539,15 @@ public class CUnitType {
 
 	public void setCanSleep(final boolean canSleep) {
 		this.canSleep = canSleep;
+	}
+
+	/** Hide Minimap Display (hideOnMinimap): units of the type get no minimap icon. */
+	public boolean isHideOnMinimap() {
+		return this.hideOnMinimap;
+	}
+
+	public void setHideOnMinimap(final boolean hideOnMinimap) {
+		this.hideOnMinimap = hideOnMinimap;
 	}
 
 	/** The row of the drawn facing's turn table (orientInterp). */

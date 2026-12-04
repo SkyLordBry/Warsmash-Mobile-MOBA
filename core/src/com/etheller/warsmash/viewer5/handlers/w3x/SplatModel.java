@@ -11,6 +11,7 @@ import com.badlogic.gdx.graphics.GL20;
 import com.badlogic.gdx.graphics.GL30;
 import com.badlogic.gdx.graphics.glutils.ShaderProgram;
 import com.badlogic.gdx.utils.BufferUtils;
+import com.etheller.warsmash.util.PerfStats;
 import com.etheller.warsmash.util.RenderMathUtils;
 import com.etheller.warsmash.viewer5.ViewerTextureRenderable;
 
@@ -35,8 +36,9 @@ public class SplatModel implements Comparable<SplatModel> {
 	private final boolean noDepthTest;
 	private final boolean highPriority;
 	private final boolean aboveWater;
-	/** The map's center offset while the batches wait to be made again, else null. */
-	private float[] compactPending;
+	private boolean released;
+	/** The centre offset of splats added since the batches were last built; null when they are up to date. */
+	private float[] pendingCenterOffset;
 
 	public SplatModel(final GL30 gl, final ViewerTextureRenderable texture, final List<float[]> locations,
 			final float[] centerOffset, final List<Consumer<SplatMover>> unitMapping, final boolean unshaded,
@@ -81,26 +83,20 @@ public class SplatModel implements Comparable<SplatModel> {
 		this.batches.clear();
 	}
 
+	/**
+	 * Frees the buffers of a batch taken off the ground for good (a selection that ended). A unit can still hold one of
+	 * its movers for a while; moving it then does nothing.
+	 */
+	public void release(final GL30 gl) {
+		this.released = true;
+		dispose(gl);
+	}
+
 	public void compact(final GL30 gl, final float[] centerOffset) {
-		this.compactPending = null;
 		// delete all the batches
 		dispose(gl);
 
 		loadBatches(gl, centerOffset);
-	}
-
-	/**
-	 * The splats were added or removed: the batches are made again once, before they are drawn. Made again at each
-	 * change, a creep wave (each creep's shadow added, then each dead one's removed) rebuilt every shadow of the map
-	 * once per creep, which stopped a tablet's game for a quarter of a second.
-	 */
-	private void compactLater(final float[] centerOffset) {
-		this.compactPending = centerOffset;
-	}
-
-	/** Whether the batches wait to be made again; until then a mover changes only its location. */
-	private boolean isCompactPending() {
-		return this.compactPending != null;
 	}
 
 	private void loadBatches(final GL30 gl, final float[] centerOffset) {
@@ -134,6 +130,10 @@ public class SplatModel implements Comparable<SplatModel> {
 			int start = vertices.size();
 			final SplatMover splatMover = (this.splatInstances == null) ? null
 					: this.splatInstances.get(idx).reset(start * 3 * 4, indices.size() * 6 * 2, idx);
+			// The movers only upload their height when it changes, so a rebuild keeps the height they have.
+			final float absoluteHeight = ((splatMover != null) && splatMover.heightIsAbsolute)
+					? splatMover.absoluteHeightValue
+					: NO_ABS_HEIGHT;
 
 			final int numVertsToCrate = splatMover == null ? newVerts : maxPossibleVerts;
 			if (numVertsToCrate > MAX_VERTICES) {
@@ -161,7 +161,7 @@ public class SplatModel implements Comparable<SplatModel> {
 					vertices.add(vertex);
 					final float[] uv = new float[] { (x - x0) / uvXScale, 1.0f - ((y - y0) / uvYScale) };
 					uvs.add(uv);
-					final float[] absHeight = new float[] { NO_ABS_HEIGHT };
+					final float[] absHeight = new float[] { absoluteHeight };
 					absoluteHeights.add(absHeight);
 					if (splatMover != null) {
 						splatMover.vertices.add(vertex);
@@ -186,7 +186,7 @@ public class SplatModel implements Comparable<SplatModel> {
 					vertices.add(vertex);
 					final float[] uv = new float[] { (x - x0) / uvXScale, 1.0f - ((y - y0) / uvYScale) };
 					uvs.add(uv);
-					final float[] absHeight = new float[] { NO_ABS_HEIGHT };
+					final float[] absHeight = new float[] { absoluteHeight };
 					absoluteHeights.add(absHeight);
 					splatMover.vertices.add(vertex);
 					splatMover.uvs.add(uv);
@@ -223,9 +223,6 @@ public class SplatModel implements Comparable<SplatModel> {
 				if (splatMover.hidden) {
 					splatMover.hide();
 				}
-				else if (splatMover.heightIsAbsolute) {
-					splatMover.updateAbsoluteHeightParams();
-				}
 			}
 		}
 	}
@@ -258,10 +255,22 @@ public class SplatModel implements Comparable<SplatModel> {
 		}
 	}
 
-	public void render(final GL30 gl, final ShaderProgram shader) {
-		if (this.compactPending != null) {
-			compact(gl, this.compactPending);
+	/**
+	 * Builds the batches for the splats added since. A hundred splats added in one frame (a script making that many
+	 * units) built them a hundred times over, every one a rebuild of all of the splats there are.
+	 */
+	private void flushAdded() {
+		final float[] centerOffset = this.pendingCenterOffset;
+		if (centerOffset != null) {
+			this.pendingCenterOffset = null;
+			if (!this.released) {
+				compact(Gdx.gl30, centerOffset);
+			}
 		}
+	}
+
+	public void render(final GL30 gl, final ShaderProgram shader) {
+		flushAdded();
 		if (this.color[3] <= 0) {
 			return;
 		}
@@ -289,6 +298,7 @@ public class SplatModel implements Comparable<SplatModel> {
 			gl.glBindBuffer(GL30.GL_ELEMENT_ARRAY_BUFFER, b.faceBuffer);
 
 			// Draw
+			PerfStats.draw();
 			gl.glDrawElements(GL30.GL_TRIANGLES, b.elements, GL30.GL_UNSIGNED_SHORT, 0);
 		}
 
@@ -309,14 +319,14 @@ public class SplatModel implements Comparable<SplatModel> {
 		final SplatMover splatMover;
 		if (this.splatInstances != null) {
 			splatMover = new SplatMover(this);
-			// Moved before the batches are made again, it moves this location, which they are made from.
 			splatMover.locs = location;
+			splatMover.index = this.locations.size() - 1;
 			this.splatInstances.add(splatMover);
 		}
 		else {
 			splatMover = null;
 		}
-		compactLater(centerOffset);
+		this.pendingCenterOffset = centerOffset;
 		return splatMover;
 	}
 
@@ -421,6 +431,11 @@ public class SplatModel implements Comparable<SplatModel> {
 		}
 
 		public void move(final float deltaX, final float deltaY, final float[] centerOffset) {
+			if (((deltaX == 0) && (deltaY == 0)) || this.splatModel.released) {
+				// Units and items move their splats every frame; one standing still would upload the same data again.
+				return;
+			}
+			this.splatModel.flushAdded();
 			this.locs[0] += deltaX;
 			this.locs[2] += deltaX;
 			this.locs[1] += deltaY;
@@ -431,6 +446,10 @@ public class SplatModel implements Comparable<SplatModel> {
 		}
 
 		public void setLocation(final float x, final float y, final float[] centerOffset) {
+			if (this.splatModel.released) {
+				return;
+			}
+			this.splatModel.flushAdded();
 			final float width = this.locs[2] - this.locs[0];
 			final float height = this.locs[3] - this.locs[1];
 			this.locs[0] = x - (width / 2);
@@ -441,9 +460,7 @@ public class SplatModel implements Comparable<SplatModel> {
 		}
 
 		private void updateAfterMove(final float[] centerOffset) {
-			if (this.splatModel.isCompactPending()) {
-				return;
-			}
+			this.splatModel.flushAdded();
 			final float x0 = this.locs[0];
 			final float y0 = this.locs[1];
 			final float x1 = this.locs[2];
@@ -537,30 +554,26 @@ public class SplatModel implements Comparable<SplatModel> {
 			}
 			gl.glBufferSubData(GL30.GL_ARRAY_BUFFER, this.uvsOffset + ((this.startOffset / 3) * 2),
 					4 * 2 * this.uvs.size(), scratchFloats(this.uvs));
-			if (this.heightIsAbsolute) {
-				updateAbsoluteHeightParams();
-			}
 		}
 
 		public void destroy(final GL30 gl, final float[] centerOffset) {
-			// Found again by identity: the index each mover keeps is right again only once the batches are made again.
-			// The locations and the movers are kept in the same order, so the mover's place is its location's too.
-			final int place = this.splatModel.splatInstances.indexOf(this);
-			if (place >= 0) {
-				this.splatModel.splatInstances.remove(place);
-				this.splatModel.locations.remove(place);
-				this.splatModel.compactLater(centerOffset);
+			if (this.splatModel.released) {
+				return;
 			}
+			this.splatModel.flushAdded();
+			this.splatModel.locations.remove(this.index);
+			this.splatModel.splatInstances.remove(this.index);
+			this.splatModel.compact(gl, centerOffset);
 		}
 
 		public void hide() {
 			// does not remove the shadow, just makes it not show, so it would still be
 			// using GPU resources
-			if (this.splatModel.isCompactPending()) {
-				// The batches made again hide it.
+			if (this.splatModel.released) {
 				this.hidden = true;
 				return;
 			}
+			this.splatModel.flushAdded();
 			final GL30 gl = Gdx.gl30;
 			for (final float[] vertex : this.vertices) {
 				for (int i = 0; i < vertex.length; i++) {
@@ -592,23 +605,26 @@ public class SplatModel implements Comparable<SplatModel> {
 			// It tries to only update if it is located at a new position... but here we are
 			// forcing it visible again by putting the position outside the map
 			this.ix0 = this.ix1 = this.iy0 = this.iy1 = Integer.MIN_VALUE;
-			move(0, 0, centerOffset);
 			this.hidden = false;
+			if (!this.splatModel.released) {
+				updateAfterMove(centerOffset);
+			}
 		}
 
 		public void setHeightAbsolute(final boolean absolute, final float absoluteHeightValue) {
+			final boolean changed = (absolute != this.heightIsAbsolute)
+					|| (absolute && (absoluteHeightValue != this.absoluteHeightValue));
 			this.absoluteHeightValue = absoluteHeightValue;
-			if (absolute != this.heightIsAbsolute) {
+			if (changed) {
 				this.heightIsAbsolute = absolute;
-				updateAbsoluteHeightParams();
+				if (!this.splatModel.released) {
+					updateAbsoluteHeightParams();
+				}
 			}
 		}
 
 		private void updateAbsoluteHeightParams() {
-			if (this.splatModel.isCompactPending()) {
-				// The batches made again take the height.
-				return;
-			}
+			this.splatModel.flushAdded();
 			final GL30 gl = Gdx.gl30;
 			final float height = this.heightIsAbsolute ? this.absoluteHeightValue : NO_ABS_HEIGHT;
 			for (final float[] absHeight : this.absoluteHeights) {
@@ -616,7 +632,7 @@ public class SplatModel implements Comparable<SplatModel> {
 			}
 			gl.glBindBuffer(GL30.GL_ARRAY_BUFFER, this.vertexBuffer);
 			gl.glBufferSubData(GL30.GL_ARRAY_BUFFER, this.absHeightsOffset + (this.startOffset / 3),
-					this.absoluteHeights.size() * 4, RenderMathUtils.wrap(this.absoluteHeights));
+					this.absoluteHeights.size() * 4, scratchFloats(this.absoluteHeights));
 		}
 	}
 

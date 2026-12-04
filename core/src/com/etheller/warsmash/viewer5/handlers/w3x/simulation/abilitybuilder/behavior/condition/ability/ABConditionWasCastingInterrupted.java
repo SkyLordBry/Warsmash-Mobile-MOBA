@@ -13,7 +13,7 @@ public class ABConditionWasCastingInterrupted extends ABCondition {
 
 	@Override
 	public Boolean callback(CSimulation game, CUnit caster, Map<String, Object> localStore, final int castId) {
-		return (Boolean) localStore.get(ABLocalStoreKeys.INTERRUPTED);
+		return Boolean.TRUE.equals(localStore.get(ABLocalStoreKeys.INTERRUPTED));
 	}
 
 	@Override

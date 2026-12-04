@@ -45,6 +45,29 @@ final class RegionNatives extends CommonNatives {
 		registerTerrain();
 	}
 
+	/**
+	 * Sets the bounds of a script rect from two corners as the game does: each coordinate is kept between the world's
+	 * lower edge and the start of its last cell, and the corners may be given in either order.
+	 */
+	private <R extends Rectangle> R setRect(final R rect, final float x1, final float y1, final float x2,
+			final float y2) {
+		final PathingGrid grid = this.simulation.getPathingGrid();
+		final float lowX = grid.getWorldX(0) - 16f;
+		final float lowY = grid.getWorldY(0) - 16f;
+		final float highX = grid.getWorldX(grid.getWidth() - 1) - 16f;
+		final float highY = grid.getWorldY(grid.getHeight() - 1) - 16f;
+		final float minx = clamp(Math.min(x1, x2), lowX, highX);
+		final float miny = clamp(Math.min(y1, y2), lowY, highY);
+		final float maxx = clamp(Math.max(x1, x2), lowX, highX);
+		final float maxy = clamp(Math.max(y1, y2), lowY, highY);
+		rect.set(minx, miny, maxx - minx, maxy - miny);
+		return rect;
+	}
+
+	private static float clamp(final float value, final float low, final float high) {
+		return Math.max(low, Math.min(high, value));
+	}
+
 	private void registerRects() {
 		final HandleJassType rectType = type("rect");
 
@@ -56,19 +79,25 @@ final class RegionNatives extends CommonNatives {
 			final float miny = arguments.get(1).visit(RealJassValueVisitor.getInstance()).floatValue();
 			final float maxx = arguments.get(2).visit(RealJassValueVisitor.getInstance()).floatValue();
 			final float maxy = arguments.get(3).visit(RealJassValueVisitor.getInstance()).floatValue();
-			return newHandle(rectType, new CRect(minx, miny, maxx - minx, maxy - miny));
+			return newHandle(rectType, setRect(new CRect(0, 0, 0, 0), minx, miny, maxx, maxy));
 		});
 		jassProgramVisitor.getJassNativeManager().createNative("RectFromLoc",
 				(arguments, globalScope, triggerScope) -> {
 					final AbilityPointTarget min = arguments.get(0)
 							.visit(ObjectJassValueVisitor.<AbilityPointTarget>getInstance());
+					if (min == null) {
+						return rectType.getNullValue();
+					}
 					final AbilityPointTarget max = arguments.get(1)
 							.visit(ObjectJassValueVisitor.<AbilityPointTarget>getInstance());
+					if (max == null) {
+						return rectType.getNullValue();
+					}
 					final float minx = min.x;
 					final float miny = min.y;
 					final float maxx = max.x;
 					final float maxy = max.y;
-					return newHandle(rectType, new CRect(minx, miny, maxx - minx, maxy - miny));
+					return newHandle(rectType, setRect(new CRect(0, 0, 0, 0), minx, miny, maxx, maxy));
 				});
 		jassProgramVisitor.getJassNativeManager().createNative("RemoveRect",
 				(arguments, globalScope, triggerScope) -> {
@@ -79,30 +108,45 @@ final class RegionNatives extends CommonNatives {
 		jassProgramVisitor.getJassNativeManager().createNative("SetRect",
 				(arguments, globalScope, triggerScope) -> {
 					final Rectangle rect = arguments.get(0).visit(ObjectJassValueVisitor.<Rectangle>getInstance());
+					if (rect == null) {
+						return null;
+					}
 					final float minx = arguments.get(1).visit(RealJassValueVisitor.getInstance()).floatValue();
 					final float miny = arguments.get(2).visit(RealJassValueVisitor.getInstance()).floatValue();
 					final float maxx = arguments.get(3).visit(RealJassValueVisitor.getInstance()).floatValue();
 					final float maxy = arguments.get(4).visit(RealJassValueVisitor.getInstance()).floatValue();
-					rect.set(minx, miny, maxx - minx, maxy - miny);
+					setRect(rect, minx, miny, maxx, maxy);
 					return null;
 				});
 		jassProgramVisitor.getJassNativeManager().createNative("SetRectFromLoc",
 				(arguments, globalScope, triggerScope) -> {
 					final Rectangle rect = arguments.get(0).visit(ObjectJassValueVisitor.<Rectangle>getInstance());
+					if (rect == null) {
+						return null;
+					}
 					final AbilityPointTarget min = arguments.get(1)
 							.visit(ObjectJassValueVisitor.<AbilityPointTarget>getInstance());
+					if (min == null) {
+						return null;
+					}
 					final AbilityPointTarget max = arguments.get(2)
 							.visit(ObjectJassValueVisitor.<AbilityPointTarget>getInstance());
+					if (max == null) {
+						return null;
+					}
 					final float minx = min.x;
 					final float miny = min.y;
 					final float maxx = max.x;
 					final float maxy = max.y;
-					rect.set(minx, miny, maxx - minx, maxy - miny);
+					setRect(rect, minx, miny, maxx, maxy);
 					return null;
 				});
 		jassProgramVisitor.getJassNativeManager().createNative("MoveRectTo",
 				(arguments, globalScope, triggerScope) -> {
 					final Rectangle rect = arguments.get(0).visit(ObjectJassValueVisitor.<Rectangle>getInstance());
+					if (rect == null) {
+						return null;
+					}
 					final float newCenterX = arguments.get(1).visit(RealJassValueVisitor.getInstance())
 							.floatValue();
 					final float newCenterY = arguments.get(2).visit(RealJassValueVisitor.getInstance())
@@ -113,8 +157,14 @@ final class RegionNatives extends CommonNatives {
 		jassProgramVisitor.getJassNativeManager().createNative("MoveRectToLoc",
 				(arguments, globalScope, triggerScope) -> {
 					final Rectangle rect = arguments.get(0).visit(ObjectJassValueVisitor.<Rectangle>getInstance());
+					if (rect == null) {
+						return null;
+					}
 					final AbilityPointTarget newCenterLoc = arguments.get(1)
 							.visit(ObjectJassValueVisitor.<AbilityPointTarget>getInstance());
+					if (newCenterLoc == null) {
+						return null;
+					}
 					rect.setCenter(newCenterLoc.x, newCenterLoc.y);
 					return null;
 				});
@@ -147,21 +197,33 @@ final class RegionNatives extends CommonNatives {
 		jassProgramVisitor.getJassNativeManager().createNative("GetRectMinX",
 				(arguments, globalScope, triggerScope) -> {
 					final Rectangle rect = arguments.get(0).visit(ObjectJassValueVisitor.<Rectangle>getInstance());
+					if (rect == null) {
+						return RealJassValue.ZERO;
+					}
 					return RealJassValue.of(rect.getX());
 				});
 		jassProgramVisitor.getJassNativeManager().createNative("GetRectMinY",
 				(arguments, globalScope, triggerScope) -> {
 					final Rectangle rect = arguments.get(0).visit(ObjectJassValueVisitor.<Rectangle>getInstance());
+					if (rect == null) {
+						return RealJassValue.ZERO;
+					}
 					return RealJassValue.of(rect.getY());
 				});
 		jassProgramVisitor.getJassNativeManager().createNative("GetRectMaxX",
 				(arguments, globalScope, triggerScope) -> {
 					final Rectangle rect = arguments.get(0).visit(ObjectJassValueVisitor.<Rectangle>getInstance());
+					if (rect == null) {
+						return RealJassValue.ZERO;
+					}
 					return RealJassValue.of(rect.getX() + rect.getWidth());
 				});
 		jassProgramVisitor.getJassNativeManager().createNative("GetRectMaxY",
 				(arguments, globalScope, triggerScope) -> {
 					final Rectangle rect = arguments.get(0).visit(ObjectJassValueVisitor.<Rectangle>getInstance());
+					if (rect == null) {
+						return RealJassValue.ZERO;
+					}
 					return RealJassValue.of(rect.getY() + rect.getHeight());
 				});
 	}
@@ -176,27 +238,39 @@ final class RegionNatives extends CommonNatives {
 		jassProgramVisitor.getJassNativeManager().createNative("RemoveRegion",
 				(arguments, globalScope, triggerScope) -> {
 					final CRegion region = arguments.get(0).visit(ObjectJassValueVisitor.<CRegion>getInstance());
+					if (region == null) {
+						return null;
+					}
 					region.remove(this.simulation.getRegionManager());
 					release(region);
 					return null;
 				});
 		jassProgramVisitor.getJassNativeManager().createNative("RegionAddRect",
 				(arguments, globalScope, triggerScope) -> {
-					final CRegion region = arguments.get(0).visit(ObjectJassValueVisitor.<CRegion>getInstance());
-					final Rectangle rect = arguments.get(1).visit(ObjectJassValueVisitor.<Rectangle>getInstance());
+					final CRegion region = nullable(arguments, 0, ObjectJassValueVisitor.<CRegion>getInstance());
+					final Rectangle rect = nullable(arguments, 1, ObjectJassValueVisitor.<Rectangle>getInstance());
+					if ((region == null) || (rect == null)) {
+						return null;
+					}
 					region.addRect(rect, this.simulation.getRegionManager());
 					return null;
 				});
 		jassProgramVisitor.getJassNativeManager().createNative("RegionClearRect",
 				(arguments, globalScope, triggerScope) -> {
-					final CRegion region = arguments.get(0).visit(ObjectJassValueVisitor.<CRegion>getInstance());
-					final Rectangle rect = arguments.get(1).visit(ObjectJassValueVisitor.<Rectangle>getInstance());
+					final CRegion region = nullable(arguments, 0, ObjectJassValueVisitor.<CRegion>getInstance());
+					final Rectangle rect = nullable(arguments, 1, ObjectJassValueVisitor.<Rectangle>getInstance());
+					if ((region == null) || (rect == null)) {
+						return null;
+					}
 					region.clearRect(rect, this.simulation.getRegionManager());
 					return null;
 				});
 		jassProgramVisitor.getJassNativeManager().createNative("RegionAddCell",
 				(arguments, globalScope, triggerScope) -> {
 					final CRegion region = arguments.get(0).visit(ObjectJassValueVisitor.<CRegion>getInstance());
+					if (region == null) {
+						return null;
+					}
 					final float x = arguments.get(1).visit(RealJassValueVisitor.getInstance()).floatValue();
 					final float y = arguments.get(2).visit(RealJassValueVisitor.getInstance()).floatValue();
 					region.addCell(x, y, this.simulation.getRegionManager());
@@ -205,8 +279,14 @@ final class RegionNatives extends CommonNatives {
 		jassProgramVisitor.getJassNativeManager().createNative("RegionAddCellAtLoc",
 				(arguments, globalScope, triggerScope) -> {
 					final CRegion region = arguments.get(0).visit(ObjectJassValueVisitor.<CRegion>getInstance());
+					if (region == null) {
+						return null;
+					}
 					final AbilityPointTarget whichLocation = arguments.get(1)
 							.visit(ObjectJassValueVisitor.<AbilityPointTarget>getInstance());
+					if (whichLocation == null) {
+						return null;
+					}
 					region.addCell(whichLocation.x, whichLocation.y,
 							this.simulation.getRegionManager());
 					return null;
@@ -214,6 +294,9 @@ final class RegionNatives extends CommonNatives {
 		jassProgramVisitor.getJassNativeManager().createNative("RegionClearCell",
 				(arguments, globalScope, triggerScope) -> {
 					final CRegion region = arguments.get(0).visit(ObjectJassValueVisitor.<CRegion>getInstance());
+					if (region == null) {
+						return null;
+					}
 					final float x = arguments.get(1).visit(RealJassValueVisitor.getInstance()).floatValue();
 					final float y = arguments.get(2).visit(RealJassValueVisitor.getInstance()).floatValue();
 					region.clearCell(x, y, this.simulation.getRegionManager());
@@ -222,8 +305,14 @@ final class RegionNatives extends CommonNatives {
 		jassProgramVisitor.getJassNativeManager().createNative("RegionClearCellAtLoc",
 				(arguments, globalScope, triggerScope) -> {
 					final CRegion region = arguments.get(0).visit(ObjectJassValueVisitor.<CRegion>getInstance());
+					if (region == null) {
+						return null;
+					}
 					final AbilityPointTarget whichLocation = arguments.get(1)
 							.visit(ObjectJassValueVisitor.<AbilityPointTarget>getInstance());
+					if (whichLocation == null) {
+						return null;
+					}
 					region.clearCell(whichLocation.x, whichLocation.y,
 							this.simulation.getRegionManager());
 					return null;
@@ -232,21 +321,21 @@ final class RegionNatives extends CommonNatives {
 				(arguments, globalScope, triggerScope) -> {
 					final CRegion whichRegion = arguments.get(0)
 							.visit(ObjectJassValueVisitor.<CRegion>getInstance());
-					final CUnit whichUnit = arguments.get(1).visit(ObjectJassValueVisitor.<CUnit>getInstance());
+					// Measured on 1.29: a removed unit is in no region.
+					final CUnit whichUnit = inGame(nullable(arguments, 1, ObjectJassValueVisitor.<CUnit>getInstance()));
 					if ((whichRegion == null) || (whichUnit == null)) {
 						return BooleanJassValue.FALSE;
 					}
-					// The regions a unit entered are only worked out when it moves, so a region made (or given a rect)
-					// after the unit last moved is not among them yet; the original answers by where the unit stands.
-					// DotA makes a region of its tavern area when a bought hero appears and sends the hero to the
-					// fountain when it is inside.
-					return BooleanJassValue.of(whichUnit.isInRegion(whichRegion) || whichRegion
-							.contains(whichUnit.getX(), whichUnit.getY(), this.simulation.getRegionManager()));
+					return BooleanJassValue
+							.of(whichUnit.isInRegion(whichRegion, this.simulation.getRegionManager()));
 				});
 		jassProgramVisitor.getJassNativeManager().createNative("IsPointInRegion",
 				(arguments, globalScope, triggerScope) -> {
 					final CRegion whichRegion = arguments.get(0)
 							.visit(ObjectJassValueVisitor.<CRegion>getInstance());
+					if (whichRegion == null) {
+						return BooleanJassValue.FALSE;
+					}
 					final float x = arguments.get(1).visit(RealJassValueVisitor.getInstance()).floatValue();
 					final float y = arguments.get(2).visit(RealJassValueVisitor.getInstance()).floatValue();
 					return BooleanJassValue
@@ -256,8 +345,14 @@ final class RegionNatives extends CommonNatives {
 				(arguments, globalScope, triggerScope) -> {
 					final CRegion whichRegion = arguments.get(0)
 							.visit(ObjectJassValueVisitor.<CRegion>getInstance());
+					if (whichRegion == null) {
+						return BooleanJassValue.FALSE;
+					}
 					final AbilityPointTarget whichLocation = arguments.get(1)
 							.visit(ObjectJassValueVisitor.<AbilityPointTarget>getInstance());
+					if (whichLocation == null) {
+						return BooleanJassValue.FALSE;
+					}
 					return BooleanJassValue.of(whichRegion.contains(whichLocation.x, whichLocation.y,
 							this.simulation.getRegionManager()));
 				});
@@ -284,6 +379,9 @@ final class RegionNatives extends CommonNatives {
 				(arguments, globalScope, triggerScope) -> {
 					final AbilityPointTarget whichLocation = arguments.get(0)
 							.visit(ObjectJassValueVisitor.<AbilityPointTarget>getInstance());
+					if (whichLocation == null) {
+						return null;
+					}
 					final float x = arguments.get(1).visit(RealJassValueVisitor.getInstance()).floatValue();
 					final float y = arguments.get(2).visit(RealJassValueVisitor.getInstance()).floatValue();
 					whichLocation.x = x;
@@ -312,6 +410,9 @@ final class RegionNatives extends CommonNatives {
 				(arguments, globalScope, triggerScope) -> {
 					final AbilityPointTarget whichLocation = arguments.get(0)
 							.visit(ObjectJassValueVisitor.<AbilityPointTarget>getInstance());
+					if (whichLocation == null) {
+						return RealJassValue.ZERO;
+					}
 					war3MapViewer.simulation.getTerrainDeformations().sync(war3MapViewer.simulation);
 					return RealJassValue
 							.of(war3MapViewer.simulation.getTerrainData().getLocationZ(whichLocation.x,
@@ -337,6 +438,9 @@ final class RegionNatives extends CommonNatives {
 		jassProgramVisitor.getJassNativeManager().createNative("CreateBlightedGoldmine",
 				(arguments, globalScope, triggerScope) -> {
 					final CPlayer player = arguments.get(0).visit(ObjectJassValueVisitor.getInstance());
+					if (player == null) {
+						return unitType.getNullValue();
+					}
 					final double x = arguments.get(1).visit(RealJassValueVisitor.getInstance());
 					final double y = arguments.get(2).visit(RealJassValueVisitor.getInstance());
 					final double facing = arguments.get(3).visit(RealJassValueVisitor.getInstance());
@@ -490,7 +594,7 @@ final class RegionNatives extends CommonNatives {
 				});
 		// Only the map's own terrain pathing counts (not units, buildings or trees); outside the playable area
 		// every type except floatability is blocked, and ANY is always blocked.
-		jassProgramVisitor.getJassNativeManager().createNative("IsTerrainPathable",
+		final JassFunction isTerrainPathable =
 				(arguments, globalScope, triggerScope) -> {
 					final float x = arguments.get(0).visit(RealJassValueVisitor.getInstance()).floatValue();
 					final float y = arguments.get(1).visit(RealJassValueVisitor.getInstance()).floatValue();
@@ -537,7 +641,10 @@ final class RegionNatives extends CommonNatives {
 					default:
 						return BooleanJassValue.TRUE;
 					}
-				});
+				};
+		jassProgramVisitor.getJassNativeManager().createNative("IsTerrainPathable", isTerrainPathable);
+		// Reforged's variant reads the same terrain pathing.
+		jassProgramVisitor.getJassNativeManager().createNative("BlzIsTerrainPathableEx", isTerrainPathable);
 	}
 
 	private static boolean scriptOverride(final short flags, final short blocked, final short open,

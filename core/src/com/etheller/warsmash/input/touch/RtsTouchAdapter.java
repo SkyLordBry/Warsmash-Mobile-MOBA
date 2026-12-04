@@ -14,16 +14,25 @@ import com.badlogic.gdx.InputProcessor;
  * (raised above it for a building, so the ghost is not hidden under the finger) and releasing casts. A building ghost
  * is only put down on release; tapping the ghost builds there and tapping elsewhere moves it. A ghost that was put
  * down belongs to its map point, so the cursor follows that point when the camera moves.
+ * <p>
+ * An item is carried as the mouse carries it: a drag from an inventory slot, at once or after holding the slot (the
+ * hold alone only shows the tooltip), picks the item up and its icon follows the finger. Releasing it on another slot
+ * moves it there, in the world drops it at the point or gives it to the unit there, and on its own slot or elsewhere on
+ * the interface puts it back.
  */
 public final class RtsTouchAdapter implements GestureListener {
 	private static final String LOG_TAG = "WarsmashTouch";
 	private final TouchSettings settings;
 	private final boolean debugLog;
 	private static final int SHIFT_SLOT = 10;
+	/** A drag from an item slot picks the item up, so a tap there may drift further before it becomes one. */
+	private static final float INVENTORY_DRAG_SLOPS = 2.5f;
 	private volatile boolean longPressOrders = true;
 	private boolean aiming;
-	private boolean overlayDrag;
+	/** A drag that means nothing: from the control group bar, or from a slot without an item. */
+	private boolean inertDrag;
 	private boolean itemDrag;
+	private int itemDragSlot = -1;
 	private boolean aimingBuilding;
 	private float aimX;
 	private float aimY;
@@ -207,9 +216,20 @@ public final class RtsTouchAdapter implements GestureListener {
 	}
 
 	@Override
+	public float dragSlopFactor(final float x, final float y) {
+		final TouchTarget target = target();
+		return ((target != null) && target.isOverInventorySlot(Math.round(x), Math.round(y))) ? INVENTORY_DRAG_SLOPS
+				: 1;
+	}
+
+	@Override
 	public boolean canDragAfterLongPress(final float x, final float y) {
 		final InputProcessor processor = processor();
-		return (processor instanceof SliderHost) && ((SliderHost) processor).isOverSlider(Math.round(x), Math.round(y));
+		if ((processor instanceof SliderHost) && ((SliderHost) processor).isOverSlider(Math.round(x), Math.round(y))) {
+			return true;
+		}
+		final TouchTarget target = target();
+		return (target != null) && (target.inventorySlotAt(Math.round(x), Math.round(y)) >= 0);
 	}
 
 	@Override
@@ -238,14 +258,23 @@ public final class RtsTouchAdapter implements GestureListener {
 		final InputProcessor processor = processor();
 		final TouchTarget target = target();
 		if ((target != null) && (target.touchOverlaySlotAt(Math.round(x), Math.round(y)) >= 0)) {
-			this.overlayDrag = true;
+			this.inertDrag = true;
 			return;
 		}
 		if ((processor != null) && (target != null) && target.isOverInventorySlot(Math.round(x), Math.round(y))) {
+			target.endTouchHover();
+			target.cancelCarriedItem();
 			moveTo(processor, x, y);
 			click(processor, x, y, Input.Buttons.RIGHT);
-			this.itemDrag = true;
-			log("item picked up from slot");
+			if (target.isCarryingItem()) {
+				this.itemDrag = true;
+				this.itemDragSlot = target.inventorySlotAt(Math.round(x), Math.round(y));
+				log("item picked up from slot " + this.itemDragSlot);
+			}
+			else {
+				this.inertDrag = true;
+				log("drag from a slot without an item");
+			}
 			return;
 		}
 		if ((processor != null) && (target != null) && target.hasActiveCommand()
@@ -267,7 +296,7 @@ public final class RtsTouchAdapter implements GestureListener {
 
 	@Override
 	public void drag(final float x, final float y) {
-		if (this.overlayDrag) {
+		if (this.inertDrag) {
 			return;
 		}
 		final InputProcessor processor = processor();
@@ -288,19 +317,19 @@ public final class RtsTouchAdapter implements GestureListener {
 
 	@Override
 	public void dragEnd(final float x, final float y) {
-		if (this.overlayDrag) {
-			this.overlayDrag = false;
+		if (this.inertDrag) {
+			this.inertDrag = false;
 			return;
 		}
 		final InputProcessor processor = processor();
-		if ((processor != null) && this.itemDrag) {
+		if (this.itemDrag) {
 			this.itemDrag = false;
-			moveTo(processor, x, y);
 			final TouchTarget target = target();
-			final boolean onSlot = (target != null) && target.isOverInventorySlot(Math.round(x), Math.round(y));
-			// A right click on a slot moves the carried item there; a left click elsewhere drops or gives it.
-			click(processor, x, y, onSlot ? Input.Buttons.RIGHT : Input.Buttons.LEFT);
-			log("item released " + (onSlot ? "on a slot" : "in the world"));
+			if ((processor != null) && (target != null)) {
+				moveTo(processor, x, y);
+				releaseItem(processor, target, x, y);
+				target.endTouchHover();
+			}
 			return;
 		}
 		if ((processor != null) && this.aiming) {
@@ -321,6 +350,32 @@ public final class RtsTouchAdapter implements GestureListener {
 			moveTo(processor, x, y);
 			processor.touchUp(Math.round(x), Math.round(y), 0, Input.Buttons.LEFT);
 			log("drag end " + (int) x + "," + (int) y);
+		}
+	}
+
+	private void releaseItem(final InputProcessor processor, final TouchTarget target, final float x, final float y) {
+		if (!target.isCarryingItem()) {
+			log("item released, but it is no longer carried");
+			return;
+		}
+		final int slot = target.inventorySlotAt(Math.round(x), Math.round(y));
+		if (slot == this.itemDragSlot) {
+			target.cancelCarriedItem();
+			log("item released on its own slot -> put back");
+		}
+		else if (slot >= 0) {
+			// A right click on a slot moves the carried item there, as with the mouse.
+			click(processor, x, y, Input.Buttons.RIGHT);
+			log("item released on slot " + slot);
+		}
+		else if (target.isOverInterface(Math.round(x), Math.round(y))) {
+			target.cancelCarriedItem();
+			log("item released on the interface -> put back");
+		}
+		else {
+			// A left click in the world drops the item at the point or gives it to the unit there.
+			click(processor, x, y, Input.Buttons.LEFT);
+			log("item released in the world");
 		}
 	}
 
@@ -376,10 +431,13 @@ public final class RtsTouchAdapter implements GestureListener {
 			// A second finger turned the drag into a pan, so the ghost goes back to where it was before the drag.
 			moveTo(processor, this.aimStartCursorX, this.aimStartCursorY);
 		}
+		final TouchTarget target = target();
+		if (this.itemDrag && (target != null)) {
+			target.cancelCarriedItem();
+		}
 		this.aiming = false;
 		this.itemDrag = false;
-		this.overlayDrag = false;
-		final TouchTarget target = target();
+		this.inertDrag = false;
 		if (target != null) {
 			target.cancelPointerDrag();
 		}

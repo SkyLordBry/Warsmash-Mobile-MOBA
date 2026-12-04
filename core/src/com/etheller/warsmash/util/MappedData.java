@@ -3,6 +3,7 @@ package com.etheller.warsmash.util;
 import java.util.HashMap;
 import java.util.Iterator;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Map.Entry;
 
@@ -51,10 +52,11 @@ public class MappedData implements Iterable<Map.Entry<String, MappedDataRow>> {
 					if ("_".equals(rowKey) && (keyColumn != 0)) {
 						rowKey = row.get(0);
 					}
-					String name = (String) rowKey;
+					String name = rowKey instanceof Float ? numericKey((Float) rowKey)
+							: (rowKey == null ? null : rowKey.toString());
 
 					if (name != null) {
-						name = name.toLowerCase();
+						name = name.toLowerCase(Locale.ROOT);
 
 						if (!this.map.containsKey(name)) {
 							this.map.put(name, new MappedDataRow());
@@ -97,16 +99,20 @@ public class MappedData implements Iterable<Map.Entry<String, MappedDataRow>> {
 		}
 	}
 
+	private static String numericKey(final float value) {
+		return (value == (long) value) ? Long.toString((long) value) : Float.toString(value);
+	}
+
 	public MappedDataRow getRow(final String key) {
-		return this.map.get(key.toLowerCase());
+		return this.map.get(key.toLowerCase(Locale.ROOT));
 	}
 
 	public Object getProperty(final String key, final String name) {
-		return this.map.get(key.toLowerCase()).get(name);
+		return this.map.get(key.toLowerCase(Locale.ROOT)).get(name);
 	}
 
 	public void setRow(final String key, final MappedDataRow values) {
-		this.map.put(key.toLowerCase(), values);
+		this.map.put(key.toLowerCase(Locale.ROOT), values);
 	}
 
 	@Override

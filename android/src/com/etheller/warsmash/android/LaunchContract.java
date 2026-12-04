@@ -33,6 +33,8 @@ final class LaunchContract {
 	static final String EXTRA_DIFFICULTY = "difficulty";
 	/** Which version of the campaign maps is played: {@link #CAMPAIGN_MAPS_REFORGED} or classic (the default). */
 	static final String EXTRA_CAMPAIGN_MAPS = "campaignmaps";
+	/** The custom campaign (.w3n) whose mission is played, its file. */
+	static final String EXTRA_CUSTOM_CAMPAIGN = "customcampaign";
 	static final String CAMPAIGN_MAPS_REFORGED = LaunchRequest.CAMPAIGN_MAPS_REFORGED;
 	static final String CAMPAIGN_MAPS_CLASSIC = LaunchRequest.CAMPAIGN_MAPS_CLASSIC;
 	/** A map of the custom game list, played with {@link #EXTRA_SLOTS} and {@link #EXTRA_OPTIONS}. */
@@ -54,6 +56,8 @@ final class LaunchContract {
 	static final String EXTRA_PORTRAIT = "portrait";
 	/** The player profile the game is played with, by its name. */
 	static final String EXTRA_PROFILE = "profile";
+	/** The launcher's edition, whose campaign list the campaign number belongs to. */
+	static final String EXTRA_EDITION = "edition";
 	/** The game is the one of the process's LAN session. */
 	static final String EXTRA_LAN = "lan";
 	static final String EXTRA_TOKEN = "launchToken";
@@ -74,6 +78,7 @@ final class LaunchContract {
 		}
 		putString(intent, EXTRA_DIFFICULTY, request.difficulty);
 		putString(intent, EXTRA_CAMPAIGN_MAPS, request.campaignMaps);
+		putString(intent, EXTRA_CUSTOM_CAMPAIGN, request.customCampaign);
 		putString(intent, EXTRA_CUSTOM_MAP, request.customMap);
 		putString(intent, EXTRA_SLOTS, request.slots);
 		putString(intent, EXTRA_OPTIONS, request.options);
@@ -88,6 +93,7 @@ final class LaunchContract {
 			intent.putExtra(EXTRA_PORTRAIT, request.portrait);
 		}
 		putString(intent, EXTRA_PROFILE, request.profile);
+		putString(intent, EXTRA_EDITION, request.edition);
 		if (request.lan) {
 			intent.putExtra(EXTRA_LAN, true);
 		}
@@ -106,6 +112,7 @@ final class LaunchContract {
 		request.mission = intent.getIntExtra(EXTRA_MISSION, -1);
 		request.difficulty = intent.getStringExtra(EXTRA_DIFFICULTY);
 		request.campaignMaps = intent.getStringExtra(EXTRA_CAMPAIGN_MAPS);
+		request.customCampaign = intent.getStringExtra(EXTRA_CUSTOM_CAMPAIGN);
 		request.customMap = intent.getStringExtra(EXTRA_CUSTOM_MAP);
 		request.slots = intent.getStringExtra(EXTRA_SLOTS);
 		request.options = intent.getStringExtra(EXTRA_OPTIONS);
@@ -116,6 +123,7 @@ final class LaunchContract {
 		request.skin = intent.getStringExtra(EXTRA_SKIN);
 		request.portrait = intent.getIntExtra(EXTRA_PORTRAIT, 0);
 		request.profile = intent.getStringExtra(EXTRA_PROFILE);
+		request.edition = intent.getStringExtra(EXTRA_EDITION);
 		request.lan = intent.getBooleanExtra(EXTRA_LAN, false);
 		if (request.lan) {
 			request.lanSession = com.etheller.warsmash.lan.LanSessions.current();

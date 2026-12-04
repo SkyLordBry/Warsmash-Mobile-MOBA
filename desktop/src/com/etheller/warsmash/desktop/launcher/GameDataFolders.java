@@ -71,7 +71,8 @@ final class GameDataFolders {
 			final JFileChooser chooser = new JFileChooser();
 			chooser.setFileSelectionMode(JFileChooser.FILES_ONLY);
 			chooser.setAcceptAllFileFilterUsed(false);
-			chooser.setFileFilter(new FileNameExtensionFilter("Warcraft III maps (.w3x, .w3m)", "w3x", "w3m"));
+			chooser.setFileFilter(new FileNameExtensionFilter("Warcraft III maps and campaigns (.w3x, .w3m, .w3n)",
+					"w3x", "w3m", "w3n"));
 			final int answer = chooser.showOpenDialog(null);
 			chosen.accept(answer == JFileChooser.APPROVE_OPTION ? chooser.getSelectedFile() : null);
 		});

@@ -24,7 +24,8 @@ import com.etheller.warsmash.viewer5.handlers.w3x.simulation.util.BooleanAbility
 
 /**
  * Breath of Fire: a widening wave of fire toward the target point. Every enemy it reaches takes the damage (shared
- * out when the maximum damage would be passed); units under Drunken Haze also start to burn.
+ * out when the maximum damage would be passed); units under Drunken Haze also start to burn. Breath of Frost (the
+ * creeps' version) is the same wave of cold that chills every unit it reaches, whatever its state.
  */
 public class CAbilityBreathOfFire extends CAbilityPointTargetSpellBase {
 	private static final float COLLISION_INTERVAL = 0.05f;
@@ -37,14 +38,20 @@ public class CAbilityBreathOfFire extends CAbilityPointTargetSpellBase {
 	private float areaOfEffect;
 	private float projectileSpeed;
 	private War3ID buffId;
+	private final boolean frost;
 
 	public CAbilityBreathOfFire(final int handleId, final War3ID alias) {
+		this(handleId, alias, false);
+	}
+
+	public CAbilityBreathOfFire(final int handleId, final War3ID alias, final boolean frost) {
 		super(handleId, alias);
+		this.frost = frost;
 	}
 
 	@Override
 	public int getBaseOrderId() {
-		return OrderIds.breathoffire;
+		return this.frost ? OrderIds.breathoffrost : OrderIds.breathoffire;
 	}
 
 	@Override
@@ -92,7 +99,7 @@ public class CAbilityBreathOfFire extends CAbilityPointTargetSpellBase {
 						final CUnit unit = target.visit(AbilityTargetVisitor.UNIT);
 						return (unit != null) && !unit.isUnitAlly(game.getPlayer(caster.getPlayerIndex()))
 								&& unit.canBeAreaTargetedBy(game, caster, CAreaTargetVisibility.ANY, getTargetsAllowed(),
-										BooleanAbilityTargetCheckReceiver.<CWidget>getInstance().reset());
+										new BooleanAbilityTargetCheckReceiver<CWidget>());
 					}
 
 					@Override
@@ -102,9 +109,10 @@ public class CAbilityBreathOfFire extends CAbilityPointTargetSpellBase {
 						if (unit == null) {
 							return;
 						}
-						final boolean hazed = CBuffDrunkenHaze.isHazed(unit);
+						final boolean hazed = CAbilityBreathOfFire.this.frost || CBuffDrunkenHaze.isHazed(unit);
 						if (this.damagePerTarget > 0) {
-							unit.damage(game, caster, DAMAGE_FLAGS, CAttackType.SPELLS, CDamageType.FIRE,
+							unit.damage(game, caster, DAMAGE_FLAGS, CAttackType.SPELLS,
+									CAbilityBreathOfFire.this.frost ? CDamageType.COLD : CDamageType.FIRE,
 									CWeaponSoundTypeJass.WHOKNOWS.name(), this.damagePerTarget);
 							this.remainingDamage -= this.damagePerTarget;
 						}
@@ -136,8 +144,12 @@ public class CAbilityBreathOfFire extends CAbilityPointTargetSpellBase {
 				break;
 			}
 		}
-		unit.add(game, new CBuffBreathOfFire(game.getHandleIdAllocator().createId(), this.buffId,
-				getDurationForTarget(unit), caster, this.burnDamagePerSecond));
+		unit.add(game,
+				this.frost
+						? new CBuffBreathOfFire(game.getHandleIdAllocator().createId(), this.buffId,
+								getDurationForTarget(unit), caster, this.burnDamagePerSecond, CDamageType.COLD)
+						: new CBuffBreathOfFire(game.getHandleIdAllocator().createId(), this.buffId,
+								getDurationForTarget(unit), caster, this.burnDamagePerSecond));
 	}
 
 	@Override

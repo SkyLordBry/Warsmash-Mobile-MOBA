@@ -1,7 +1,10 @@
 package com.etheller.warsmash.viewer5.handlers.w3x.ui.toggle;
 
 import com.etheller.warsmash.input.touch.PointKind;
+import com.etheller.warsmash.parsers.fdf.frames.UIFrame;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.players.CPlayerUnitOrderListener;
 import com.etheller.warsmash.viewer5.handlers.w3x.ui.CineFilter;
+import com.etheller.warsmash.viewer5.handlers.w3x.ui.FrameEventSink;
 import java.util.List;
 
 import com.badlogic.gdx.Gdx;
@@ -103,6 +106,11 @@ public class MeleeToggleUI implements WarsmashUI {
 	}
 
 	@Override
+	public void setScriptDialogTitle(final CScriptDialog dialog, final String text) {
+		this.meleeUI.setScriptDialogTitle(dialog, text);
+	}
+
+	@Override
 	public CScriptDialogButton createScriptDialogButton(final CScriptDialog dialog, final String buttonText,
 			final char hotkeyInt) {
 		return this.meleeUI.createScriptDialogButton(dialog, buttonText, hotkeyInt);
@@ -143,8 +151,18 @@ public class MeleeToggleUI implements WarsmashUI {
 	}
 
 	@Override
+	public void renderUpper(final SpriteBatch batch, final GlyphLayout glyphLayout) {
+		this.currentUI.renderUpper(batch, glyphLayout);
+	}
+
+	@Override
 	public void renderModal(final SpriteBatch batch, final GlyphLayout glyphLayout) {
 		this.currentUI.renderModal(batch, glyphLayout);
+	}
+
+	@Override
+	public void afterFrame() {
+		this.meleeUI.afterFrame();
 	}
 
 	@Override
@@ -310,6 +328,26 @@ public class MeleeToggleUI implements WarsmashUI {
 	}
 
 	@Override
+	public int inventorySlotAt(final int screenX, final int screenY) {
+		return this.meleeUI.inventorySlotAt(screenX, screenY);
+	}
+
+	@Override
+	public boolean isCarryingItem() {
+		return this.meleeUI.isCarryingItem();
+	}
+
+	@Override
+	public void cancelCarriedItem() {
+		this.meleeUI.cancelCarriedItem();
+	}
+
+	@Override
+	public boolean isOverInterface(final int screenX, final int screenY) {
+		return this.meleeUI.isOverInterface(screenX, screenY);
+	}
+
+	@Override
 	public boolean hasActiveCommand() {
 		return this.meleeUI.hasActiveCommand();
 	}
@@ -332,6 +370,26 @@ public class MeleeToggleUI implements WarsmashUI {
 	@Override
 	public void cancelPointerDrag() {
 		this.meleeUI.cancelPointerDrag();
+	}
+
+	@Override
+	public CPlayerUnitOrderListener getUnitOrderListener() {
+		return this.meleeUI.getUnitOrderListener();
+	}
+
+	@Override
+	public UIFrame getOriginFrame(final int originType, final int index) {
+		return this.meleeUI.getOriginFrame(originType, index);
+	}
+
+	@Override
+	public void setFrameEventSink(final FrameEventSink sink) {
+		this.meleeUI.setFrameEventSink(sink);
+	}
+
+	@Override
+	public void setScriptFocus(final UIFrame frame, final boolean focus) {
+		this.meleeUI.setScriptFocus(frame, focus);
 	}
 
 	@Override
@@ -398,6 +456,11 @@ public class MeleeToggleUI implements WarsmashUI {
 	public void setCinematicScene(int portraitUnitId, CPlayerColor color, String speakerTitle, String text,
 			float sceneDuration, float voiceoverDuration) {
 		this.meleeUI.setCinematicScene(portraitUnitId, color, speakerTitle, text, sceneDuration, voiceoverDuration);
+	}
+
+	@Override
+	public void dialogueSoundStarted(final String soundPath) {
+		this.meleeUI.dialogueSoundStarted(soundPath);
 	}
 
 	@Override

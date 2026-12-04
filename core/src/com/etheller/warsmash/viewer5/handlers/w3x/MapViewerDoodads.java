@@ -1,12 +1,18 @@
 package com.etheller.warsmash.viewer5.handlers.w3x;
 
 import java.io.IOException;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Locale;
+import java.util.function.Consumer;
+
 import com.badlogic.gdx.math.Rectangle;
 import com.badlogic.gdx.math.Vector3;
 import com.badlogic.gdx.math.collision.BoundingBox;
 import com.etheller.warsmash.parsers.w3x.doo.War3MapDoo;
 import com.etheller.warsmash.parsers.w3x.objectdata.Warcraft3MapRuntimeObjectData;
 import com.etheller.warsmash.parsers.w3x.w3i.War3MapW3i;
+import com.etheller.warsmash.units.Element;
 import com.etheller.warsmash.units.GameObject;
 import com.etheller.warsmash.units.manager.MutableObjectData.WorldEditorDataType;
 import com.etheller.warsmash.util.ArgbImage;
@@ -16,22 +22,36 @@ import com.etheller.warsmash.viewer5.handlers.mdx.MdxComplexInstance;
 import com.etheller.warsmash.viewer5.handlers.mdx.MdxModel;
 import com.etheller.warsmash.viewer5.handlers.tga.TgaFile;
 import com.etheller.warsmash.viewer5.handlers.w3x.War3MapViewer.CreatedDestructable;
+import com.etheller.warsmash.viewer5.handlers.w3x.War3MapViewer.LoadMapTask;
+import com.etheller.warsmash.viewer5.handlers.w3x.War3MapViewer.MapLoader;
 import com.etheller.warsmash.viewer5.handlers.w3x.environment.BuildingShadow;
 import com.etheller.warsmash.viewer5.handlers.w3x.environment.PathingGrid.RemovablePathingMapInstance;
-import com.etheller.warsmash.viewer5.handlers.w3x.environment.Terrain;
 import com.etheller.warsmash.viewer5.handlers.w3x.rendersim.RenderDestructable;
 import com.etheller.warsmash.viewer5.handlers.w3x.rendersim.RenderDoodad;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CDestructable;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CDoodadTable;
 
 /**
  * Creates the doodads and destructables of a map, and works out their pathing.
  */
 final class MapViewerDoodads {
+	/**
+	 * Maps with this many placed doodads and destructables make the doodads empty and load each where the camera first
+	 * sees it: all of them loaded at once were more than a phone's heap holds.
+	 */
+	private static final int LAZY_DOODADS_FROM = 8000;
+
 	private MapViewerDoodads() {
 	}
 
-	static void loadDoodadsAndDestructibles(final War3MapViewer viewer, final Warcraft3MapRuntimeObjectData modifications,
-			final War3MapW3i w3iFile) throws IOException {
+	/**
+	 * Queues the creation of the map's doodads and destructables onto the loader a slice at a time: a map with
+	 * thousands of them, which load models and textures, would otherwise hold the frame for as long as the app can be
+	 * left unpaused.
+	 */
+	static void queueDoodadsAndDestructibles(final War3MapViewer viewer,
+			final Warcraft3MapRuntimeObjectData modifications, final War3MapW3i w3iFile, final MapLoader loader)
+			throws IOException {
 		MapViewerLoading.applyModificationFile(viewer, viewer.doodadsData, viewer.doodadMetaData, modifications.getDoodads(),
 				WorldEditorDataType.DOODADS);
 		MapViewerLoading.applyModificationFile(viewer, viewer.doodadsData, viewer.destructableMetaData, modifications.getDestructibles(),
@@ -39,81 +59,127 @@ final class MapViewerDoodads {
 
 		final War3MapDoo doo = viewer.mapMpq.readDoodads(w3iFile);
 
+		final List<com.etheller.warsmash.parsers.w3x.doo.Doodad> placed = new ArrayList<>();
 		for (final com.etheller.warsmash.parsers.w3x.doo.Doodad doodad : doo.getDoodads()) {
-			if ((doodad.getFlags() & 0x2) == 0) {
+			if ((doodad.getFlags() & 0x2) != 0) {
+				placed.add(doodad);
+			}
+		}
+		viewer.lazyDoodads = placed.size() >= LAZY_DOODADS_FROM;
+		final LoadMapTask finish = () -> {
+			viewer.doodadTable = CDoodadTable.build(doo.getDoodads(), id -> {
+				final GameObject doodadRow = modifications.getDoodads().get(id);
+				return doodadRow == null ? null
+						: new float[] { doodadRow.readSLKTagFloat("maxPitch"), doodadRow.readSLKTagFloat("maxRoll") };
+			}, viewer.simulation.getTerrainData());
+			buildFlyerHeights(viewer, modifications, placed);
+
+			viewer.doodadsReady = true;
+			viewer.anyReady = true;
+		};
+		final LoadMapTask terrainDoodads = () -> loader.addSlices(doo.getTerrainDoodads(),
+				doodad -> loadTerrainDoodad(viewer, modifications, doodad), finish);
+		loader.addSlices(placed, doodad -> {
+			final float[] location = doodad.getLocation();
+			createDestructableOrDoodad(viewer, doodad.getId(), modifications, doodad.getVariation(), location,
+					doodad.getAngle(), doodad.getLife(), doodad.getScale());
+		}, () -> true, terrainDoodads, doo.getTerrainDoodads().size() + 1);
+	}
+
+	/**
+	 * Fliers keep their height above a surface made once from the map as placed: destructables the script removes or
+	 * adds later do not change it.
+	 */
+	private static void buildFlyerHeights(final War3MapViewer viewer, final Warcraft3MapRuntimeObjectData modifications,
+			final List<com.etheller.warsmash.parsers.w3x.doo.Doodad> placed) {
+		final List<float[]> flyOverAreas = new ArrayList<>();
+		for (final com.etheller.warsmash.parsers.w3x.doo.Doodad doodad : placed) {
+			if ((doodad.getLife() <= 0) || (modifications.getDoodads().get(doodad.getId()) != null)) {
 				continue;
 			}
-			final War3ID doodadId = doodad.getId();
-			final int doodadVariation = doodad.getVariation();
-			final float[] location = doodad.getLocation();
-			final float facingRadians = doodad.getAngle();
-			final short lifePercent = doodad.getLife();
-			final float[] scale = doodad.getScale();
-			createDestructableOrDoodad(viewer, doodadId, modifications, doodadVariation, location, facingRadians, lifePercent,
-					scale);
-		}
-
-		// Cliff/Terrain doodads.
-		for (final com.etheller.warsmash.parsers.w3x.doo.TerrainDoodad doodad : doo.getTerrainDoodads()) {
-			final GameObject row = modifications.getDoodads().get(doodad.getId());
-			String file = row.readSLKTag("file");//
-			if ("".equals(file)) {
-				final String blaBla = row.readSLKTag("file");
-				Log.info("bla");
+			final GameObject row = modifications.getDestructibles().get(doodad.getId());
+			if (row == null) {
+				continue;
 			}
-			if (file.toLowerCase().endsWith(".mdl")) {
+			final float flyHeight = row.readSLKTagFloat("flyH");
+			final ArgbImage pathing = flyHeight > 0 ? viewer.getDestructablePathingPixelMap(row) : null;
+			if (pathing == null) {
+				continue;
+			}
+			final int rotation = getPathingRotation(getDestructableFacing(row, doodad.getAngle()));
+			final boolean turned = (rotation == 90) || (rotation == 270);
+			final float halfWidth = (turned ? pathing.getHeight() : pathing.getWidth()) * 16f;
+			final float halfHeight = (turned ? pathing.getWidth() : pathing.getHeight()) * 16f;
+			final float[] location = doodad.getLocation();
+			flyOverAreas.add(new float[] { location[0] - halfWidth, location[1] - halfHeight, location[0] + halfWidth,
+					location[1] + halfHeight, flyHeight });
+		}
+		final Element flyerMap = viewer.miscData.get("FlyerMap");
+		final int maximizeRadius = flyerMap != null ? flyerMap.getFieldValue("MaximizeRadius") : 6;
+		final int smoothLevels = flyerMap != null ? flyerMap.getFieldValue("SmoothLevels") : 3;
+		viewer.terrain.buildFlyerHeights(maximizeRadius, smoothLevels, flyOverAreas);
+	}
+
+	private static void loadTerrainDoodad(final War3MapViewer viewer, final Warcraft3MapRuntimeObjectData modifications,
+			final com.etheller.warsmash.parsers.w3x.doo.TerrainDoodad doodad) {
+		final GameObject row = modifications.getDoodads().get(doodad.getId());
+		String file = row.readSLKTag("file");//
+		final MdxModel model;
+		if ((file == null) || MapViewerEffects.isNoModelPath(file)) {
+			// A doodad type without a model file (map dummies) is placed all the same, just not seen.
+			model = viewer.emptyModel();
+		}
+		else {
+			if (file.toLowerCase(Locale.ROOT).endsWith(".mdl")) {
 				file = file.substring(0, file.length() - 4);
 			}
-			if (!file.toLowerCase().endsWith(".mdx")) {
+			if (!file.toLowerCase(Locale.ROOT).endsWith(".mdx")) {
 				file += ".mdx";
 			}
-			final MdxModel model = (MdxModel) viewer.load(file, viewer.mapPathSolver, viewer.solverParams);
-
-			final String pathingTexture = row.readSLKTag("pathTex");
-			ArgbImage pathingTextureImage;
-			if ((pathingTexture != null) && (pathingTexture.length() > 0) && !"_".equals(pathingTexture)) {
-
-				pathingTextureImage = viewer.filePathToPathingMap.get(pathingTexture.toLowerCase());
-				if (pathingTextureImage == null) {
-					if (viewer.mapMpq.has(pathingTexture)) {
-						try {
-							pathingTextureImage = TgaFile.readTGAPixels(pathingTexture,
-									viewer.mapMpq.getResourceAsStream(pathingTexture));
-							viewer.filePathToPathingMap.put(pathingTexture.toLowerCase(), pathingTextureImage);
-						} catch (final Exception exc) {
-							Log.error(exc);
-						}
-					}
-				}
-			} else {
-				pathingTextureImage = null;
-			}
-			if (pathingTextureImage != null) {
-				// blit out terrain cells under this TerrainDoodad
-				final int textureWidth = pathingTextureImage.getWidth();
-				final int textureHeight = pathingTextureImage.getHeight();
-				final int textureWidthTerrainCells = textureWidth / 4;
-				final int textureHeightTerrainCells = textureHeight / 4;
-				final int minCellX = (int) doodad.getLocation()[0];
-				final int minCellY = (int) doodad.getLocation()[1];
-				final int maxCellX = (minCellX + textureWidthTerrainCells) - 1;
-				final int maxCellY = (minCellY + textureHeightTerrainCells) - 1;
-				for (int j = minCellY; j <= maxCellY; j++) {
-					for (int i = minCellX; i <= maxCellX; i++) {
-						viewer.terrain.removeTerrainCellWithoutFlush(i, j);
-						viewer.simulation.getTerrainData().hideCell(i, j);
-					}
-				}
-				viewer.terrain.flushRemovedTerrainCells();
-				viewer.simulation.getTerrainData().flushHiddenCells();
-			}
-
-			Log.info("Loading terrain doodad: " + file);
-			viewer.terrainDoodads.add(new TerrainDoodad(viewer, model, row, doodad, pathingTextureImage));
+			model = null;
 		}
 
-		viewer.doodadsReady = true;
-		viewer.anyReady = true;
+		final String pathingTexture = row.readSLKTag("pathTex");
+		ArgbImage pathingTextureImage;
+		if ((pathingTexture != null) && (pathingTexture.length() > 0) && !"_".equals(pathingTexture)) {
+
+			pathingTextureImage = viewer.filePathToPathingMap.get(pathingTexture.toLowerCase(Locale.ROOT));
+			if (pathingTextureImage == null) {
+				if (viewer.mapMpq.has(pathingTexture)) {
+					try {
+						pathingTextureImage = TgaFile.readTGAPixels(pathingTexture,
+								viewer.mapMpq.getResourceAsStream(pathingTexture));
+						viewer.filePathToPathingMap.put(pathingTexture.toLowerCase(Locale.ROOT), pathingTextureImage);
+					} catch (final Exception exc) {
+						Log.error(exc);
+					}
+				}
+			}
+		} else {
+			pathingTextureImage = null;
+		}
+		if (pathingTextureImage != null) {
+			// blit out terrain cells under this TerrainDoodad
+			final int textureWidth = pathingTextureImage.getWidth();
+			final int textureHeight = pathingTextureImage.getHeight();
+			final int textureWidthTerrainCells = textureWidth / 4;
+			final int textureHeightTerrainCells = textureHeight / 4;
+			final int minCellX = (int) doodad.getLocation()[0];
+			final int minCellY = (int) doodad.getLocation()[1];
+			final int maxCellX = (minCellX + textureWidthTerrainCells) - 1;
+			final int maxCellY = (minCellY + textureHeightTerrainCells) - 1;
+			for (int j = minCellY; j <= maxCellY; j++) {
+				for (int i = minCellX; i <= maxCellX; i++) {
+					viewer.terrain.removeTerrainCellWithoutFlush(i, j);
+					viewer.simulation.getTerrainData().hideCell(i, j);
+				}
+			}
+			viewer.terrain.flushRemovedTerrainCells();
+			viewer.simulation.getTerrainData().flushHiddenCells();
+		}
+
+		Log.info("Loading terrain doodad: " + file);
+		viewer.terrainDoodads.add(new TerrainDoodad(viewer, model, file, row, doodad, pathingTextureImage));
 	}
 
 	static void createDoodad(final War3MapViewer viewer, final GameObject row, final int doodadVariation, final float[] location,
@@ -122,12 +188,16 @@ final class MapViewerDoodads {
 		final float maxPitch = row.readSLKTagFloat("maxPitch");
 		final float maxRoll = row.readSLKTagFloat("maxRoll");
 		final float defScale = row.readSLKTagFloat("defScale");
-		final RenderDoodad renderDoodad = new RenderDoodad(viewer, model, row, location, scale, facingRadians, maxPitch,
-				maxRoll, defScale, doodadVariation);
+		final RenderDoodad renderDoodad = viewer.lazyDoodads
+				? RenderDoodad.createLazy(viewer, model, row, location, scale, facingRadians, maxPitch, maxRoll, defScale,
+						doodadVariation)
+				: new RenderDoodad(viewer, model, row, location, scale, facingRadians, maxPitch, maxRoll, defScale,
+						doodadVariation);
 		renderDoodad.instance.uniformScale(defScale);
+		renderDoodad.enableLazyClock();
 		viewer.doodads.add(renderDoodad);
-		if (renderDoodad.instance instanceof com.etheller.warsmash.viewer5.handlers.mdx.MdxComplexInstance) {
-			viewer.animatedDoodads.add(renderDoodad);
+		if (!viewer.lazyDoodads) {
+			viewer.pendingDoodads.add(renderDoodad);
 		}
 		viewer.decals.add(renderDoodad);
 	}
@@ -193,17 +263,40 @@ final class MapViewerDoodads {
 		BuildingShadow destructableShadow = null;
 		RemovablePathingMapInstance destructablePathing = null;
 		RemovablePathingMapInstance destructablePathingDeath = null;
-		final MdxModel model = getDoodadModel(viewer, doodadVariation, row);
-
-		final String portraitModelPath = row.readSLKTag("portraitmodel");
-		final MdxModel portraitModel = viewer.loadModelMdx(portraitModelPath);
+		// A walkable one (bridge, ramp, gate) is walked on by its model's bounds as soon as it stands, so its model is
+		// read at once; any other may be read in the background while the game goes on.
+		final boolean walkable = row.readSLKTagBoolean("walkable");
+		final MdxModel model;
+		if (row.readSLKTagBoolean("noRender") && !walkable) {
+			// Pathing and sight blockers are not drawn in game (data field noRender); a map may hold thousands.
+			model = viewer.emptyModel();
+		}
+		else {
+			final boolean deferBefore = viewer.setDeferModelLoadsInGame(!walkable);
+			try {
+				model = getDoodadModel(viewer, doodadVariation, row);
+			}
+			finally {
+				viewer.setDeferModelLoadsInGame(deferBefore);
+			}
+		}
+		final MdxModel portraitModel = viewer.loadWaitingModelMdx(row.readSLKTag("portraitmodel"));
+		final boolean waitForModel = model.isPending();
 
 		final float maxPitch = row.readSLKTagFloat("maxPitch");
 		final float maxRoll = row.readSLKTagFloat("maxRoll");
 		final String shadowString = row.readSLKTag("shadow");
+		String lateShadow = null;
 		if ((shadowString != null) && (shadowString.length() > 0) && !"_".equals(shadowString)
 				&& !"none".equalsIgnoreCase(shadowString)) {
-			destructableShadow = viewer.terrain.addShadow(shadowString, location[0], location[1]);
+			if (waitForModel) {
+				// whether the model casts a shadow of its own is known once it is built
+				lateShadow = shadowString;
+			}
+			else {
+				destructableShadow = viewer.terrain.addShadow(shadowString, location[0], location[1],
+						walkable || !viewer.dynamicShadowManager.castsSceneShadow(model, scale[2]));
+			}
 		}
 
 		final ArgbImage destructablePathingPixelMap = viewer.getDestructablePathingPixelMap(row);
@@ -231,9 +324,9 @@ final class MapViewerDoodads {
 		final float selectionScale = 1.0f;
 		simulationDestructable.setLife(viewer.simulation, simulationDestructable.getLife() * (lifePercent / 100f));
 		final RenderDestructable renderDestructable = new RenderDestructable(viewer, model, portraitModel, row, location,
-				scale, facingRadians, selectionScale, maxPitch, maxRoll, lifePercent, destructableShadow,
-				simulationDestructable, doodadVariation);
-		if (row.readSLKTagBoolean("walkable")) {
+				scale, facingRadians, selectionScale, maxPitch, maxRoll, lifePercent, destructableShadow, lateShadow,
+				waitForModel, true, simulationDestructable, doodadVariation);
+		if (walkable) {
 			final float angle = facingRadians;
 			BoundingBox boundingBox = model.bounds.getBoundingBox();
 			if (boundingBox == null) {
@@ -267,6 +360,9 @@ final class MapViewerDoodads {
 	static MdxModel getDoodadModel(final War3MapViewer viewer, final int doodadVariation, final GameObject row) {
 		String file = row.readSLKTag("file");
 		final int numVar = row.readSLKTagInt("numVar");
+		if ((file == null) || MapViewerEffects.isNoModelPath(file)) {
+			return viewer.emptyModel();
+		}
 
 		if (file.endsWith(".mdx") || file.endsWith(".mdl")) {
 			file = file.substring(0, file.length() - 4);
@@ -330,7 +426,11 @@ final class MapViewerDoodads {
 		final float minY = (float) StrictMath.min(StrictMath.min(y1prime, y2prime), StrictMath.min(y3prime, y4prime));
 		final float maxX = (float) StrictMath.max(StrictMath.max(x1prime, x2prime), StrictMath.max(x3prime, x4prime));
 		final float maxY = (float) StrictMath.max(StrictMath.max(y1prime, y2prime), StrictMath.max(y3prime, y4prime));
-		return new Rectangle(x + minX, y + minY, maxX - minX, maxY - minY);
+		// A model without extent is a point that can sit on the border of two nodes of the tree and overlap neither.
+		final float width = StrictMath.max(maxX - minX, 1f);
+		final float height = StrictMath.max(maxY - minY, 1f);
+		return new Rectangle(x + minX - ((width - (maxX - minX)) / 2), y + minY - ((height - (maxY - minY)) / 2), width,
+				height);
 	}
 
 	static CDestructable createDestructableForSavedGame(final War3MapViewer viewer, final CreatedDestructable created) {
@@ -348,6 +448,22 @@ final class MapViewerDoodads {
 	 */
 	static void setDoodadAnimation(final War3MapViewer viewer, final String doodadId, final Rectangle area, final float centerX,
 			final float centerY, final float radius, final boolean nearestOnly, final String animation) {
+		forDoodads(viewer, doodadId, area, centerX, centerY, radius, nearestOnly,
+				doodad -> doodad.playAnimation(animation));
+	}
+
+	/**
+	 * SetDoodadColor. Null area means every doodad of the type.
+	 */
+	static void setDoodadColor(final War3MapViewer viewer, final String doodadId, final Rectangle area, final float centerX,
+			final float centerY, final float radius, final boolean nearestOnly, final int playerColor) {
+		forDoodads(viewer, doodadId, area, centerX, centerY, radius, nearestOnly,
+				doodad -> doodad.setPlayerColor(playerColor));
+	}
+
+	private static void forDoodads(final War3MapViewer viewer, final String doodadId, final Rectangle area,
+			final float centerX, final float centerY, final float radius, final boolean nearestOnly,
+			final Consumer<RenderDoodad> action) {
 		RenderDoodad nearest = null;
 		float nearestDistance = Float.MAX_VALUE;
 		for (final RenderDoodad doodad : viewer.doodads) {
@@ -359,7 +475,7 @@ final class MapViewerDoodads {
 			final float distance = (dx * dx) + (dy * dy);
 			if (area != null) {
 				if (area.contains(doodad.getX(), doodad.getY())) {
-					doodad.playAnimation(animation);
+					action.accept(doodad);
 				}
 			}
 			else if (distance <= (radius * radius)) {
@@ -370,12 +486,12 @@ final class MapViewerDoodads {
 					}
 				}
 				else {
-					doodad.playAnimation(animation);
+					action.accept(doodad);
 				}
 			}
 		}
 		if (nearest != null) {
-			nearest.playAnimation(animation);
+			action.accept(nearest);
 		}
-	}
+	}
 }

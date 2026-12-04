@@ -5,6 +5,7 @@ import com.badlogic.gdx.math.Vector3;
 import com.etheller.warsmash.viewer5.EmittedObject;
 
 public class Ribbon extends EmittedObject<MdxComplexInstance, RibbonEmitter> {
+	private static final Matrix4 worldMatrixHeap = new Matrix4();
 	private static final float[] vectorHeap = new float[3];
 	private static final Vector3 belowHeap = new Vector3();
 	private static final Vector3 aboveHeap = new Vector3();
@@ -30,7 +31,7 @@ public class Ribbon extends EmittedObject<MdxComplexInstance, RibbonEmitter> {
 		final MdxNode node = instance.nodes[emitterObject.index];
 		final Vector3 pivot = node.pivot;
 		final float x = pivot.x, y = pivot.y, z = pivot.z;
-		final Matrix4 worldMatrix = node.worldMatrix;
+		final Matrix4 worldMatrix = node.getWorldMatrix(worldMatrixHeap);
 		final float[] vertices = this.vertices;
 
 		this.health = emitter.emitterObject.lifeSpan;

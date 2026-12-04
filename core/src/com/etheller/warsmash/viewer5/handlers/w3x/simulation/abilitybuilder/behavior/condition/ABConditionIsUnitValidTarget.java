@@ -56,7 +56,7 @@ public class ABConditionIsUnitValidTarget extends ABCondition {
 		}
 
 		return theUnit.canBeTargetedBy(game, theCaster, te, targetsAllowed,
-				BooleanAbilityTargetCheckReceiver.<CWidget>getInstance().reset());
+				new BooleanAbilityTargetCheckReceiver<CWidget>());
 	}
 
 	@Override

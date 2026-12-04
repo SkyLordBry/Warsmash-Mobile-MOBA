@@ -32,6 +32,22 @@ public interface CAbility extends CAbilityView, CExtensibleHandle {
 
 	void onDeath(CSimulation game, CUnit cUnit);
 
+	/** Once per step while the unit is dead (abilities do not tick then): what an ability still ends after death. */
+	default void onTickWhileDead(final CSimulation game, final CUnit unit) {
+	}
+
+	/** The unit leaves the game with this ability still on it: what it draws in the world must go with it. */
+	default void onUnitRemovedFromGame(final CSimulation game, final CUnit unit) {
+	}
+
+	/**
+	 * Whether the order events of an order this ability answers before the queue (checkBeforeQueue) fire before it
+	 * acts on the order rather than after.
+	 */
+	default boolean firesOrderEventsBeforeQueueCheck(final int orderId) {
+		return false;
+	}
+
 	/*
 	 * should fire for "permanent" abilities that are kept across unit type change
 	 */

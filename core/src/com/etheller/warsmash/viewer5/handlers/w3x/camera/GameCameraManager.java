@@ -26,10 +26,13 @@ public final class GameCameraManager extends CameraManager {
 	private static final float MIN_FOV = 20f;
 	private static final float MAX_FOV = 120f;
 	private static final float MIN_DISTANCE = 100f;
+	private static final float ZOFFSET_APPLY_SECONDS = 0.001f;
 	private static final float PAN_SPEED = 3000f;
-	private static final CameraRates INFINITE_CAMERA_RATES = new CameraRates(Float.POSITIVE_INFINITY,
-			Float.POSITIVE_INFINITY, Float.POSITIVE_INFINITY, Float.POSITIVE_INFINITY, Float.POSITIVE_INFINITY,
-			Float.POSITIVE_INFINITY);
+	// CameraSetSmoothingFactor: seconds the player's own camera movement takes to follow the keys per unit of the
+	// factor. Not measured.
+	private static final float SMOOTHING_SECONDS = 0.1f;
+	// SetCameraOrientController: how high above the unit's ground the eye stands. Not measured.
+	private static final float ORIENT_EYE_HEIGHT = 100f;
 	private final CameraPreset[] presets;
 	private final CameraSetup[] presetCameras;
 	private final CameraSetup[] presetCamerasInsert;
@@ -39,6 +42,13 @@ public final class GameCameraManager extends CameraManager {
 	private Rectangle cameraBounds;
 	private int currentPreset = 0;
 	private float fov;
+	/**
+	 * The far clipping distance the view has now. Measured on 1.29: a setup or field applied over a time brings it to
+	 * the new value over that time, like the other fields; at once, the far edge cut the ground the camera still
+	 * looked at from afar. Negative before the first step.
+	 */
+	private float farZ = -1;
+	private float farZRate = Float.POSITIVE_INFINITY;
 	private float projectionHeightScale = 1;
 	private boolean started;
 	private float targetZOffset = 0.0f;
@@ -47,6 +57,11 @@ public final class GameCameraManager extends CameraManager {
 	private float targetControllerYOffset;
 	private boolean targetControllerInheritOrientation;
 	private CustomCameraSetup customSetup;
+	private final boolean[] fieldBlockedFromInput = new boolean[CCameraField.VALUES.length];
+	private final float[] blockedFieldValue = new float[CCameraField.VALUES.length];
+	private boolean anyFieldBlockedFromInput;
+	private final CameraSetup inputBlockedSetup = new CameraSetup(0, 0, 0, 0, 0, 0, 0, 0);
+	private int cameraType;
 	private CameraRates customCameraRates;
 	private Vector2 panDestination;
 	private Vector2 panRate;
@@ -65,6 +80,21 @@ public final class GameCameraManager extends CameraManager {
 	private float localPitch;
 	private float localYaw;
 	private float localRoll;
+	private float smoothingFactor;
+	private float smoothVelocityX;
+	private float smoothVelocityY;
+	private RenderUnit orientUnit;
+	private float orientXOffset;
+	private float orientYOffset;
+	private boolean rotateModeActive;
+	private float rotatePivotX;
+	private float rotatePivotY;
+	private float rotateFrom;
+	private float rotateTo;
+	private float rotateDuration;
+	private float rotateElapsed;
+	private final Vector3 viewEye = new Vector3();
+	private final Vector3 viewTarget = new Vector3();
 	private final Vector3 viewForward = new Vector3();
 	private final Vector3 viewUp = new Vector3();
 	private final Vector3 viewRight = new Vector3();
@@ -189,6 +219,9 @@ public final class GameCameraManager extends CameraManager {
 		if (this.cinematicCamera != null) {
 			this.cinematicTime += deltaTime;
 		}
+		if (this.rotateModeActive) {
+			this.rotateElapsed += deltaTime;
+		}
 		updateView();
 	}
 
@@ -218,6 +251,9 @@ public final class GameCameraManager extends CameraManager {
 				cameraRate.distance, deltaTime);
 		this.verticalAngle = applyAtRateAngle(this.verticalAngle, (float) Math.toRadians(cameraPreset.getAoa() - 270),
 				(float) Math.toRadians(cameraRate.aoa), deltaTime);
+		final float farZTarget = Math.max(MIN_FAR_Z, cameraPreset.getFarZ());
+		this.farZ = (this.farZ < 0) || (cameraRate == CameraRates.INFINITY) ? farZTarget
+				: applyAtRate(this.farZ, farZTarget, this.farZRate, deltaTime);
 		final float fovDegrees = Math.min(MAX_FOV, Math.max(MIN_FOV, cameraPreset.getFov()));
 		this.fov = applyAtRate(this.fov, (float) Math.toRadians(fovDegrees / 2),
 				(float) Math.toRadians(cameraRate.fov / 2), deltaTime);
@@ -324,7 +360,68 @@ public final class GameCameraManager extends CameraManager {
 				(this.cinematicOnTarget ? this.target.z : 0) + modelPoint[2] + this.cinematicTemp[2]);
 	}
 
+	/**
+	 * The picture's camera. SetCameraOrientController and SetCameraRotateMode move only what is drawn: measured, the
+	 * rotation, eye and target the camera natives report stay those of the game camera.
+	 */
 	private void placeCamera(final Vector3 eye, final Vector3 lookAt) {
+		if ((this.cinematicCamera == null) && ((this.orientUnit != null) || this.rotateModeActive)) {
+			this.viewEye.set(eye);
+			this.viewTarget.set(lookAt);
+			if (this.orientUnit != null) {
+				orientView(this.viewEye, this.viewTarget);
+			}
+			if (this.rotateModeActive) {
+				rotateView(this.viewEye, this.viewTarget);
+			}
+			placeCameraView(this.viewEye, this.viewTarget);
+			return;
+		}
+		placeCameraView(eye, lookAt);
+	}
+
+	/** The eye on the unit, looking the way the unit faces, with the game camera's angle of attack. */
+	private void orientView(final Vector3 eye, final Vector3 lookAt) {
+		final boolean drawn = this.renderState.saved;
+		final float unitX = drawn ? this.orientUnit.getX() : this.orientUnit.getSimulationUnit().getX();
+		final float unitY = drawn ? this.orientUnit.getY() : this.orientUnit.getSimulationUnit().getY();
+		final double facing = Math.toRadians(this.orientUnit.getSimulationUnit().getFacing());
+		final double cosFacing = StrictMath.cos(facing);
+		final double sinFacing = StrictMath.sin(facing);
+		final float x = unitX + (float) ((this.orientXOffset * cosFacing) - (this.orientYOffset * sinFacing));
+		final float y = unitY + (float) ((this.orientXOffset * sinFacing) + (this.orientYOffset * cosFacing));
+		final float ground = this.groundHeight == null ? this.target.z : this.groundHeight.at(unitX, unitY);
+		eye.set(x, y, ground + this.targetZOffset + ORIENT_EYE_HEIGHT);
+		final double sinVertical = StrictMath.sin(this.verticalAngle);
+		final double cosVertical = StrictMath.cos(this.verticalAngle);
+		final double horizontal = facing - (Math.PI / 2);
+		lookAt.set(eye.x + (float) (-sinVertical * StrictMath.sin(horizontal) * 100),
+				eye.y + (float) (sinVertical * StrictMath.cos(horizontal) * 100),
+				eye.z + (float) (-cosVertical * 100));
+	}
+
+	/** The picture turned about the point, as far into the sweep as the time has come. */
+	private void rotateView(final Vector3 eye, final Vector3 lookAt) {
+		final double angle = currentRotateAngle();
+		final double cos = StrictMath.cos(angle);
+		final double sin = StrictMath.sin(angle);
+		turnAbout(eye, cos, sin);
+		turnAbout(lookAt, cos, sin);
+	}
+
+	private float currentRotateAngle() {
+		final float progress = this.rotateDuration > 0 ? Math.min(1f, this.rotateElapsed / this.rotateDuration) : 1f;
+		return this.rotateFrom + ((this.rotateTo - this.rotateFrom) * progress);
+	}
+
+	private void turnAbout(final Vector3 point, final double cos, final double sin) {
+		final double dx = point.x - this.rotatePivotX;
+		final double dy = point.y - this.rotatePivotY;
+		point.x = this.rotatePivotX + (float) ((dx * cos) - (dy * sin));
+		point.y = this.rotatePivotY + (float) ((dx * sin) + (dy * cos));
+	}
+
+	private void placeCameraView(final Vector3 eye, final Vector3 lookAt) {
 		if (this.cinematicCamera != null) {
 			// The model's own view, as the unit portraits show a model's camera.
 			this.camera.perspective(this.cinematicCamera.fieldOfView * 0.75f, this.camera.getAspect(),
@@ -348,7 +445,7 @@ public final class GameCameraManager extends CameraManager {
 		final CameraSetup setup = getCurrentSetup();
 		this.camera.perspective(this.projectionHeightScale == 1 ? this.fov
 				: 2 * (float) StrictMath.atan(StrictMath.tan(this.fov / 2) * this.projectionHeightScale), this.camera.getAspect(), Math.max(MIN_NEAR_Z, setup.getNearZ()),
-				Math.max(MIN_FAR_Z, setup.getFarZ()));
+				this.farZ < 0 ? Math.max(MIN_FAR_Z, setup.getFarZ()) : this.farZ);
 		if ((this.roll == 0) && (this.localPitch == 0) && (this.localYaw == 0) && (this.localRoll == 0)) {
 			this.camera.moveToAndFace(eye, lookAt, this.worldUp);
 			return;
@@ -393,20 +490,70 @@ public final class GameCameraManager extends CameraManager {
 	}
 
 	private CameraSetup getCurrentSetup() {
-		CameraSetup setup;
+		final CameraSetup setup = getInputSetup();
+		if (!this.anyFieldBlockedFromInput) {
+			return setup;
+		}
 		if (this.customSetup != null) {
-			setup = this.customSetup;
+			// What a script set is what the player's input has to leave in place afterwards.
+			for (final CCameraField field : CCameraField.VALUES) {
+				if (this.fieldBlockedFromInput[field.ordinal()]) {
+					this.blockedFieldValue[field.ordinal()] = setup.getField(field);
+				}
+			}
+			return setup;
 		}
-		else if (this.cameraPanControls.insertDown && !this.cameraPanControls.deleteDown) {
-			setup = this.presetCamerasInsert[this.currentPreset];
+		for (final CCameraField field : CCameraField.VALUES) {
+			this.inputBlockedSetup.setField(field, this.fieldBlockedFromInput[field.ordinal()]
+					? this.blockedFieldValue[field.ordinal()]
+					: setup.getField(field));
 		}
-		else if (!this.cameraPanControls.insertDown && this.cameraPanControls.deleteDown) {
-			setup = this.presetCamerasDelete[this.currentPreset];
+		return this.inputBlockedSetup;
+	}
+
+	private CameraSetup getInputSetup() {
+		if (this.customSetup != null) {
+			return this.customSetup;
 		}
-		else {
-			setup = this.presetCameras[this.currentPreset];
+		if (this.cameraPanControls.insertDown && !this.cameraPanControls.deleteDown) {
+			return this.presetCamerasInsert[this.currentPreset];
 		}
-		return setup;
+		if (!this.cameraPanControls.insertDown && this.cameraPanControls.deleteDown) {
+			return this.presetCamerasDelete[this.currentPreset];
+		}
+		return this.presetCameras[this.currentPreset];
+	}
+
+	/**
+	 * SetCameraFieldControlledByInput: while a field is not controlled by input, the zoom wheel and the rotate keys
+	 * leave it at the value it has (a script still sets it).
+	 */
+	public void setFieldControlledByInput(final CCameraField field, final boolean controlled) {
+		final int index = field.ordinal();
+		if (controlled == !this.fieldBlockedFromInput[index]) {
+			return;
+		}
+		if (!controlled) {
+			this.blockedFieldValue[index] = getCurrentSetup().getField(field);
+		}
+		this.fieldBlockedFromInput[index] = !controlled;
+		boolean any = false;
+		for (final boolean blocked : this.fieldBlockedFromInput) {
+			any |= blocked;
+		}
+		this.anyFieldBlockedFromInput = any;
+	}
+
+	public boolean isFieldControlledByInput(final CCameraField field) {
+		return !this.fieldBlockedFromInput[field.ordinal()];
+	}
+
+	public int getCameraType() {
+		return this.cameraType;
+	}
+
+	public void setCameraType(final int cameraType) {
+		this.cameraType = cameraType;
 	}
 
 	/**
@@ -513,6 +660,7 @@ public final class GameCameraManager extends CameraManager {
 		private float verticalAngle;
 		private float distance;
 		private float fov;
+		private float farZ;
 		private float roll;
 		private float localPitch;
 		private float localYaw;
@@ -530,6 +678,7 @@ public final class GameCameraManager extends CameraManager {
 		private boolean started;
 		private float cinematicTime;
 		private float cinematicRoll;
+		private float rotateElapsed;
 
 		private void save(final GameCameraManager camera) {
 			this.saved = true;
@@ -537,6 +686,7 @@ public final class GameCameraManager extends CameraManager {
 			this.verticalAngle = camera.verticalAngle;
 			this.distance = camera.distance;
 			this.fov = camera.fov;
+			this.farZ = camera.farZ;
 			this.roll = camera.roll;
 			this.localPitch = camera.localPitch;
 			this.localYaw = camera.localYaw;
@@ -554,6 +704,7 @@ public final class GameCameraManager extends CameraManager {
 			this.started = camera.started;
 			this.cinematicTime = camera.cinematicTime;
 			this.cinematicRoll = camera.cinematicRoll;
+			this.rotateElapsed = camera.rotateElapsed;
 		}
 
 		private void restore(final GameCameraManager camera) {
@@ -561,6 +712,7 @@ public final class GameCameraManager extends CameraManager {
 			camera.verticalAngle = this.verticalAngle;
 			camera.distance = this.distance;
 			camera.fov = this.fov;
+			camera.farZ = this.farZ;
 			camera.roll = this.roll;
 			camera.localPitch = this.localPitch;
 			camera.localYaw = this.localYaw;
@@ -578,6 +730,7 @@ public final class GameCameraManager extends CameraManager {
 			camera.started = this.started;
 			camera.cinematicTime = this.cinematicTime;
 			camera.cinematicRoll = this.cinematicRoll;
+			camera.rotateElapsed = this.rotateElapsed;
 			this.saved = false;
 		}
 	}
@@ -681,7 +834,21 @@ public final class GameCameraManager extends CameraManager {
 			else {
 				velocityX = 0;
 			}
-			this.target.add(velocityX * scrollFactor * deltaTime, velocityY * scrollFactor * deltaTime, 0);
+			float moveX = velocityX;
+			float moveY = velocityY;
+			if (this.smoothingFactor > 0) {
+				final float follow = 1f
+						- (float) StrictMath.exp(-deltaTime / (SMOOTHING_SECONDS * this.smoothingFactor));
+				this.smoothVelocityX += (velocityX - this.smoothVelocityX) * follow;
+				this.smoothVelocityY += (velocityY - this.smoothVelocityY) * follow;
+				moveX = this.smoothVelocityX;
+				moveY = this.smoothVelocityY;
+			}
+			else {
+				this.smoothVelocityX = velocityX;
+				this.smoothVelocityY = velocityY;
+			}
+			this.target.add(moveX * scrollFactor * deltaTime, moveY * scrollFactor * deltaTime, 0);
 		}
 		clampTargetToBounds();
 	}
@@ -707,10 +874,6 @@ public final class GameCameraManager extends CameraManager {
 	private void clearPan() {
 		this.panDestination = null;
 		this.panRate = null;
-	}
-
-	public void updateTargetZ(final float groundHeight) {
-		this.target.z = groundHeight + this.presets[this.currentPreset].getHeight() + this.targetZOffset;
 	}
 
 	public void scrolled(final int amount) {
@@ -787,6 +950,7 @@ public final class GameCameraManager extends CameraManager {
 	private void clearCustomSetup() {
 		this.customSetup = null;
 		this.customCameraRates = null;
+		this.farZRate = Float.POSITIVE_INFINITY;
 		clearPan();
 	}
 
@@ -811,6 +975,42 @@ public final class GameCameraManager extends CameraManager {
 	public void setTargetControllerOffset(final float xoffset, final float yoffset) {
 		this.targetControllerXOffset = xoffset;
 		this.targetControllerYOffset = yoffset;
+	}
+
+	/**
+	 * SetCameraOrientController: the picture is taken from the unit (null ends it). The game camera, which the camera
+	 * natives report, does not follow.
+	 */
+	public void setOrientController(final RenderUnit unit, final float xoffset, final float yoffset) {
+		syncToGameStep();
+		this.orientUnit = unit;
+		this.orientXOffset = xoffset;
+		this.orientYOffset = yoffset;
+	}
+
+	/**
+	 * SetCameraRotateMode: the picture sweeps the angle (radians) about the point over the duration and stays turned
+	 * until the game camera is reset. A sweep about the same point adds to the turn so far; about another point it
+	 * replaces it.
+	 */
+	public void setRotateMode(final float x, final float y, final float radians, final float duration) {
+		syncToGameStep();
+		float current = 0;
+		if (this.rotateModeActive && (Math.abs(x - this.rotatePivotX) < 1f)
+				&& (Math.abs(y - this.rotatePivotY) < 1f)) {
+			current = currentRotateAngle();
+		}
+		this.rotateModeActive = true;
+		this.rotatePivotX = x;
+		this.rotatePivotY = y;
+		this.rotateFrom = current;
+		this.rotateTo = current + radians;
+		this.rotateDuration = duration;
+		this.rotateElapsed = 0;
+	}
+
+	public void setSmoothingFactor(final float factor) {
+		this.smoothingFactor = factor;
 	}
 
 	public RenderUnit getTargetControllerUnit() {
@@ -948,6 +1148,9 @@ public final class GameCameraManager extends CameraManager {
 		case LOCAL_ROLL:
 			localRollRate = instant ? Float.POSITIVE_INFINITY : localDegreesTo(value, this.localRoll) / duration;
 			break;
+		case FARZ:
+			this.farZRate = farZRateTowards(value, duration);
+			break;
 		default:
 			break;
 		}
@@ -995,7 +1198,9 @@ public final class GameCameraManager extends CameraManager {
 			return;
 		}
 		this.customSetup = cameraSetup;
+		this.cameraType = cameraSetup.getCameraType();
 		setTargetZOffset(cameraSetup.getHeight(), forceDuration);
+		this.farZRate = farZRateTowards(cameraSetup.getFarZ(), forceDuration);
 		if (forceDuration > 0) {
 			this.customCameraRates = ratesTowards(cameraSetup, forceDuration);
 			if (doPan) {
@@ -1029,6 +1234,13 @@ public final class GameCameraManager extends CameraManager {
 				localDegreesTo(setup.getLocalRoll(), this.localRoll) / duration);
 	}
 
+	private float farZRateTowards(final float farZ, final float duration) {
+		if ((duration <= 0) || (this.farZ < 0)) {
+			return Float.POSITIVE_INFINITY;
+		}
+		return Math.abs(Math.max(MIN_FAR_Z, farZ) - this.farZ) / duration;
+	}
+
 	private static float localDegreesTo(final float degrees, final float currentRadians) {
 		return angleBetween(degrees, (float) Math.toDegrees(currentRadians));
 	}
@@ -1040,7 +1252,14 @@ public final class GameCameraManager extends CameraManager {
 
 	public void applyCameraSetup(CustomCameraSetup cameraSetup, boolean doPan, boolean panTimed) {
 		syncToGameStep();
+		this.rotateModeActive = false;
 		this.customSetup = cameraSetup;
+		this.farZRate = Float.POSITIVE_INFINITY;
+		this.cameraType = cameraSetup.getCameraType();
+		// Measured on 1.29: the angles, distance and field of view are the setup's in the same call, the height of the
+		// setup's target a step later.
+		moveFields(cameraSetup, CameraRates.INFINITY, 0);
+		setTargetZOffset(cameraSetup.getHeight(), ZOFFSET_APPLY_SECONDS);
 		if (doPan) {
 			if (panTimed) {
 				panTo(cameraSetup.getDestPositionX(), cameraSetup.getDestPositionY());
@@ -1053,6 +1272,9 @@ public final class GameCameraManager extends CameraManager {
 
 	public void resetToGameCamera(final float duration) {
 		syncToGameStep();
+		releaseTargetController();
+		this.orientUnit = null;
+		this.rotateModeActive = false;
 		if (this.cinematicCamera != null) {
 			// Measured on 1.29: the game camera comes back looking at the point the model's camera looked at.
 			setTarget(this.noisyTarget.x, this.noisyTarget.y);
@@ -1069,11 +1291,18 @@ public final class GameCameraManager extends CameraManager {
 		}
 		else {
 			this.customCameraRates = ratesTowards(getCurrentSetup(), duration);
+			this.farZRate = farZRateTowards(getCurrentSetup().getFarZ(), duration);
 		}
+	}
+
+	/** A camera placed or panned by a call ends the follow that SetCameraTargetController set up. */
+	private void releaseTargetController() {
+		this.targetControllerUnit = null;
 	}
 
 	public void panToTimed(float x, float y, float duration) {
 		syncToGameStep();
+		releaseTargetController();
 		if (duration == 0) {
 			setTarget(x, y);
 		}
@@ -1095,6 +1324,7 @@ public final class GameCameraManager extends CameraManager {
 
 	public void panTo(float x, float y) {
 		syncToGameStep();
+		releaseTargetController();
 		clearPan();
 		this.panDestination = clampToBounds(new Vector2(x, y));
 		// Measured on 1.29: a pan goes straight to the point, 3000 a second along the way, whatever the rates.
@@ -1116,6 +1346,7 @@ public final class GameCameraManager extends CameraManager {
 
 	public void jumpTo(final float x, final float y) {
 		syncToGameStep();
+		releaseTargetController();
 		clearPan();
 		final Vector2 destination = clampToBounds(new Vector2(x, y));
 		setTarget(destination.x, destination.y);

@@ -13,6 +13,7 @@ import com.etheller.interpreter.ast.util.CExtensibleHandle;
 import com.etheller.interpreter.ast.value.CodeJassValue;
 import com.etheller.interpreter.ast.value.StructJassValue;
 import com.etheller.warsmash.parsers.jass.scope.CommonTriggerExecutionScope;
+import com.etheller.warsmash.viewer5.handlers.w3x.save.SavedTransient;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CSimulation;
 
 public class CTimerJass extends CTimerJassBase implements CExtensibleHandle, CAllocatedHandle {
@@ -23,6 +24,7 @@ public class CTimerJass extends CTimerJassBase implements CExtensibleHandle, CAl
 	private StructJassValue structJassValue;
 	private CodeJassValue handlerFunc;
 	private final List<Trigger> eventTriggers = new ArrayList<>();
+	@SavedTransient
 	private CommonTriggerExecutionScope cachedHandlerScope;
 
 	public CTimerJass(final int handleId) {

@@ -1,8 +1,5 @@
 package com.etheller.warsmash.android;
 
-import static com.etheller.warsmash.launcher.LauncherKeys.KEY_CRASH_LOGS;
-import static com.etheller.warsmash.launcher.LauncherKeys.PREFERENCES;
-
 import java.io.BufferedReader;
 import java.io.File;
 import java.io.IOException;
@@ -31,14 +28,16 @@ import com.etheller.warsmash.BuildInfo;
 import com.etheller.warsmash.datasources.GraphicsSettings;
 import com.etheller.warsmash.launcher.CrashReport;
 import com.etheller.warsmash.launcher.LauncherOptions;
+import com.etheller.warsmash.launcher.ProblemReport;
 
 /**
- * The opt-in crash log: written when the program crashes and the player turned "Save crash logs" on. The copy the
- * player can reach is in Documents/Warsmash (the app's own external folder before Android 10); the copies the app
- * shares from are in its private files. Nothing is sent anywhere by the app.
+ * The crash log, written when the program crashes while the session logs are on, and the problem report made with
+ * them: both are kept in the app's private files; a report is also copied to Download/Warsmash, where the player finds
+ * it to attach to a GitHub issue. Nothing is sent anywhere by the app.
  */
 final class CrashLogs {
 	private static final String TAG = "Warsmash";
+	/** The folder under Download the reports are copied to. */
 	static final String FOLDER = "Warsmash";
 	private static final String SHARED_FOLDER = "crash-logs";
 	private static final long LOGCAT_MILLIS = 5000;
@@ -82,13 +81,7 @@ final class CrashLogs {
 	}
 
 	static boolean enabled(final Context context) {
-		return context.getSharedPreferences(PREFERENCES, Context.MODE_PRIVATE).getBoolean(KEY_CRASH_LOGS, false);
-	}
-
-	/** Where the player finds the logs, as the consent says. */
-	static String location(final Context context) {
-		return Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q ? "Documents/" + FOLDER
-				: "Android/data/" + context.getPackageName() + "/files/Documents/" + FOLDER;
+		return AndroidSessionLog.enabled(context);
 	}
 
 	/** The folder the share goes from; the provider serves only this one. */
@@ -101,6 +94,25 @@ final class CrashLogs {
 		final String[] names = privateFolder(context).list();
 		final String newest = names == null ? null : CrashReport.newest(Arrays.asList(names));
 		return newest == null ? null : new File(privateFolder(context), newest);
+	}
+
+	/** The crash logs, newest first. */
+	static List<File> all(final Context context) {
+		final List<String> names = new ArrayList<>();
+		final String[] listed = privateFolder(context).list();
+		if (listed != null) {
+			for (final String name : listed) {
+				if (CrashReport.isCrashLog(name)) {
+					names.add(name);
+				}
+			}
+		}
+		names.sort((a, b) -> b.compareTo(a));
+		final List<File> files = new ArrayList<>();
+		for (final String name : names) {
+			files.add(new File(privateFolder(context), name));
+		}
+		return files;
 	}
 
 	/** Writes the report of a crash; never throws, as the program is already going down. */
@@ -130,34 +142,32 @@ final class CrashLogs {
 			details.renderer = CrashReport.rendererFrom(details.log);
 			details.graphics = graphics(game);
 			details.map = map(game);
-			final long time = details.time;
-			final String name = CrashReport.fileName(time, ZoneId.systemDefault());
-			final byte[] text = CrashReport.text(details, ZoneId.systemDefault()).getBytes(StandardCharsets.UTF_8);
-			final File own = new File(privateFolder(game), name);
-			own.getParentFile().mkdirs();
-			try (OutputStream out = new java.io.FileOutputStream(own)) {
-				out.write(text);
-			}
-			try {
-				saveForPlayer(game, name, text);
-			}
-			catch (final IOException | RuntimeException e) {
-				Log.e(TAG, "Unable to save the crash log where the player finds it", e);
-			}
-			final String[] kept = privateFolder(game).list();
-			if (kept != null) {
-				for (final String old : CrashReport.expired(Arrays.asList(kept), CrashReport.KEEP)) {
-					new File(privateFolder(game), old).delete();
-				}
-			}
+			details.memory = memoryAtCrash(game);
+			final String name = CrashReport.fileName(details.time, ZoneId.systemDefault());
+			store(game, name, CrashReport.text(details, ZoneId.systemDefault()).getBytes(StandardCharsets.UTF_8));
 		}
 		catch (final Throwable e) {
 			Log.e(TAG, "Unable to write the crash log", e);
 		}
 	}
 
+	/** Keeps a log in the private folder and drops the oldest ones. */
+	static void store(final Context context, final String name, final byte[] text) throws IOException {
+		final File own = new File(privateFolder(context), name);
+		own.getParentFile().mkdirs();
+		try (OutputStream out = new java.io.FileOutputStream(own)) {
+			out.write(text);
+		}
+		final String[] kept = privateFolder(context).list();
+		if (kept != null) {
+			for (final String old : CrashReport.expired(Arrays.asList(kept), CrashReport.KEEP)) {
+				new File(privateFolder(context), old).delete();
+			}
+		}
+	}
+
 	/** The app's own log: an app may read it without a permission, and only its own process's lines. */
-	private static List<String> ownLog() {
+	static List<String> ownLog() {
 		final List<String> lines = new ArrayList<>();
 		final Thread reader = new Thread(() -> {
 			Process process = null;
@@ -198,7 +208,7 @@ final class CrashLogs {
 		}
 	}
 
-	private static String graphics(final Context context) {
+	static String graphics(final Context context) {
 		try {
 			final EngineSettings engine = new EngineSettings(context);
 			return "set=" + engine.graphics(GraphicsSettings.KEY_SET, "")
@@ -214,6 +224,17 @@ final class CrashLogs {
 		}
 	}
 
+	/** The memory notes of this run with the state now; never fails, a game that ran out of memory has little room. */
+	private static String memoryAtCrash(final Context context) {
+		try {
+			MemoryState.note(context, "crash");
+		}
+		catch (final Throwable e) {
+			Log.w(TAG, "Unable to note the memory at the crash", e);
+		}
+		return MemoryState.recent(context);
+	}
+
 	private static String map(final AndroidLauncher game) {
 		try {
 			return game.currentMapFile();
@@ -223,79 +244,168 @@ final class CrashLogs {
 		}
 	}
 
-	/** The copy in Documents/Warsmash, or in the app's external folder where MediaStore cannot make one. */
-	private static void saveForPlayer(final Context context, final String name, final byte[] text)
-			throws IOException {
-		if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-			final ContentResolver resolver = context.getContentResolver();
-			final ContentValues values = new ContentValues();
-			values.put(MediaStore.MediaColumns.DISPLAY_NAME, name);
-			values.put(MediaStore.MediaColumns.MIME_TYPE, "text/plain");
-			values.put(MediaStore.MediaColumns.RELATIVE_PATH, Environment.DIRECTORY_DOCUMENTS + "/" + FOLDER);
-			final Uri uri = resolver.insert(MediaStore.Files.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY),
-					values);
-			if (uri == null) {
-				throw new IOException("MediaStore made no file");
+	/**
+	 * The part of a problem report the phone knows: the build, the device, the graphics, the session logs and the
+	 * crash logs. Blocks while the logs are read, so not for the main thread.
+	 */
+	static ProblemReport.Request reportRequest(final Context context) {
+		final ProblemReport.Request request = new ProblemReport.Request();
+		request.time = System.currentTimeMillis();
+		final BuildInfo build = BuildInfo.current();
+		request.facts.put("App version", build.getVersionName());
+		request.facts.put("Commit", build.getBuildId());
+		request.facts.put("Device", Build.MANUFACTURER + " " + Build.MODEL);
+		request.facts.put("Android", Build.VERSION.RELEASE + " (API " + Build.VERSION.SDK_INT + ")");
+		request.sessionLogs.addAll(AndroidSessionLog.sessions(context));
+		String renderer = null;
+		for (final File session : request.sessionLogs) {
+			try {
+				renderer = CrashReport.rendererFrom(
+						java.nio.file.Files.readAllLines(session.toPath(), StandardCharsets.UTF_8));
 			}
-			try (OutputStream out = resolver.openOutputStream(uri)) {
-				if (out == null) {
-					throw new IOException("MediaStore opened no file");
-				}
-				out.write(text);
+			catch (final IOException | RuntimeException e) {
+				// An earlier session may name it.
 			}
-			dropOldMediaStoreLogs(resolver);
-			return;
-		}
-		final File folder = context.getExternalFilesDir(Environment.DIRECTORY_DOCUMENTS);
-		if (folder == null) {
-			throw new IOException("No external folder");
-		}
-		final File shown = new File(folder, FOLDER);
-		shown.mkdirs();
-		try (OutputStream out = new java.io.FileOutputStream(new File(shown, name))) {
-			out.write(text);
-		}
-		final String[] names = shown.list();
-		if (names != null) {
-			for (final String old : CrashReport.expired(Arrays.asList(names), CrashReport.KEEP)) {
-				new File(shown, old).delete();
+			if (renderer != null) {
+				break;
 			}
 		}
+		request.facts.put("GPU", renderer != null ? renderer : "not in the session logs (it is logged once a game runs)");
+		request.facts.put("Graphics", graphics(context));
+		final String simulationThread = System.getProperty("warsmash.simthread");
+		if (simulationThread != null) {
+			request.facts.put("Simulation thread", simulationThread);
+		}
+		request.crashLogs.addAll(all(context));
+		final String exit = ExitLogs.lastSummary(context);
+		if (exit != null) {
+			request.facts.put("Last abnormal process exit", exit);
+		}
+		return request;
 	}
 
-	/** The app sees only the files it made itself, which is exactly the crash logs to rotate. */
-	private static void dropOldMediaStoreLogs(final ContentResolver resolver) {
-		final Uri files = MediaStore.Files.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY);
+	/**
+	 * Where a report is copied for the player, as a file manager shows it: Download/Warsmash, or the app's own folder
+	 * before Android 10 when the app may not write to Download.
+	 */
+	static String reportLocation(final Context context) {
+		if ((Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) || publicDownloadsWritable(context)) {
+			return Environment.DIRECTORY_DOWNLOADS + "/" + FOLDER;
+		}
+		return "Android/data/" + context.getPackageName() + "/files/" + Environment.DIRECTORY_DOWNLOADS;
+	}
+
+	private static boolean publicDownloadsWritable(final Context context) {
+		return context.checkSelfPermission(android.Manifest.permission.WRITE_EXTERNAL_STORAGE)
+				== android.content.pm.PackageManager.PERMISSION_GRANTED;
+	}
+
+	/**
+	 * Copies a report where the player finds it ({@link #reportLocation}); only the newest {@link ProblemReport#KEEP}
+	 * stay there. Blocks while the file is copied, so not for the main thread.
+	 *
+	 * @return the copy as a file manager shows it
+	 */
+	static String publish(final Context context, final File report) throws IOException {
+		if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+			return publishToDownloads(context, report);
+		}
+		final String name = report.getName();
+		final File folder = publicDownloadsWritable(context) ? publicFolder()
+				: context.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS);
+		if ((folder == null) || (!folder.isDirectory() && !folder.mkdirs())) {
+			throw new IOException("No folder for the report");
+		}
+		java.nio.file.Files.copy(report.toPath(), new File(folder, name).toPath(),
+				java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+		final List<String> reports = new ArrayList<>();
+		final String[] listed = folder.list();
+		if (listed != null) {
+			for (final String other : listed) {
+				if (ProblemReport.isReport(other)) {
+					reports.add(other);
+				}
+			}
+		}
+		reports.sort(null);
+		for (int i = 0; i < (reports.size() - ProblemReport.KEEP); i++) {
+			new File(folder, reports.get(i)).delete();
+		}
+		return reportLocation(context) + "/" + name;
+	}
+
+	@SuppressWarnings("deprecation")
+	private static File publicFolder() {
+		return new File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS), FOLDER);
+	}
+
+	/** Android 10 on: through the media store, which needs no permission for the app's own files. */
+	private static String publishToDownloads(final Context context, final File report) throws IOException {
+		final String name = report.getName();
+		final ContentResolver resolver = context.getContentResolver();
+		final Uri downloads = MediaStore.Downloads.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY);
+		final String relative = Environment.DIRECTORY_DOWNLOADS + "/" + FOLDER;
+		final ContentValues values = new ContentValues();
+		values.put(MediaStore.MediaColumns.DISPLAY_NAME, name);
+		values.put(MediaStore.MediaColumns.MIME_TYPE, "application/zip");
+		values.put(MediaStore.MediaColumns.RELATIVE_PATH, relative);
+		values.put(MediaStore.MediaColumns.IS_PENDING, 1);
+		final Uri uri = resolver.insert(downloads, values);
+		if (uri == null) {
+			throw new IOException("MediaStore made no file");
+		}
+		try (OutputStream out = resolver.openOutputStream(uri)) {
+			if (out == null) {
+				throw new IOException("MediaStore opened no file");
+			}
+			java.nio.file.Files.copy(report.toPath(), out);
+		}
+		catch (final IOException | RuntimeException e) {
+			resolver.delete(uri, null, null);
+			throw e;
+		}
+		final ContentValues done = new ContentValues();
+		done.put(MediaStore.MediaColumns.IS_PENDING, 0);
+		resolver.update(uri, done, null, null);
+		// The app sees only the files it made itself, which is exactly the reports to rotate.
 		final List<String> names = new ArrayList<>();
 		final List<Long> ids = new ArrayList<>();
-		try (Cursor cursor = resolver.query(files,
+		try (Cursor cursor = resolver.query(downloads,
 				new String[] { MediaStore.MediaColumns._ID, MediaStore.MediaColumns.DISPLAY_NAME },
-				MediaStore.MediaColumns.RELATIVE_PATH + " LIKE ?",
-				new String[] { Environment.DIRECTORY_DOCUMENTS + "/" + FOLDER + "%" }, null)) {
+				MediaStore.MediaColumns.RELATIVE_PATH + " LIKE ?", new String[] { relative + "%" }, null)) {
 			while ((cursor != null) && cursor.moveToNext()) {
-				ids.add(cursor.getLong(0));
-				names.add(cursor.getString(1));
+				if (ProblemReport.isReport(cursor.getString(1))) {
+					ids.add(cursor.getLong(0));
+					names.add(cursor.getString(1));
+				}
 			}
 		}
-		final List<String> expired = CrashReport.expired(names, CrashReport.KEEP);
+		final List<String> sorted = new ArrayList<>(names);
+		sorted.sort(null);
+		final List<String> expired = sorted.subList(0, Math.max(0, sorted.size() - ProblemReport.KEEP));
 		for (int i = 0; i < names.size(); i++) {
 			if (expired.contains(names.get(i))) {
-				resolver.delete(android.content.ContentUris.withAppendedId(files, ids.get(i)), null, null);
+				resolver.delete(android.content.ContentUris.withAppendedId(downloads, ids.get(i)), null, null);
 			}
 		}
+		// The media store renames a file whose name is taken.
+		String shown = name;
+		try (Cursor cursor = resolver.query(uri, new String[] { MediaStore.MediaColumns.DISPLAY_NAME }, null, null,
+				null)) {
+			if ((cursor != null) && cursor.moveToFirst() && (cursor.getString(0) != null)) {
+				shown = cursor.getString(0);
+			}
+		}
+		return relative + "/" + shown;
 	}
 
-	/** The share sheet for the newest log; false when there is none. */
-	static boolean share(final Context context) {
-		final File log = latest(context);
-		if (log == null) {
-			return false;
-		}
+	/** The share sheet for a file of the private folder. */
+	static boolean share(final Context context, final File log, final String subject) {
 		final Uri uri = CrashLogProvider.uri(context, log.getName());
 		final Intent send = new Intent(Intent.ACTION_SEND);
-		send.setType("text/plain");
+		send.setType(CrashLogProvider.type(log.getName()));
 		send.putExtra(Intent.EXTRA_STREAM, uri);
-		send.putExtra(Intent.EXTRA_SUBJECT, "Warsmash crash log");
+		send.putExtra(Intent.EXTRA_SUBJECT, subject);
 		send.setClipData(ClipData.newRawUri(log.getName(), uri));
 		send.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
 		final Intent chooser = Intent.createChooser(send, null);

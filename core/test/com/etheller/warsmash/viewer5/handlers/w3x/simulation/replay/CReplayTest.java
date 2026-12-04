@@ -9,7 +9,11 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
+import java.io.DataInputStream;
+import java.io.DataOutputStream;
+import java.io.EOFException;
 import java.io.IOException;
+import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
@@ -19,11 +23,15 @@ import java.util.function.ToIntFunction;
 
 import org.junit.jupiter.api.Test;
 
+import com.etheller.warsmash.launcher.ProjectInfo;
 import com.etheller.warsmash.testing.TestObjects;
 import com.etheller.warsmash.util.GameDataConstants;
 import com.etheller.warsmash.util.WarsmashConstants;
+import com.etheller.warsmash.viewer5.handlers.w3x.replay.GameReplays;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CPlayerStateListener.CPlayerStateNotifier;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CGameStartTime;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CSimulation;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.ChecksumSteps;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.ai.AIDifficulty;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.campaign.CGameCache;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.config.CBasePlayer;
@@ -154,6 +162,89 @@ public class CReplayTest {
 		return player;
 	}
 
+	/** A checksum made in the two steps after each multiple of the interval, of the gold of the first step's game. */
+	private static ChecksumSteps spread() {
+		return new ChecksumSteps() {
+			private int start = -1;
+			private int value;
+			private int lastTick = -1;
+			private boolean finished;
+			private int got;
+
+			@Override
+			public boolean afterStep(final CSimulation game) {
+				final int tick = game.getGameTurnTick();
+				if (tick == this.lastTick) {
+					return this.finished;
+				}
+				this.lastTick = tick;
+				this.finished = false;
+				if ((tick % INTERVAL) == 0) {
+					this.start = tick;
+					this.got = GOLD_CHECKSUM.applyAsInt(game);
+				}
+				else if ((this.start >= 0) && (tick == (this.start + 2))) {
+					this.value = (this.got * 31) + GOLD_CHECKSUM.applyAsInt(game);
+					this.finished = true;
+				}
+				return this.finished;
+			}
+
+			@Override
+			public int startTick() {
+				return this.start;
+			}
+
+			@Override
+			public int value() {
+				return this.value;
+			}
+		};
+	}
+
+	@Test
+	void aChecksumSpreadOverStepsIsNamedByItsLastStepAndMatchesOnPlayback() throws IOException {
+		final CSimulation recorded = gameWithPlayers(300);
+		final ByteArrayOutputStream bytes = new ByteArrayOutputStream();
+		final CReplayWriter writer = new CReplayWriter(bytes, header());
+		final CReplayRecorder recorder = new CReplayRecorder(recorded, writer, spread());
+		while (recorded.getGameTurnTick() < 75) {
+			step(recorded);
+			recorder.afterStep();
+		}
+		recorder.finish();
+		final CReplay replay = CReplay.read(new ByteArrayInputStream(bytes.toByteArray()));
+		assertEquals(Arrays.asList(22, 42, 62), tickOf(replay));
+		assertFalse(replay.getHeader().isWholeChecksums());
+
+		final CSimulation played = gameWithPlayers(300);
+		final CReplayPlayer player = new CReplayPlayer(replay, played, spread());
+		while (player.canStep()) {
+			player.beforeStep();
+			step(played);
+			player.afterStep();
+		}
+		assertEquals(-1, player.getDesyncTick(), player.report());
+		assertEquals(3, player.getChecksumsCompared());
+	}
+
+	@Test
+	void aReplayOfFormat7HasItsChecksumsMadeAllAtOnce() throws IOException {
+		final ByteArrayOutputStream bytes = new ByteArrayOutputStream();
+		new CReplayWriter(bytes, header()).close();
+		final byte[] file = bytes.toByteArray();
+		file[7] = 7;
+		assertTrue(CReplay.readHeader(new ByteArrayInputStream(file)).isWholeChecksums());
+	}
+
+	private static List<Integer> tickOf(final CReplay replay) {
+		final List<Integer> ticks = new ArrayList<>();
+		for (final CReplay.Checksum checksum : replay.getChecksums()) {
+			ticks.add(checksum.getTick());
+		}
+		return ticks;
+	}
+
 	@Test
 	void theHeaderKeepsWhichSlotsPlayedWithAKeyboardAndMouse() throws IOException {
 		final CReplayHeader marked = header().withKeyboardAndMouseSlots((1 << 2) | (1 << 5));
@@ -179,8 +270,7 @@ public class CReplayTest {
 
 		assertEquals(-1, player.getDesyncTick(), player.report());
 		assertEquals(75, played.getGameTurnTick());
-		// Steps 20, 40 and 60, and the replay's last step.
-		assertEquals(4, player.getChecksumsCompared());
+		assertEquals(3, player.getChecksumsCompared());
 		assertEquals(8, player.getCommandsApplied());
 		for (int i = 0; i < WarsmashConstants.MAX_PLAYERS; i++) {
 			assertEquals(recorded.getPlayer(i).getGold(), played.getPlayer(i).getGold(), "player " + i);
@@ -208,9 +298,20 @@ public class CReplayTest {
 			player.afterStep();
 		}
 		assertEquals(40, player.getDesyncTick());
-		// Steps 40 and 60, and the replay's last step.
-		assertEquals(3, player.getDesyncCount());
+		assertEquals(2, player.getDesyncCount());
 		assertTrue(player.report().startsWith("result=DESYNC"));
+	}
+
+	@Test
+	public void aDamagedLengthRunsOutOfDataInsteadOfMemory() throws IOException {
+		final byte[] ten = new byte[10];
+		assertThrows(EOFException.class,
+				() -> CReplay.readBytes(new DataInputStream(new ByteArrayInputStream(ten)), Integer.MAX_VALUE));
+		assertThrows(CReplayException.class,
+				() -> CReplay.readBytes(new DataInputStream(new ByteArrayInputStream(ten)), -5));
+		final byte[] big = new byte[200000];
+		big[199999] = 7;
+		assertArrayEquals(big, CReplay.readBytes(new DataInputStream(new ByteArrayInputStream(big)), big.length));
 	}
 
 	@Test
@@ -284,6 +385,23 @@ public class CReplayTest {
 		assertEquals(40, played.getGameTurnTick());
 		assertEquals(2, player.getChecksumsCompared());
 		assertEquals(-1, player.getDesyncTick());
+	}
+
+	@Test
+	public void aChecksumThatFailsStopsTheRecordingAndNotTheGame() throws IOException {
+		final CSimulation game = gameWithPlayers(0);
+		final ByteArrayOutputStream bytes = new ByteArrayOutputStream();
+		final CReplayWriter writer = new CReplayWriter(bytes, header());
+		final CReplayRecorder recorder = new CReplayRecorder(game, writer, INTERVAL, simulation -> {
+			throw new IllegalStateException("checksum");
+		});
+		while (game.getGameTurnTick() < 25) {
+			step(game);
+			recorder.afterStep();
+		}
+		assertTrue(recorder.isStopped());
+		assertFalse(recorder.isEnded());
+		assertEquals(25, game.getGameTurnTick());
 	}
 
 	@Test
@@ -431,16 +549,163 @@ public class CReplayTest {
 				at = i;
 			}
 		}
-		assertTrue(at > 0, "the mask closes the header");
-		final byte[] old = new byte[now.length - 4];
-		System.arraycopy(now, 0, old, 0, at);
-		System.arraycopy(now, at + 4, old, at, now.length - at - 4);
+		assertTrue(at > 0, "the mask is the last number of the header");
+		// The authorship line follows the mask, so a format 4 file ends where the mask began.
+		final byte[] old = Arrays.copyOf(now, at);
 		old[7] = 4;
 		final CReplayHeader read = CReplay.readHeader(new ByteArrayInputStream(old));
 		assertEquals("test", read.getEngineVersion());
 		assertEquals(1337, read.getSeed());
 		assertFalse(read.usesKeyboardAndMouse(2));
 		assertFalse(CReplay.read(new ByteArrayInputStream(old)).getHeader().usesKeyboardAndMouse(2));
+	}
+
+	@Test
+	public void theHeaderNamesTheProjectAndAFormat5FileStillReads() throws IOException {
+		final ByteArrayOutputStream bytes = new ByteArrayOutputStream();
+		new CReplayWriter(bytes, header()).close();
+		final byte[] now = bytes.toByteArray();
+		final ByteArrayOutputStream line = new ByteArrayOutputStream();
+		new DataOutputStream(line).writeUTF(ProjectInfo.AUTHORSHIP);
+		assertTrue(new String(now, StandardCharsets.ISO_8859_1).contains(ProjectInfo.NAME + " by " + ProjectInfo.AUTHOR));
+		// Format 5 ended its header with the mask, so cutting the line out (it sits before the body) makes one.
+		final byte[] lineBytes = line.toByteArray();
+		int at = -1;
+		for (int i = 8; (i + lineBytes.length <= now.length) && (at < 0); i++) {
+			if (Arrays.equals(Arrays.copyOfRange(now, i, i + lineBytes.length), lineBytes)) {
+				at = i;
+			}
+		}
+		assertTrue(at > 0);
+		// The campaign game mark of format 7 sits right before the line, the simulation version of format 9 and the
+		// start time of format 10 after it.
+		final int cut = lineBytes.length + 4 + 12;
+		final byte[] old = new byte[now.length - cut - 1];
+		System.arraycopy(now, 0, old, 0, at - 1);
+		System.arraycopy(now, at + cut, old, at - 1, now.length - at - cut);
+		old[7] = 5;
+		assertEquals("test", CReplay.read(new ByteArrayInputStream(old)).getHeader().getEngineVersion());
+		assertEquals("test", CReplay.read(new ByteArrayInputStream(now)).getHeader().getEngineVersion());
+	}
+
+	@Test
+	public void theCampaignMarkIsKeptAndAnOlderFileIsToldByItsFolder() throws IOException {
+		final CReplayHeader plain = header();
+		assertFalse(plain.isCampaignGame());
+		final CReplayHeader campaign = new CReplayHeader("test", "abc1234", false, "Downloads/Custom.w3x", 0, 1, 0, 1L,
+				1337, 0, 1.0f, CMapDifficulty.NORMAL, INTERVAL, java.util.Collections.emptyList(), null, 0, true);
+		final ByteArrayOutputStream bytes = new ByteArrayOutputStream();
+		new CReplayWriter(bytes, campaign).close();
+		final byte[] now = bytes.toByteArray();
+		assertTrue(CReplay.readHeader(new ByteArrayInputStream(now)).isCampaignGame());
+		final ByteArrayOutputStream line = new ByteArrayOutputStream();
+		new DataOutputStream(line).writeUTF(ProjectInfo.AUTHORSHIP);
+		// A format 6 file has no mark: the byte before the authorship line goes.
+		final byte[] lineBytes = line.toByteArray();
+		int at = -1;
+		for (int i = 8; (i + lineBytes.length <= now.length) && (at < 0); i++) {
+			if (Arrays.equals(Arrays.copyOfRange(now, i, i + lineBytes.length), lineBytes)) {
+				at = i;
+			}
+		}
+		assertTrue(at > 0);
+		final byte[] old = new byte[now.length - 1];
+		System.arraycopy(now, 0, old, 0, at - 1);
+		System.arraycopy(now, at, old, at - 1, now.length - at);
+		old[7] = 6;
+		assertFalse(CReplay.readHeader(new ByteArrayInputStream(old)).isCampaignGame());
+	}
+
+	@Test
+	public void theSimulationVersionIsKeptAndAnOlderFileHasNone() throws IOException {
+		final ByteArrayOutputStream bytes = new ByteArrayOutputStream();
+		try (CReplayWriter writer = new CReplayWriter(bytes, header())) {
+			writer.command(3, 0, new byte[] { 9, 8, 7 });
+			writer.end(40);
+		}
+		final byte[] now = bytes.toByteArray();
+		final CReplayHeader read = CReplay.readHeader(new ByteArrayInputStream(now));
+		assertEquals(CReplay.SIMULATION_VERSION, read.getSimulationVersion());
+		assertTrue(GameReplays.isSupported(read));
+		assertNull(GameReplays.unsupportedReason(read));
+
+		// A format 8 file ends its header with the authorship line: the version and the start time after it go.
+		final ByteArrayOutputStream line = new ByteArrayOutputStream();
+		new DataOutputStream(line).writeUTF(ProjectInfo.AUTHORSHIP);
+		final byte[] lineBytes = line.toByteArray();
+		int at = -1;
+		for (int i = 8; (i + lineBytes.length <= now.length) && (at < 0); i++) {
+			if (Arrays.equals(Arrays.copyOfRange(now, i, i + lineBytes.length), lineBytes)) {
+				at = i;
+			}
+		}
+		assertTrue(at > 0);
+		final int end = at + lineBytes.length;
+		final byte[] old = new byte[now.length - 16];
+		System.arraycopy(now, 0, old, 0, end);
+		System.arraycopy(now, end + 16, old, end, now.length - end - 16);
+		old[7] = 8;
+		final CReplay older = CReplay.read(new ByteArrayInputStream(old));
+		assertEquals(CReplayHeader.NO_SIMULATION_VERSION, older.getHeader().getSimulationVersion());
+		assertEquals(40, older.getLastTick(), "the body after the header still reads");
+		assertEquals(1, older.getCommands().size());
+		assertFalse(GameReplays.isSupported(older.getHeader()));
+		assertEquals("recorded with vtest, not supported in this version",
+				GameReplays.unsupportedReason(older.getHeader()));
+		// Refused before the map or the game data are looked at.
+		assertEquals(GameReplays.unsupportedReason(older.getHeader()),
+				GameReplays.unplayableReason(older.getHeader(), null, null));
+	}
+
+	@Test
+	public void theStartTimeIsKeptAndAFormat9FileStartsFromTheOneEveryGameHadThen() throws IOException {
+		final CGameStartTime start = new CGameStartTime(1796130309L, 7200);
+		final ByteArrayOutputStream bytes = new ByteArrayOutputStream();
+		try (CReplayWriter writer = new CReplayWriter(bytes,
+				header().withStartTime(start).withKeyboardAndMouseSlots(3))) {
+			writer.command(3, 0, new byte[] { 9, 8, 7 });
+			writer.end(40);
+		}
+		final byte[] now = bytes.toByteArray();
+		final CReplay read = CReplay.read(new ByteArrayInputStream(now));
+		assertEquals(start, read.getHeader().getStartTime());
+		assertTrue(read.getHeader().usesKeyboardAndMouse(1));
+		assertEquals(CGameStartTime.BEFORE_KEPT, header().getStartTime());
+
+		// A format 9 file ends its header with the simulation version: the start time after it goes.
+		final ByteArrayOutputStream line = new ByteArrayOutputStream();
+		new DataOutputStream(line).writeUTF(ProjectInfo.AUTHORSHIP);
+		final byte[] lineBytes = line.toByteArray();
+		int at = -1;
+		for (int i = 8; (i + lineBytes.length <= now.length) && (at < 0); i++) {
+			if (Arrays.equals(Arrays.copyOfRange(now, i, i + lineBytes.length), lineBytes)) {
+				at = i;
+			}
+		}
+		assertTrue(at > 0);
+		final int end = at + lineBytes.length + 4;
+		final byte[] old = new byte[now.length - 12];
+		System.arraycopy(now, 0, old, 0, end);
+		System.arraycopy(now, end + 12, old, end, now.length - end - 12);
+		old[7] = 9;
+		final CReplay older = CReplay.read(new ByteArrayInputStream(old));
+		assertEquals(CGameStartTime.BEFORE_KEPT, older.getHeader().getStartTime());
+		assertEquals(CReplay.SIMULATION_VERSION, older.getHeader().getSimulationVersion());
+		assertEquals(40, older.getLastTick(), "the body after the header still reads");
+	}
+
+	@Test
+	public void aReplayOfAnotherSimulationVersionIsNotSupported() throws IOException {
+		for (final int other : new int[] { CReplay.SIMULATION_VERSION - 1, CReplay.SIMULATION_VERSION + 1 }) {
+			final CReplayHeader header = new CReplayHeader("0.5.67", "abc1234", true, "Maps/Test.w3x", 0, 1, 0, 1L,
+					1337, 0, 1.0f, CMapDifficulty.NORMAL, INTERVAL, Collections.emptyList(), null, 0, false, other);
+			final ByteArrayOutputStream bytes = new ByteArrayOutputStream();
+			new CReplayWriter(bytes, header.withKeyboardAndMouseSlots(1)).close();
+			final CReplayHeader read = CReplay.readHeader(new ByteArrayInputStream(bytes.toByteArray()));
+			assertEquals(other, read.getSimulationVersion());
+			assertFalse(GameReplays.isSupported(read));
+			assertEquals("recorded with v0.5.67, not supported in this version", GameReplays.unsupportedReason(read));
+		}
 	}
 
 	@Test

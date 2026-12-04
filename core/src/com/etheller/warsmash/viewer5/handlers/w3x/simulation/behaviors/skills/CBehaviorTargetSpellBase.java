@@ -1,5 +1,7 @@
 package com.etheller.warsmash.viewer5.handlers.w3x.simulation.behaviors.skills;
 
+import com.etheller.warsmash.viewer5.handlers.w3x.AnimationTokens.PrimaryTag;
+import com.etheller.warsmash.viewer5.handlers.w3x.SequenceUtils;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CReleaseCheats;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CSimulation;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CUnit;
@@ -8,6 +10,8 @@ import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.inventory
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.skills.CAbilitySpellBase;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.targeting.AbilityPointTarget;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.targeting.AbilityTargetStillAliveAndTargetableVisitor;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.targeting.AbilityTargetVisitor;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.util.BooleanAbilityTargetCheckReceiver;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.behaviors.CAbstractRangedBehavior;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.behaviors.CBehavior;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.behaviors.CBehaviorCategory;
@@ -29,6 +33,11 @@ public class CBehaviorTargetSpellBase extends CAbstractRangedBehavior {
 	private int castStartTick = 0;
 	private boolean doneEffect = false;
 	private boolean channeling = false;
+	/**
+	 * A spell a script orders a hidden caster to cast keeps a target the fog hides (measured on 1.29: Dark Conversion
+	 * by a hidden caster); a caster on the map drops it (Mass Teleport onto a unit out of its player's sight).
+	 */
+	private boolean throughFog = false;
 	private boolean castEventsFired = false;
 	private int castEventTick = -1;
 	private final CExactExpiry castPoint = new CExactExpiry();
@@ -47,6 +56,7 @@ public class CBehaviorTargetSpellBase extends CAbstractRangedBehavior {
 
 	public CBehavior reset(CSimulation game, final CWidget target, final boolean autoOrder) {
 		this.reachSlack = autoOrder ? AUTO_CAST_REACH_SLACK : 0;
+		this.throughFog = game.isScriptTargetOrder() && this.unit.isHidden();
 		this.castStartTick = 0;
 		this.castPoint.cancel(game);
 		cancelBackswing(game);
@@ -83,10 +93,15 @@ public class CBehaviorTargetSpellBase extends CAbstractRangedBehavior {
 		if ((this.castStartTick == 0) && isTurningToCast(withinFacingWindow)) {
 			return this;
 		}
-		this.unit.getUnitAnimationListener().playAnimation(false, this.ability.getCastingPrimaryTag(),
-				this.ability.getCastingSecondaryTags(), 1.0f, true);
+		if (this.doneEffect && this.channeling) {
+			// A one-shot cast animation plays once, a channel keeps its animation running until it ends.
+			this.unit.getUnitAnimationListener().playAnimation(false, this.ability.getCastingPrimaryTag(),
+					this.ability.getCastingSecondaryTags(), 1.0f, true);
+		}
 		if (this.castStartTick == 0) {
 			this.castStartTick = simulation.getGameTurnTick();
+			this.unit.getUnitAnimationListener().playAnimation(true, this.ability.getCastingPrimaryTag(),
+					this.ability.getCastingSecondaryTags(), 1.0f, true);
 			this.castPoint.start(simulation, castPointSeconds());
 			startBackswing(simulation);
 			if (!this.castEventsFired) {
@@ -94,6 +109,20 @@ public class CBehaviorTargetSpellBase extends CAbstractRangedBehavior {
 				final CBehavior prevBeh = this.unit.getCurrentBehavior();
 				this.unit.fireSpellEvents(simulation, JassGameEventsWar3.EVENT_UNIT_SPELL_CHANNEL, this.ability,
 						this.target);
+				if ((this.unit.getCurrentBehavior() == prevBeh)
+						&& !this.ability.canBeginCast(simulation, this.unit, this.target)) {
+					// Measured on 1.29 (Force of Nature without a tree): the channel event fires, then the cast ends
+					// with the finish and endcast events, with no cast or effect event, mana or cooldown.
+					this.castEventsFired = false;
+					this.unit.fireSpellEvents(simulation, JassGameEventsWar3.EVENT_UNIT_SPELL_FINISH, this.ability,
+							this.target);
+					this.unit.fireSpellEvents(simulation, JassGameEventsWar3.EVENT_UNIT_SPELL_ENDCAST, this.ability,
+							this.target);
+					this.doneEffect = true;
+					this.castPoint.cancel(simulation);
+					cancelBackswing(simulation);
+					return this.unit.pollNextOrderBehavior(simulation);
+				}
 				final int castingTicks = this.ability.isCastingTimeBeforeCast()
 						? CTimer.wholeSteps(this.ability.getCastingTime())
 						: 0;
@@ -139,11 +168,23 @@ public class CBehaviorTargetSpellBase extends CAbstractRangedBehavior {
 
 	/** Measured on 1.29: a spell cast from an item has no cast point, it takes effect once the unit faces the target. */
 	private float castPointSeconds() {
-		final CAbilityInventory inventory = this.unit.getInventoryData();
-		if ((inventory != null) && inventory.isItemSpellCast(this.ability)) {
+		if (isItemSpellCast()) {
 			return 0;
 		}
 		return this.unit.getUnitType().getCastPoint();
+	}
+
+	private boolean isItemSpellCast() {
+		final CAbilityInventory inventory = this.unit.getInventoryData();
+		return (inventory != null) && inventory.isItemSpellCast(this.ability);
+	}
+
+	/** An item spell has no backswing either (1.29: the hero acts at once after Finger of Pain from a Crown). */
+	private float backswingEndSeconds() {
+		if (isItemSpellCast()) {
+			return 0;
+		}
+		return this.unit.getUnitType().getCastPoint() + this.unit.getUnitType().getCastBackswingPoint();
 	}
 
 	/**
@@ -154,8 +195,7 @@ public class CBehaviorTargetSpellBase extends CAbstractRangedBehavior {
 		if (this.backswing == null) {
 			this.backswing = new CExactExpiry();
 		}
-		this.backswing.start(simulation,
-				this.unit.getUnitType().getCastPoint() + this.unit.getUnitType().getCastBackswingPoint());
+		this.backswing.start(simulation, backswingEndSeconds());
 	}
 
 	private void cancelBackswing(final CSimulation simulation) {
@@ -190,7 +230,7 @@ public class CBehaviorTargetSpellBase extends CAbstractRangedBehavior {
 						CommandStringErrorKeys.NOT_ENOUGH_MANA);
 				return this.unit.pollNextOrderBehavior(simulation);
 			}
-			this.unit.beginCooldown(simulation, this.ability.getCode(), this.ability.getCooldown());
+			this.unit.beginCooldown(simulation, this.ability.getCooldownKey(), this.ability.getCooldown());
 			// 1.29: the effect event still sees the mana from before the cast; the cost is paid after it.
 			this.unit.fireSpellEvents(simulation, JassGameEventsWar3.EVENT_UNIT_SPELL_EFFECT, this.ability, this.target);
 			this.unit.setMana(Math.max(0, this.unit.getMana() - manaCost));
@@ -203,6 +243,7 @@ public class CBehaviorTargetSpellBase extends CAbstractRangedBehavior {
 			}
 			else {
 				simulation.unitSoundEffectEvent(this.unit, this.ability.getAlias());
+				this.unit.getUnitAnimationListener().queueAnimation(PrimaryTag.STAND, SequenceUtils.EMPTY, true);
 			}
 		}
 		this.channeling = this.channeling && this.ability.doChannelTick(simulation, this.unit, this.target);
@@ -235,6 +276,11 @@ public class CBehaviorTargetSpellBase extends CAbstractRangedBehavior {
 		 * BELOW: "doneEffect" allows us to channel "at" something that died, if you hit
 		 * a bug with that, then fix it here
 		 */
+		final CUnit targetUnit = (this.throughFog && !this.doneEffect) ? this.target.visit(AbilityTargetVisitor.UNIT) : null;
+		if (targetUnit != null) {
+			return !targetUnit.isDead() && !targetUnit.isHidden() && targetUnit.canBeTargetedBy(simulation, this.unit,
+					true, this.ability.getTargetsAllowed(), new BooleanAbilityTargetCheckReceiver<CWidget>(), true);
+		}
 		return this.doneEffect || this.target.visit(this.stillAliveVisitor.reset(simulation, this.unit,
 				this.ability.getTargetsAllowed()));
 	}

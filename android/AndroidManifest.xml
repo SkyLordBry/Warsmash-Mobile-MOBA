@@ -24,8 +24,13 @@
     <uses-permission
         android:name="android.permission.READ_EXTERNAL_STORAGE"
         android:maxSdkVersion="29" />
+    <!-- Android 6 to 10: the shared profiles folder and a content folder outside the app's own folder -->
+    <uses-permission
+        android:name="android.permission.WRITE_EXTERNAL_STORAGE"
+        android:maxSdkVersion="29" />
 
     <application
+        android:requestLegacyExternalStorage="true"
         android:name=".WarsmashApplication"
         android:allowBackup="false"
         android:appCategory="game"
@@ -50,14 +55,14 @@
         </activity>
         <activity
             android:name=".LauncherActivity"
-            android:configChanges="keyboard|keyboardHidden|navigation|orientation|screenSize|screenLayout"
+            android:configChanges="keyboard|keyboardHidden|navigation|orientation|screenSize|screenLayout|smallestScreenSize|uiMode|density|fontScale|layoutDirection|locale"
             android:exported="false"
             android:screenOrientation="sensorLandscape"
             android:theme="@android:style/Theme.Material.NoActionBar.Fullscreen"
             android:windowSoftInputMode="adjustPan" />
         <activity
             android:name=".MovieActivity"
-            android:configChanges="keyboard|keyboardHidden|navigation|orientation|screenSize|screenLayout"
+            android:configChanges="keyboard|keyboardHidden|navigation|orientation|screenSize|screenLayout|smallestScreenSize|uiMode|density|fontScale|layoutDirection|locale"
             android:exported="false"
             android:screenOrientation="sensorLandscape"
             android:theme="@android:style/Theme.Material.NoActionBar.Fullscreen" />
@@ -75,9 +80,15 @@
             android:authorities="${applicationId}.crashlogs"
             android:exported="false"
             android:grantUriPermissions="true" />
+        <!-- The system installer reads a downloaded update through this when the in-app install is refused -->
+        <provider
+            android:name=".UpdateApkProvider"
+            android:authorities="${applicationId}.updateapk"
+            android:exported="false"
+            android:grantUriPermissions="true" />
         <activity
             android:name=".AndroidLauncher"
-            android:configChanges="keyboard|keyboardHidden|navigation|orientation|screenSize|screenLayout"
+            android:configChanges="keyboard|keyboardHidden|navigation|orientation|screenSize|screenLayout|smallestScreenSize|uiMode|density|fontScale|layoutDirection|locale"
             android:exported="true"
             android:screenOrientation="sensorLandscape" />
     </application>

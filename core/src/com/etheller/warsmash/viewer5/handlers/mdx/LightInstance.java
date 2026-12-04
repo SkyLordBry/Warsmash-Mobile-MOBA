@@ -2,7 +2,6 @@ package com.etheller.warsmash.viewer5.handlers.mdx;
 
 import java.nio.FloatBuffer;
 
-import com.badlogic.gdx.math.Matrix4;
 import com.badlogic.gdx.math.Vector3;
 import com.etheller.warsmash.viewer5.Scene;
 import com.etheller.warsmash.viewer5.SceneLightInstance;
@@ -48,9 +47,9 @@ public class LightInstance implements UpdatableObject, SceneLightInstance {
 		switch (this.light.getType()) {
 		case AMBIENT:
 		case OMNIDIRECTIONAL:
-			floatBuffer.put(offset, this.node.worldLocation.x);
-			floatBuffer.put(offset + 1, this.node.worldLocation.y);
-			floatBuffer.put(offset + 2, this.node.worldLocation.z);
+			floatBuffer.put(offset, this.node.worldLocationX());
+			floatBuffer.put(offset + 1, this.node.worldLocationY());
+			floatBuffer.put(offset + 2, this.node.worldLocationZ());
 			break;
 		case DIRECTIONAL:
 			vector3Heap.set(0, 0, 1);

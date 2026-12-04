@@ -4,29 +4,32 @@ import java.util.ArrayList;
 import java.util.Arrays;
 
 import com.etheller.warsmash.util.ParseUtils;
+import com.etheller.warsmash.util.RenderMathUtils;
 import com.hiveworkshop.rms.parsers.mdlx.AnimationMap;
 import com.hiveworkshop.rms.parsers.mdlx.timeline.MdlxTimeline;
 
+/**
+ * The keys of one timeline in each sequence of its model (or in its one global sequence). A model of an HD map has
+ * a few hundred thousand of these runs, so they are kept as numbers in arrays, not as an object each.
+ */
 public final class SdSequence<TYPE> {
 	private static final boolean INJECT_FRAMES_GHOSTWOLF_STYLE = false;
 
-	private final Sd<TYPE> sd;
-	public final long start; // UInt32
-	public final long end; // UInt32
-	// The keys of HD models fill most of a phone's heap. Float keys are kept in flat arrays: those of the whole
-	// timeline, shared by its sequences, where the sequence's keys are a run of them (first, count); otherwise the
-	// sequence's own. A constant sequence keeps only its first key.
-	private int[] frames;
-	private int first;
-	private int count;
-	private TYPE[] values;
-	private TYPE[] inTans;
-	private TYPE[] outTans;
-	private int stride;
-	private float[] packedValues;
-	private float[] packedInTans;
-	private float[] packedOutTans;
-	public boolean constant;
+	// The interval of every sequence, those of the model shared by all its timelines.
+	private final int[] starts;
+	private final int[] ends;
+	// The keys of HD models fill most of a phone's heap. Float keys are kept as flat arrays in the model's key store,
+	// outside the heap: those of the whole timeline, shared by its sequences, where the sequence's keys are a run of
+	// them (first, count); otherwise the sequence's own. A constant sequence keeps only its first key; one without keys has none and shows the
+	// timeline's default value.
+	// Per sequence: the index of its first key, then its number of keys shifted up one with a set bit when constant.
+	private int[] runs;
+	// The keys of each sequence; null when they are the same holder in all that have keys.
+	private final SharedKeys[] keys;
+	private final SharedKeys sameKeys;
+	// For a rotation timeline that is played: the slerp setups of every pair of keys a sequence goes between, made
+	// when first needed (the sequences of a model that are never played do not get one).
+	private float[][] slerpSetups;
 	// Keys taken out of the flat arrays for the interpolation; like the interpolation's own heaps, only for the
 	// rendering thread. One set for each key length.
 	private static final float[][][] KEY_HEAP = new float[5][][];
@@ -41,16 +44,73 @@ public final class SdSequence<TYPE> {
 		}
 	}
 
-	public SdSequence(final Sd<TYPE> sd, final long start, final long end, final MdlxTimeline<TYPE> timeline,
+	public int size() {
+		return this.starts.length;
+	}
+
+	public long getEnd(final int sequence) {
+		return this.ends[sequence];
+	}
+
+	public boolean isConstant(final int sequence) {
+		return (this.runs[(sequence * 2) + 1] & 1) != 0;
+	}
+
+	/**
+	 * The runs of a timeline in the sequences with these intervals; the arrays are kept, not copied. A global
+	 * sequence is one interval.
+	 */
+	public SdSequence(final Sd<TYPE> sd, final int[] starts, final int[] ends, final MdlxTimeline<TYPE> timeline,
 			final boolean isGlobalSequence, final SdArrayDescriptor<TYPE> arrayDescriptor, final SharedKeys shared) {
-		this.sd = sd;
-		this.start = start;
-		this.end = end;
+		this.starts = starts;
+		this.ends = ends;
+		final int sequences = starts.length;
+		this.runs = new int[sequences * 2];
+		final SharedKeys[] runKeys = new SharedKeys[sequences];
+		final long[] frames = timeline.getFrames();
+		SharedKeys same = null;
+		boolean allSame = true;
+		for (int i = 0; i < sequences; i++) {
+			// A sequence of the model without a key of this timeline shows the default value.
+			if (!isGlobalSequence && !hasKeyIn(frames, starts[i], ends[i])) {
+				continue;
+			}
+			buildRun(sd, i, timeline, isGlobalSequence, arrayDescriptor, shared, runKeys);
+			if (same == null) {
+				same = runKeys[i];
+			}
+			else if (same != runKeys[i]) {
+				allSame = false;
+			}
+		}
+		final ArrayPool pool = sd.model.arrayPool;
+		if (pool != null) {
+			// Timelines of a model mostly put their keys alike, and many have none in any sequence.
+			this.runs = pool.intern(this.runs);
+		}
+		this.sameKeys = allSame ? same : null;
+		this.keys = allSame ? null : runKeys;
+	}
+
+	private static boolean hasKeyIn(final long[] frames, final long start, final long end) {
+		for (final long frame : frames) {
+			if ((frame >= start) && (frame <= end)) {
+				return true;
+			}
+		}
+		return false;
+	}
+
+	private void buildRun(final Sd<TYPE> sd, final int index, final MdlxTimeline<TYPE> timeline,
+			final boolean isGlobalSequence, final SdArrayDescriptor<TYPE> arrayDescriptor, final SharedKeys shared,
+			final SharedKeys[] runKeys) {
+		final long start = this.starts[index];
+		final long end = this.ends[index];
 		final ArrayList<Long> framesBuilder = new ArrayList<>();
 		final ArrayList<TYPE> valuesBuilder = new ArrayList<>();
 		final ArrayList<TYPE> inTansBuilder = new ArrayList<>();
 		final ArrayList<TYPE> outTansBuilder = new ArrayList<>();
-		this.constant = false;
+		boolean constant = false;
 
 		final int interpolationType = sd.interpolationType;
 		final long[] frames = timeline.getFrames();
@@ -107,13 +167,13 @@ public final class SdSequence<TYPE> {
 
 		if (keyframeCount == 0) {
 			// if there are no keys, use the default value directly.
-			this.constant = true;
+			constant = true;
 			framesBuilder.add(start);
 			valuesBuilder.add(defval);
 		}
 		else if (keyframeCount == 1) {
 			// If there's only one key, use it directly
-			this.constant = true;
+			constant = true;
 		}
 		else {
 			final TYPE firstValue = valuesBuilder.get(0);
@@ -126,9 +186,9 @@ public final class SdSequence<TYPE> {
 					allFramesMatch = false;
 				}
 			}
-			this.constant = allFramesMatch;
+			constant = allFramesMatch;
 
-			if (!this.constant && INJECT_FRAMES_GHOSTWOLF_STYLE) {
+			if (!constant && INJECT_FRAMES_GHOSTWOLF_STYLE) {
 				// If there is no opening keyframe for this sequence, inject one
 				// with the default value.
 				final boolean hasStart = framesBuilder.get(0) == start;
@@ -156,40 +216,41 @@ public final class SdSequence<TYPE> {
 				}
 			}
 		}
-		final int keys = this.constant ? 1 : framesBuilder.size();
-		final int tans = this.constant ? 0 : inTansBuilder.size();
-		this.count = keys;
+		final int keyCount = constant ? 1 : framesBuilder.size();
+		final int tans = constant ? 0 : inTansBuilder.size();
+		this.runs[index * 2 + 1] = (keyCount << 1) | (constant ? 1 : 0);
 		if ((shared != null) && !outsideKeyAdded && (firstInRange >= 0)
 				&& ((lastInRange - firstInRange + 1) == framesBuilder.size())
-				&& ((tans == 0) || ((tans == keys) && (shared.inTans != null)))) {
-			this.frames = shared.frames;
-			this.first = firstInRange;
-			this.stride = shared.stride;
-			this.packedValues = shared.values;
-			this.packedInTans = tans == 0 ? null : shared.inTans;
-			this.packedOutTans = tans == 0 ? null : shared.outTans;
+				&& ((tans == 0) || ((tans == keyCount) && (shared.inTans >= 0)))) {
+			// Sequences that use the keys the same way share one holder; the others of the timeline hold the
+			// tangents of their own use.
+			runKeys[index] = tans == 0 ? shared.withoutTans() : shared;
+			this.runs[index * 2] = firstInRange;
 			return;
 		}
-		this.frames = new int[keys];
-		for (int i = 0; i < keys; i++) {
-			this.frames[i] = framesBuilder.get(i).intValue();
+		final int[] keyFrames = new int[keyCount];
+		for (int i = 0; i < keyCount; i++) {
+			keyFrames[i] = framesBuilder.get(i).intValue();
 		}
-		final int stride = packedStride(valuesBuilder, keys, inTansBuilder, outTansBuilder, tans);
-		this.stride = stride;
+		final KeyStore store = sd.model.keyStore();
+		final int stride = packedStride(valuesBuilder, keyCount, inTansBuilder, outTansBuilder, tans);
 		if (stride > 0) {
-			this.packedValues = pack(valuesBuilder, keys, stride);
-			this.packedInTans = tans == 0 ? null : pack(inTansBuilder, tans, stride);
-			this.packedOutTans = tans == 0 ? null : pack(outTansBuilder, tans, stride);
+			runKeys[index] = new SharedKeys(store, keyCount, store.put(keyFrames),
+					store.put(pack(valuesBuilder, keyCount, stride)),
+					tans == 0 ? -1 : store.put(pack(inTansBuilder, tans, stride)),
+					tans == 0 ? -1 : store.put(pack(outTansBuilder, tans, stride)), stride);
 		}
 		else {
-			this.values = valuesBuilder.subList(0, keys).toArray(arrayDescriptor.create(keys));
-			this.inTans = inTansBuilder.subList(0, tans).toArray(arrayDescriptor.create(tans));
-			this.outTans = outTansBuilder.subList(0, tans).toArray(arrayDescriptor.create(tans));
+			final SharedKeys own = new SharedKeys(store, keyCount, store.put(keyFrames), -1, -1, -1, 0);
+			own.objectValues = valuesBuilder.subList(0, keyCount).toArray(arrayDescriptor.create(keyCount));
+			own.objectInTans = inTansBuilder.subList(0, tans).toArray(arrayDescriptor.create(tans));
+			own.objectOutTans = outTansBuilder.subList(0, tans).toArray(arrayDescriptor.create(tans));
+			runKeys[index] = own;
 		}
 	}
 
 	/** The float keys of one timeline in flat arrays, or null when they are not float keys of one length. */
-	static SharedKeys sharedKeys(final MdlxTimeline<?> timeline) {
+	static SharedKeys sharedKeys(final MdxModel model, final MdlxTimeline<?> timeline) {
 		final long[] frames = timeline.getFrames();
 		final Object[] values = fixTimelineArray(timeline, timeline.getValues());
 		final Object[] inTans = fixTimelineArray(timeline, timeline.getInTans());
@@ -211,24 +272,81 @@ public final class SdSequence<TYPE> {
 		for (int i = 0; i < keys; i++) {
 			intFrames[i] = (int) frames[i];
 		}
-		return new SharedKeys(intFrames, pack(valueList, keys, stride), hasTans ? pack(inList, keys, stride) : null,
-				hasTans ? pack(outList, keys, stride) : null, stride);
+		final KeyStore store = model.keyStore();
+		final ArrayPool pool = model.arrayPool;
+		if (pool == null) {
+			return new SharedKeys(store, keys, store.put(intFrames), store.put(pack(valueList, keys, stride)),
+					hasTans ? store.put(pack(inList, keys, stride)) : -1,
+					hasTans ? store.put(pack(outList, keys, stride)) : -1, stride);
+		}
+		return new SharedKeys(store, keys, pool.store(store, intFrames), pool.store(store, pack(valueList, keys, stride)),
+				pool.store(store, hasTans ? pack(inList, keys, stride) : null),
+				pool.store(store, hasTans ? pack(outList, keys, stride) : null), stride);
 	}
 
+	/**
+	 * Key frames and float keys at their offsets in the model's key store; the keys are -1 when they are objects,
+	 * the tangents when there are none.
+	 */
 	static final class SharedKeys {
-		private final int[] frames;
-		private final float[] values;
-		private final float[] inTans;
-		private final float[] outTans;
+		private final KeyStore store;
+		private final int count;
+		private final int frames;
+		private final int values;
+		private final int inTans;
+		private final int outTans;
 		private final int stride;
+		private Object[] objectValues;
+		private Object[] objectInTans;
+		private Object[] objectOutTans;
+		private SharedKeys noTans;
+		private volatile Played played;
 
-		private SharedKeys(final int[] frames, final float[] values, final float[] inTans, final float[] outTans,
-				final int stride) {
+		private SharedKeys(final KeyStore store, final int count, final int frames, final int values,
+				final int inTans, final int outTans, final int stride) {
+			this.store = store;
+			this.count = count;
 			this.frames = frames;
 			this.values = values;
 			this.inTans = inTans;
 			this.outTans = outTans;
 			this.stride = stride;
+		}
+
+		private SharedKeys withoutTans() {
+			if ((this.inTans < 0) || (this.values < 0)) {
+				return this;
+			}
+			if (this.noTans == null) {
+				this.noTans = new SharedKeys(this.store, this.count, this.frames, this.values, -1, -1, this.stride);
+			}
+			return this.noTans;
+		}
+
+		/** The keys on the heap, from the first time the timeline is played. */
+		private Played played() {
+			Played played = this.played;
+			if (played == null) {
+				played = new Played(this);
+				this.played = played;
+			}
+			return played;
+		}
+	}
+
+	private static final class Played {
+		private final int[] frames;
+		private final float[] values;
+		private final float[] inTans;
+		private final float[] outTans;
+
+		private Played(final SharedKeys keys) {
+			final KeyStore store = keys.store;
+			final int floats = keys.count * keys.stride;
+			this.frames = store.heapInts(keys.frames, keys.count);
+			this.values = keys.values < 0 ? null : store.heapFloats(keys.values, floats);
+			this.inTans = keys.inTans < 0 ? null : store.heapFloats(keys.inTans, floats);
+			this.outTans = keys.outTans < 0 ? null : store.heapFloats(keys.outTans, floats);
 		}
 	}
 
@@ -300,15 +418,23 @@ public final class SdSequence<TYPE> {
 	}
 
 	@SuppressWarnings("unchecked")
-	public int getValue(final TYPE out, final long frame) {
-		final int length = this.count;
-		final int[] frames = this.frames;
-		final int first = this.first;
+	public int getValue(final Sd<TYPE> sd, final TYPE out, final int sequence, final long frame) {
+		final int run = this.runs[(sequence * 2) + 1];
+		if (run == 0) {
+			sd.copy(out, sd.defval);
 
-		if (this.constant || (frame < this.start)) {
-			this.sd.copy(out, this.packedValues != null
-					? (TYPE) unpack(this.packedValues, first, KEY_HEAP[this.stride][0])
-					: this.values[0]);
+			return -1;
+		}
+		final SharedKeys keys = this.keys == null ? this.sameKeys : this.keys[sequence];
+		final int length = run >>> 1;
+		final Played played = keys.played();
+		final int[] frames = played.frames;
+		final int first = this.runs[sequence * 2];
+		final int start = this.starts[sequence];
+
+		if (((run & 1) != 0) || (frame < start)) {
+			sd.copy(out, keys.values >= 0 ? (TYPE) unpack(played.values, first, KEY_HEAP[keys.stride][0])
+					: (TYPE) keys.objectValues[0]);
 
 			return -1;
 		}
@@ -333,17 +459,26 @@ public final class SdSequence<TYPE> {
 			final long endFrame = frames[first + endFrameIndex];
 			long timeBetweenFrames = endFrame - startFrame;
 			if (timeBetweenFrames < 0) {
-				timeBetweenFrames += (this.end - this.start);
+				timeBetweenFrames += (this.ends[sequence] - start);
 				if (frame < startFrame) {
 					startFrame = endFrame;
 				}
 			}
 			final float t = ((timeBetweenFrames) == 0 ? 0 : ((frame - startFrame) / (float) (timeBetweenFrames)));
-			if (this.packedValues != null) {
-				interpolatePacked(out, first + startFrameIndex, first + endFrameIndex, t);
+			if (keys.values >= 0) {
+				final int type = sd.interpolationType;
+				if ((keys.stride == 4) && (sd instanceof QuaternionSd) && (type >= 1) && (type <= 3)
+						&& ((type == 1) || (keys.inTans >= 0))) {
+					interpolateRotation(sequence, type, keys, (float[]) out, startFrameIndex,
+							first + startFrameIndex, first + endFrameIndex, t);
+				}
+				else {
+					interpolatePacked(sd, keys, out, first + startFrameIndex, first + endFrameIndex, t);
+				}
 			}
 			else {
-				this.sd.interpolate(out, this.values, this.inTans, this.outTans, startFrameIndex, endFrameIndex, t);
+				sd.interpolate(out, (TYPE[]) keys.objectValues, (TYPE[]) keys.objectInTans,
+						(TYPE[]) keys.objectOutTans, startFrameIndex, endFrameIndex, t);
 			}
 			return startFrameIndex;
 		}
@@ -351,19 +486,68 @@ public final class SdSequence<TYPE> {
 
 	/** The keys are put at 0 and 1 of arrays shaped as the unpacked ones, so the interpolation is the same. */
 	@SuppressWarnings("unchecked")
-	private void interpolatePacked(final TYPE out, final int startIndex, final int endIndex, final float t) {
-		final float[][] keys = KEY_HEAP[this.stride];
-		VALUES_HEAP[0] = unpack(this.packedValues, startIndex, keys[0]);
-		VALUES_HEAP[1] = unpack(this.packedValues, endIndex, keys[1]);
+	private void interpolatePacked(final Sd<TYPE> sd, final SharedKeys keys, final TYPE out, final int startIndex,
+			final int endIndex, final float t) {
+		final float[][] heap = KEY_HEAP[keys.stride];
+		VALUES_HEAP[0] = unpack(keys.played().values, startIndex, heap[0]);
+		VALUES_HEAP[1] = unpack(keys.played().values, endIndex, heap[1]);
 		float[][] inTans = NO_TANS;
 		float[][] outTans = NO_TANS;
-		if (this.packedInTans != null) {
-			OUT_TANS_HEAP[0] = unpack(this.packedOutTans, startIndex, keys[2]);
-			IN_TANS_HEAP[1] = unpack(this.packedInTans, endIndex, keys[3]);
+		if (keys.inTans >= 0) {
+			OUT_TANS_HEAP[0] = unpack(keys.played().outTans, startIndex, heap[2]);
+			IN_TANS_HEAP[1] = unpack(keys.played().inTans, endIndex, heap[3]);
 			inTans = IN_TANS_HEAP;
 			outTans = OUT_TANS_HEAP;
 		}
-		this.sd.interpolate(out, (TYPE[]) VALUES_HEAP, (TYPE[]) inTans, (TYPE[]) outTans, 0, 1, t);
+		sd.interpolate(out, (TYPE[]) VALUES_HEAP, (TYPE[]) inTans, (TYPE[]) outTans, 0, 1, t);
+	}
+
+	/**
+	 * What {@link QuaternionSd#interpolate} does with the keys of the segment that starts at key index segment
+	 * (the last one goes back to the first), with the slerp setups of the segment's pairs of keys kept.
+	 */
+	private void interpolateRotation(final int sequence, final int interpolationType, final SharedKeys keys,
+			final float[] out, final int segment, final int startIndex, final int endIndex, final float t) {
+		final float[] setups = slerpSetups(sequence, interpolationType, keys);
+		final int offset = segment * 2 * RenderMathUtils.SLERP_SETUP_SIZE;
+		final float[][] heap = KEY_HEAP[4];
+		final float[] a = unpack(keys.played().values, startIndex, heap[0]);
+		final float[] d = unpack(keys.played().values, endIndex, heap[1]);
+		if (interpolationType == 1) {
+			RenderMathUtils.slerp(out, a, d, t, setups, offset);
+		}
+		else {
+			final float[] b = unpack(keys.played().outTans, startIndex, heap[2]);
+			final float[] c = unpack(keys.played().inTans, endIndex, heap[3]);
+			RenderMathUtils.sqlerp(out, a, b, c, d, t, setups, offset);
+		}
+	}
+
+	/** The slerp setups of the pairs of keys of every segment, (key, next key) and (out tangent, next in tangent). */
+	private float[] slerpSetups(final int sequence, final int interpolationType, final SharedKeys keys) {
+		if (this.slerpSetups == null) {
+			this.slerpSetups = new float[this.starts.length][];
+		}
+		float[] setups = this.slerpSetups[sequence];
+		if (setups == null) {
+			final int count = this.runs[(sequence * 2) + 1] >>> 1;
+			final int first = this.runs[sequence * 2];
+			setups = new float[count * 2 * RenderMathUtils.SLERP_SETUP_SIZE];
+			final float[][] heap = KEY_HEAP[4];
+			for (int segment = 0; segment < count; segment++) {
+				final int start = first + segment;
+				final int end = segment == (count - 1) ? first : start + 1;
+				final int offset = segment * 2 * RenderMathUtils.SLERP_SETUP_SIZE;
+				RenderMathUtils.slerpSetup(unpack(keys.played().values, start, heap[0]),
+						unpack(keys.played().values, end, heap[1]), setups, offset);
+				if (interpolationType != 1) {
+					RenderMathUtils.slerpSetup(unpack(keys.played().outTans, start, heap[2]),
+							unpack(keys.played().inTans, end, heap[3]), setups, offset + RenderMathUtils.SLERP_SETUP_SIZE);
+				}
+			}
+			this.slerpSetups[sequence] = setups;
+		}
+		return setups;
 	}
 
 	protected final boolean equals(final TYPE a, final TYPE b) {

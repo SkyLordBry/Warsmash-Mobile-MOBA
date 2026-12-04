@@ -5,7 +5,9 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.EnumSet;
 import java.util.List;
+import com.badlogic.gdx.math.Rectangle;
 import com.etheller.warsmash.datasources.DataSource;
+import com.etheller.warsmash.parsers.w3x.w3i.War3MapW3i;
 import com.etheller.warsmash.util.Log;
 import com.etheller.warsmash.util.War3ID;
 import com.etheller.warsmash.util.WarsmashConstants;
@@ -47,6 +49,20 @@ import com.etheller.warsmash.viewer5.handlers.w3x.simulation.util.SimulationRend
  */
 final class MapViewerEffects {
 	private MapViewerEffects() {
+	}
+
+	/**
+	 * The weather of the map's properties covers the whole map from the start. The w3i stores the id as four
+	 * characters, which read as a little endian int are the reverse of a script rawcode.
+	 */
+	static void applyMapGlobalWeather(final War3MapViewer viewer, final War3MapW3i mapInfo) {
+		final int stored = mapInfo.getGlobalWeather();
+		if (stored == 0) {
+			return;
+		}
+		final Rectangle map = viewer.terrain.getEntireMap();
+		createWeatherEffect(viewer, new War3ID(Integer.reverseBytes(stored)), map.x, map.y, map.x + map.width,
+				map.y + map.height).setEnabled(true);
 	}
 
 	static SimulationRenderComponentWeather createWeatherEffect(final War3MapViewer viewer, final War3ID weatherId, final float minX,
@@ -167,9 +183,9 @@ final class MapViewerEffects {
 	}
 
 	static void spawnFxOnOrigin(final War3MapViewer viewer, final RenderUnit renderUnit, final String heroLevelUpArt) {
-		final MdxModel heroLevelUpModel = loadModelMdx(viewer, heroLevelUpArt);
+		final MdxModel heroLevelUpModel = loadWaitingModelMdx(viewer, heroLevelUpArt);
 		if (heroLevelUpModel != null) {
-			final MdxComplexInstance modelInstance = (MdxComplexInstance) heroLevelUpModel.addInstance();
+			final MdxComplexInstance modelInstance = (MdxComplexInstance) heroLevelUpModel.addWaitingInstance();
 			modelInstance.setTeamColor(renderUnit.playerIndex);
 
 			final MdxModel model = (MdxModel) renderUnit.instance.model;
@@ -189,7 +205,6 @@ final class MapViewerEffects {
 			}
 
 			modelInstance.setScene(viewer.worldScene);
-			SequenceUtils.randomBirthSequence(modelInstance);
 			viewer.projectiles.add(new RenderAttackInstant(modelInstance, viewer,
 					(float) Math.toRadians(renderUnit.getSimulationUnit().getFacing())));
 		}
@@ -353,6 +368,46 @@ final class MapViewerEffects {
 		return effectAttachmentUI;
 	}
 
+	/**
+	 * Puts an effect on the unit's attachment point that best fits the names, or where the unit stands, turned as it
+	 * faces, when it has none.
+	 *
+	 * @return the yaw the effect is given, 0 on a point
+	 */
+	private static float attachToUnit(final RenderUnit renderUnit, final MdxComplexInstance modelInstance,
+			final List<String> attachPointNames) {
+		final MdxModel model = (MdxModel) renderUnit.instance.model;
+		model.finishPending();
+		int index = -1;
+		int bestFitAttachmentNameLength = Integer.MAX_VALUE;
+		for (int i = 0; i < model.attachments.size(); i++) {
+			final Attachment attachment = model.attachments.get(i);
+			boolean match = true;
+			for (final String attachmentPointNameToken : attachPointNames) {
+				if (!attachment.getName().contains(attachmentPointNameToken)) {
+					match = false;
+				}
+			}
+			final int attachmentNameLength = attachment.getName().length();
+			if (match && (attachmentNameLength < bestFitAttachmentNameLength)) {
+				index = i;
+				bestFitAttachmentNameLength = attachmentNameLength;
+			}
+		}
+		if (index != -1) {
+			final MdxNode attachment = renderUnit.instance.getAttachment(index);
+			modelInstance.setParent(attachment);
+			modelInstance.setLocation(0, 0, 0);
+			return 0;
+		}
+		// TODO This is not consistent with War3, is it? Should look nice though.
+		modelInstance.setParent(null);
+		modelInstance.setLocation(renderUnit.location);
+		final float yaw = (float) Math.toRadians(renderUnit.getSimulationUnit().getFacing());
+		modelInstance.localRotation.setFromAxisRad(0, 0, 1, yaw);
+		return yaw;
+	}
+
 	static RenderSpellEffect addSpecialEffectTarget(final War3MapViewer viewer, final String modelName, final CWidget targetWidget,
 			final String attachPointName) {
 		return addSpecialEffectTarget(viewer, modelName, targetWidget, Arrays.asList(attachPointName.split("\\s+")));
@@ -365,6 +420,10 @@ final class MapViewerEffects {
 				attachPointNames = War3MapViewer.ORIGIN_STRING_LIST;
 			}
 			final RenderUnit renderUnit = viewer.unitToRenderPeer.get(targetWidget);
+			if ((renderUnit == null) && ((CUnit) targetWidget).isRemovedFromGame()) {
+				// A unit that left the game has no model to put an effect on.
+				return null;
+			}
 			if (renderUnit == null) {
 				final NullPointerException nullPointerException = new NullPointerException(
 						"renderUnit is null! targetWidget is \"" + ((CUnit) targetWidget).getUnitType().getName()
@@ -373,47 +432,34 @@ final class MapViewerEffects {
 					throw nullPointerException;
 				} else {
 					Log.error(nullPointerException);
+					return null;
 				}
 			}
-			final MdxModel spawnedEffectModel = loadModelMdx(viewer, modelName);
+			final MdxModel spawnedEffectModel = loadWaitingModelMdx(viewer, modelName);
 			if (spawnedEffectModel != null) {
-				final MdxComplexInstance modelInstance = (MdxComplexInstance) spawnedEffectModel.addInstance();
+				final MdxComplexInstance modelInstance = (MdxComplexInstance) spawnedEffectModel.addWaitingInstance();
 				float yaw = 0;
 				if (renderUnit != null) {
 					modelInstance.setTeamColor(renderUnit.playerIndex);
-					{
-						final MdxModel model = (MdxModel) renderUnit.instance.model;
-						int index = -1;
-						int bestFitAttachmentNameLength = Integer.MAX_VALUE;
-						for (int i = 0; i < model.attachments.size(); i++) {
-							final Attachment attachment = model.attachments.get(i);
-							boolean match = true;
-							for (final String attachmentPointNameToken : attachPointNames) {
-								if (!attachment.getName().contains(attachmentPointNameToken)) {
-									match = false;
-								}
+					final MdxComplexInstance unitInstance = renderUnit.instance;
+					if (unitInstance.isWaiting()) {
+						// The attachment points are in the unit's model, which is still being read: the effect goes
+						// with the unit until then and onto its point when the model is built, instead of the model
+						// being built in this frame (units that come with auras, many at once from a script).
+						modelInstance.setParent(unitInstance);
+						modelInstance.setLocation(0, 0, 0);
+						final List<String> points = attachPointNames;
+						final Runnable before = unitInstance.modelLoadedObserver;
+						unitInstance.modelLoadedObserver = () -> {
+							if (before != null) {
+								before.run();
 							}
-							final int attachmentNameLength = attachment.getName().length();
-							if (match && (attachmentNameLength < bestFitAttachmentNameLength)) {
-								index = i;
-								bestFitAttachmentNameLength = attachmentNameLength;
+							if (modelInstance.scene != null) {
+								attachToUnit(renderUnit, modelInstance, points);
 							}
-						}
-						final MdxNode attachment = (index != -1) ? renderUnit.instance.getAttachment(index) : null;
-						if (attachment != null) {
-							modelInstance.detach();
-							modelInstance.setParent(attachment);
-							modelInstance.setLocation(0, 0, 0);
-						} else if (index != -1) {
-							// Its model is still loading, so it has no attachment node yet: follow the unit itself.
-							modelInstance.detach();
-							modelInstance.setParent(renderUnit.instance);
-							modelInstance.setLocation(0, 0, 0);
-						} else {
-							// TODO This is not consistent with War3, is it? Should look nice though.
-							modelInstance.setLocation(renderUnit.location);
-							yaw = (float) Math.toRadians(renderUnit.getSimulationUnit().getFacing());
-						}
+						};
+					} else {
+						yaw = attachToUnit(renderUnit, modelInstance, attachPointNames);
 					}
 				} else {
 					modelInstance.setLocation(0, 0, 0);
@@ -437,6 +483,9 @@ final class MapViewerEffects {
 			}
 			final RenderDestructable renderDest = viewer.destructableToRenderPeer.get(targetWidget);
 
+			if ((renderDest == null) && ((CDestructable) targetWidget).isRemovedFromGame()) {
+				return null;
+			}
 			if (renderDest == null) {
 				final NullPointerException nullPointerException = new NullPointerException(
 						"renderDest is null! targetWidget is \""
@@ -448,12 +497,14 @@ final class MapViewerEffects {
 					Log.error(nullPointerException);
 				}
 			}
-			final MdxModel spawnedEffectModel = loadModelMdx(viewer, modelName);
+			final MdxModel spawnedEffectModel = loadWaitingModelMdx(viewer, modelName);
 			if (spawnedEffectModel != null) {
-				final MdxComplexInstance modelInstance = (MdxComplexInstance) spawnedEffectModel.addInstance();
+				final MdxComplexInstance modelInstance = (MdxComplexInstance) spawnedEffectModel.addWaitingInstance();
 				if (renderDest != null) {
 					{
 						final MdxModel model = (MdxModel) renderDest.instance.model;
+						// its attachment points are in the built model
+						model.finishPending();
 						int index = -1;
 						int bestFitAttachmentNameLength = Integer.MAX_VALUE;
 						for (int i = 0; i < model.attachments.size(); i++) {
@@ -470,11 +521,9 @@ final class MapViewerEffects {
 								bestFitAttachmentNameLength = attachmentNameLength;
 							}
 						}
-						final MdxNode attachment = (index != -1)
-								? renderDest.getInstance().getAttachment(index)
-								: null;
-						if (attachment != null) {
+						if (index != -1) {
 							modelInstance.detach();
+							final MdxNode attachment = renderDest.getInstance().getAttachment(index);
 							modelInstance.setParent(attachment);
 							modelInstance.setLocation(0, 0, 0);
 						} else {
@@ -497,9 +546,28 @@ final class MapViewerEffects {
 	}
 
 	static RenderSpellEffect addSpecialEffect(final War3MapViewer viewer, final String modelName, final float x, final float y, final float yaw) {
-		final MdxModel spawnedEffectModel = loadModelMdx(viewer, modelName);
+		return createSpecialEffect(viewer, modelName, x, y, yaw, true);
+	}
+
+	/** {@link #addSpecialEffect} for a script, whose effect exists also with an empty model path. */
+	static RenderSpellEffect addScriptSpecialEffect(final War3MapViewer viewer, final String modelName, final float x,
+			final float y, final float yaw) {
+		if ((modelName != null) && modelName.isEmpty()) {
+			// Measured: AddSpecialEffect with an empty model path still makes an effect, one that shows nothing.
+			return createSpecialEffect(viewer, viewer.emptyModel(), modelName, x, y, yaw, true);
+		}
+		return addSpecialEffect(viewer, modelName, x, y, yaw);
+	}
+
+	static RenderSpellEffect createSpecialEffect(final War3MapViewer viewer, final String modelName, final float x,
+			final float y, final float yaw, final boolean register) {
+		return createSpecialEffect(viewer, loadWaitingModelMdx(viewer, modelName), modelName, x, y, yaw, register);
+	}
+
+	private static RenderSpellEffect createSpecialEffect(final War3MapViewer viewer, final MdxModel spawnedEffectModel,
+			final String modelName, final float x, final float y, final float yaw, final boolean register) {
 		if (spawnedEffectModel != null) {
-			final MdxComplexInstance modelInstance = (MdxComplexInstance) spawnedEffectModel.addInstance();
+			final MdxComplexInstance modelInstance = (MdxComplexInstance) spawnedEffectModel.addWaitingInstance();
 			{
 				modelInstance.setLocation(x, y,
 						Math.max(viewer.getWalkableRenderHeight(x, y), viewer.terrain.getGroundHeight(x, y)));
@@ -508,57 +576,46 @@ final class MapViewerEffects {
 			final RenderSpellEffect renderAttackInstant = new RenderSpellEffect(modelInstance, viewer, yaw,
 					RenderSpellEffect.DEFAULT_ANIMATION_QUEUE, SequenceUtils.EMPTY);
 			renderAttackInstant.setOrigin(modelName, null, null, x, y, yaw);
-			viewer.projectiles.add(renderAttackInstant);
+			if (register) {
+				viewer.projectiles.add(renderAttackInstant);
+			}
 			return renderAttackInstant;
 		}
 		return null;
+	}
+
+	/** A model field with no file name, also once a caller has put the extension on it (".mdx", "_.mdl"). */
+	static boolean isNoModelPath(final String path) {
+		String name = path.trim();
+		final String lower = name.toLowerCase(java.util.Locale.ROOT);
+		if (lower.endsWith(".mdx") || lower.endsWith(".mdl")) {
+			name = name.substring(0, name.length() - 4);
+		}
+		return name.isEmpty() || "_".equals(name);
+	}
+
+	/**
+	 * The model of an effect, which may be read in the background while the game goes on: only an instance made with
+	 * {@link MdxModel#addWaitingInstance()} may be made of it before it is built.
+	 */
+	static MdxModel loadWaitingModelMdx(final War3MapViewer viewer, final String path) {
+		final boolean before = viewer.setDeferModelLoadsInGame(true);
+		try {
+			return loadModelMdx(viewer, path);
+		}
+		finally {
+			viewer.setDeferModelLoadsInGame(before);
+		}
 	}
 
 	static MdxModel loadModelMdx(final War3MapViewer viewer, final String path) {
 		return loadModelMdx(viewer.dataSource, viewer, path, viewer.mapPathSolver, viewer.solverParams);
 	}
 
-	/** Cache key of the empty model; not a file name any data source has. */
-	private static final String EMPTY_MODEL_KEY = "<warsmash-empty-model>.mdx";
-
-	/**
-	 * A model with nothing to draw and one "Stand" sequence, for units whose art is "_" (no model). Maps use such
-	 * units as invisible tokens: DotA's shops sell them, and its script turns each into an item. The original shows
-	 * nothing for them; without a model the renderer would have no instance to place.
-	 */
-	static MdxModel loadEmptyModel(final ModelViewer modelViewer) {
-		final com.etheller.warsmash.viewer5.Resource cached = modelViewer.fetchCache.get(EMPTY_MODEL_KEY);
-		if (cached instanceof MdxModel) {
-			return (MdxModel) cached;
-		}
-		final Object[] handlerAndDataType = modelViewer.findHandler(".mdx");
-		if (handlerAndDataType == null) {
-			return null;
-		}
-		final com.etheller.warsmash.viewer5.handlers.ResourceHandler handler = (com.etheller.warsmash.viewer5.handlers.ResourceHandler) handlerAndDataType[0];
-		final com.etheller.warsmash.viewer5.Resource resource = handler
-				.construct(new com.etheller.warsmash.viewer5.handlers.ResourceHandlerConstructionParams(modelViewer,
-						handler, ".mdx", null, EMPTY_MODEL_KEY));
-		final com.hiveworkshop.rms.parsers.mdlx.MdlxModel emptyModel = new com.hiveworkshop.rms.parsers.mdlx.MdlxModel();
-		final com.hiveworkshop.rms.parsers.mdlx.MdlxSequence stand = new com.hiveworkshop.rms.parsers.mdlx.MdlxSequence();
-		stand.name = "Stand";
-		stand.interval[0] = 0;
-		stand.interval[1] = 1000;
-		emptyModel.sequences.add(stand);
-		final java.nio.ByteBuffer mdx = emptyModel.saveMdx();
-		final byte[] bytes = new byte[mdx.remaining()];
-		mdx.get(bytes);
-		modelViewer.resources.add(resource);
-		modelViewer.fetchCache.put(EMPTY_MODEL_KEY, resource);
-		resource.loadData(new ByteArrayInputStream(bytes), null);
-		return (MdxModel) resource;
-	}
-
 	static MdxModel loadModelMdx(final DataSource dataSource, final ModelViewer modelViewer, final String path,
 			final PathSolver pathSolver, final Object solverParams) {
 		// "_" is the data's "no model" entry (e.g. empty art fields in the 1.29 SLKs).
-		if ("".equals(path) || "_".equals(path) || "_.mdl".equalsIgnoreCase(path)
-				|| "_.mdx".equalsIgnoreCase(path)) {
+		if ((path == null) || isNoModelPath(path)) {
 			return null;
 		}
 		final String mdxPath = War3MapViewer.mdx(path);
@@ -572,4 +629,5 @@ final class MapViewerEffects {
 		}
 		return (MdxModel) modelViewer.load(mdxPath, pathSolver, solverParams);
 	}
+
 }

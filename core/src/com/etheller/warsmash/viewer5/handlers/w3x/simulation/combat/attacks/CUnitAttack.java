@@ -1,5 +1,6 @@
 package com.etheller.warsmash.viewer5.handlers.w3x.simulation.combat.attacks;
 
+import java.util.ArrayList;
 import java.util.EnumSet;
 import java.util.HashMap;
 import java.util.List;
@@ -278,16 +279,8 @@ public abstract class CUnitAttack {
 		computeDerivedFields();
 	}
 
-	public void setDamageUpgradeAmount(final int damageUpgradeAmount) {
-		this.damageUpgradeAmount = damageUpgradeAmount;
-	}
-
 	public void setRange(final int range) {
 		this.range = range;
-	}
-
-	public void setRangeMotionBuffer(final float rangeMotionBuffer) {
-		this.rangeMotionBuffer = rangeMotionBuffer;
 	}
 
 	public void setShowUI(final boolean showUI) {
@@ -300,10 +293,6 @@ public abstract class CUnitAttack {
 
 	public void setWeaponSound(final String weaponSound) {
 		this.weaponSound = weaponSound;
-	}
-
-	public void setWeaponType(final CWeaponType weaponType) {
-		this.weaponType = weaponType;
 	}
 
 	public int getMinDamageDisplay() {
@@ -329,25 +318,13 @@ public abstract class CUnitAttack {
 		computeDerivedFields();
 	}
 
-	public float getAttackSpeedModifier() {
-		return this.attackSpeedModifier;
-	}
-
 	public void setAttackSpeedModifier(final float attackSpeedModifier) {
 		this.attackSpeedModifier = attackSpeedModifier;
 		computeDerivedFields();
 	}
 
-	public Map<String, List<NonStackingStatBuff>> getNonStackingFlatBuffs() {
-		return this.nonStackingFlatBuffs;
-	}
-
 	public void setNonStackingFlatBuffs(final Map<String, List<NonStackingStatBuff>> nonStackingFlatBuffs) {
 		this.nonStackingFlatBuffs = nonStackingFlatBuffs;
-	}
-
-	public Map<String, List<NonStackingStatBuff>> getNonStackingPctBuffs() {
-		return this.nonStackingPctBuffs;
 	}
 
 	public void setNonStackingPctBuffs(final Map<String, List<NonStackingStatBuff>> nonStackingPctBuffs) {
@@ -370,14 +347,6 @@ public abstract class CUnitAttack {
 
 	public int getPrimaryAttributePermanentDamageBonus() {
 		return this.primaryAttributePermanentDamageBonus;
-	}
-
-	public int getPrimaryAttributeTemporaryDamageBonus() {
-		return this.primaryAttributeTemporaryDamageBonus;
-	}
-
-	public int getPermanentDamageBonus() {
-		return this.permanentDamageBonus;
 	}
 
 	public int getTemporaryDamageBonus() {
@@ -408,11 +377,11 @@ public abstract class CUnitAttack {
 		final int dice = getTotalDamageDice();
 		final int sidesPerDie = getDamageSidesPerDie();
 		if ( dice > 1000 ) {
-			final int singleRoll = sidesPerDie == 0 ? 0 : seededRandom.nextInt(sidesPerDie);
+			final int singleRoll = sidesPerDie <= 0 ? 0 : seededRandom.nextInt(sidesPerDie);
 			damage += (singleRoll + 1) * dice;
 		} else {
 			for (int i = 0; i < dice; i++) {
-				final int singleRoll = sidesPerDie == 0 ? 0 : seededRandom.nextInt(sidesPerDie);
+				final int singleRoll = sidesPerDie <= 0 ? 0 : seededRandom.nextInt(sidesPerDie);
 				damage += singleRoll + 1;
 			}
 		}
@@ -430,7 +399,7 @@ public abstract class CUnitAttack {
 			if (allowContinue.isAllowStacking()) {
 				if (priority == CUnitAttackPreDamageListenerPriority.ATTACKREPLACEMENT && settings != null
 						&& settings.getPreDamageListeners() != null) {
-					for (CUnitAttackPreDamageListener listener : settings.getPreDamageListeners()) {
+					for (final CUnitAttackPreDamageListener listener : new ArrayList<>(settings.getPreDamageListeners())) {
 						if (allowContinue.isAllowSamePriorityStacking()) {
 							allowContinue = listener.onAttack(simulation, attacker, target, attackImpactLocation, this,
 									settings, result);
@@ -438,8 +407,8 @@ public abstract class CUnitAttack {
 					}
 				}
 				else {
-					for (final CUnitAttackPreDamageListener listener : attacker
-							.getPreDamageListenersForPriority(priority)) {
+					for (final CUnitAttackPreDamageListener listener : new ArrayList<>(attacker
+							.getPreDamageListenersForPriority(priority))) {
 						if (allowContinue.isAllowSamePriorityStacking()) {
 							allowContinue = listener.onAttack(simulation, attacker, target, attackImpactLocation, this,
 									settings, result);
@@ -490,7 +459,7 @@ public abstract class CUnitAttack {
 		while (i <= maxPriority) {
 			postListenerLoop.startLoop(i);
 
-			if (settings.getPostDamageListeners() != null) {
+			if ((settings != null) && (settings.getPostDamageListeners() != null)) {
 				for (int j = settings.getPostDamageListeners().size() - 1; j >= 0; j--) {
 					CUnitAttackPostDamageListener listener = settings.getPostDamageListeners().get(j);
 					int prio = listener.getPriority(simulation, attacker, target, this);

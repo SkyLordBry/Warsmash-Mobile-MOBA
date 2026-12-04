@@ -1,16 +1,17 @@
 package com.etheller.warsmash.units.collapsed;
 
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 
 import com.etheller.warsmash.units.GameObject;
 import com.etheller.warsmash.units.ObjectData;
+import com.etheller.warsmash.units.StandardObjectData.WarcraftData;
 import com.etheller.warsmash.units.custom.Change;
 import com.etheller.warsmash.units.custom.ObjectDataChangeEntry;
 import com.etheller.warsmash.units.custom.War3ObjectDataChangeset;
 import com.etheller.warsmash.units.manager.MutableObjectData.WorldEditorDataType;
 import com.etheller.warsmash.util.DataErrors;
-import com.etheller.warsmash.util.Log;
 import com.etheller.warsmash.util.War3ID;
 import com.etheller.warsmash.util.WorldEditStrings;
 
@@ -19,14 +20,28 @@ public class CollapsedObjectData {
 	public static void apply(final WorldEditStrings worldEditStrings, final WorldEditorDataType worldEditorDataType,
 			final ObjectData sourceSLKData, final ObjectData sourceSLKMetaData,
 			final War3ObjectDataChangeset editorData) {
+		apply(worldEditStrings, worldEditorDataType, sourceSLKData, sourceSLKMetaData, editorData, false);
+	}
+
+	/**
+	 * @param mapAbilityData the map has its own Units\AbilityData.slk: it replaces the game's, and an empty cell of a
+	 *                       row stays empty instead of taking the value of the row's base ability (DotA's Invoker
+	 *                       orbs are Fan of Knives rows with no cost, cooldown or damage).
+	 */
+	public static void apply(final WorldEditStrings worldEditStrings, final WorldEditorDataType worldEditorDataType,
+			final ObjectData sourceSLKData, final ObjectData sourceSLKMetaData,
+			final War3ObjectDataChangeset editorData, final boolean mapAbilityData) {
 		if (worldEditorDataType == WorldEditorDataType.ABILITIES) {
+			final ObjectData inheritingData = mapAbilityData && (sourceSLKData instanceof WarcraftData)
+					? ((WarcraftData) sourceSLKData).getTable("Profile")
+					: sourceSLKData;
 			for (final String originalKey : sourceSLKData.keySet()) {
 				final GameObject originalObject = sourceSLKData.get(originalKey);
 				final String code = originalObject.getFieldAsString("code", 0);
 				if (code != null) {
 					final GameObject codeObject = sourceSLKData.get(code);
 					if (codeObject != null) {
-						sourceSLKData.inheritFrom(originalKey, code);
+						inheritingData.inheritFrom(originalKey, code);
 					}
 				}
 			}
@@ -110,7 +125,7 @@ public class CollapsedObjectData {
 							level = 1;
 						}
 						if (repeatCount >= 10) {
-							metaDataName += String.format("%2d", level).replace(' ', '0');
+							metaDataName += String.format(Locale.ROOT, "%2d", level).replace(' ', '0');
 						}
 						else {
 							metaDataName += Integer.toString(level);

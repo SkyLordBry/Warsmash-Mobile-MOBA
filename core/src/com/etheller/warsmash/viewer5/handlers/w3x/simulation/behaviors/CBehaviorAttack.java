@@ -12,6 +12,7 @@ import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.targeting
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.combat.attacks.CUnitAttack;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.combat.attacks.replacement.CUnitAttackModifier;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.combat.attacks.replacement.CUnitAttackSettings;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.orders.COrderTargetWidget;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.timers.CExactExpiry;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.timers.CTimer;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.util.BooleanAbilityTargetCheckReceiver;
@@ -49,6 +50,10 @@ public class CBehaviorAttack extends CAbstractRangedBehavior {
 	private float firstSwingOrderX;
 	private double firstSwingOrigin = -1;
 	private float firstSwingOrderY;
+	/** Game time until which the unit stands before walking to its target; 0 for none. */
+	private double holdUntil;
+	/** The unit waited before walking, so its first swing starts on the first unit tick once it stands ready. */
+	private boolean firstSwingOnArrival;
 	/** Null until a swing waits for a time inside a step. */
 	private CExactExpiry swingReady;
 	private double swingReadyTime;
@@ -79,6 +84,8 @@ public class CBehaviorAttack extends CAbstractRangedBehavior {
 		this.thisOrderCooldownEndTime = 0;
 		this.firstSwingTime = 0;
 		this.firstSwingWaitPending = false;
+		this.holdUntil = 0;
+		this.firstSwingOnArrival = false;
 		cancelSwingReady(game);
 		setDisableMove(disableMove);
 		this.orderX = this.unit.getX();
@@ -100,6 +107,47 @@ public class CBehaviorAttack extends CAbstractRangedBehavior {
 		this.firstSwingReadyAtOrder = true;
 		this.firstSwingOrderX = this.unit.getX();
 		this.firstSwingOrderY = this.unit.getY();
+	}
+
+	/**
+	 * {@link #delayFirstSwing(CSimulation)} for an order that has just been reset to {@code next}. Measured on 1.29:
+	 * a unit that has to walk to its target first stands for its random wait at the order and walks only then (0.06 to
+	 * 0.26 s from an attack order or an acquired target to the first step, a move order 0.05 s), and swings without a
+	 * second wait on the first unit tick it stands ready. Returns the behavior to begin.
+	 */
+	public CBehavior delayFirstSwing(final CSimulation game, final CBehavior next) {
+		delayFirstSwing(game);
+		if ((next == null) || (next == this) || (next != this.unit.getMoveBehavior())) {
+			return next;
+		}
+		this.firstSwingWaitPending = false;
+		this.firstSwingOnArrival = true;
+		this.firstSwingTime = this.firstSwingOrderTime + (game.getCombatRandom().nextFloat() * FIRST_SWING_MAX_WAIT);
+		// the step whose update finds the hold over begins the walk, which moves the unit on the next step
+		this.holdUntil = Math.max(this.firstSwingTime - WarsmashConstants.SIMULATION_STEP_TIME, TIME_EPSILON);
+		return this;
+	}
+
+	@Override
+	protected boolean holdsBeforeMoving(final CSimulation simulation) {
+		if (this.holdUntil == 0) {
+			return false;
+		}
+		if (this.holdUntil > (CTimer.currentTime(simulation) + TIME_EPSILON)) {
+			return true;
+		}
+		this.holdUntil = 0;
+		return false;
+	}
+
+	/**
+	 * The walk the unit stands before goes on to an ordered target that the fog hides, as the walk itself does (see
+	 * CBehaviorMove); only a target the unit picked itself is dropped at once.
+	 */
+	@Override
+	protected boolean holdsForLostTarget(final CSimulation simulation) {
+		return (this.holdUntil != 0) && (this.unit.getCurrentOrder() instanceof COrderTargetWidget)
+				&& !isWithinRange(simulation);
 	}
 
 	/**
@@ -173,7 +221,7 @@ public class CBehaviorAttack extends CAbstractRangedBehavior {
 		if (targetUnit != null) {
 			return !targetUnit.isDead() && !targetUnit.isHidden() && targetUnit.canBeTargetedBy(simulation, this.unit,
 					true, this.unitAttack.getTargetsAllowed(),
-					BooleanAbilityTargetCheckReceiver.<CWidget>getInstance().reset(), true);
+					new BooleanAbilityTargetCheckReceiver<CWidget>(), true);
 		}
 		return this.target.visit(
 				this.abilityTargetStillAliveVisitor.reset(simulation, this.unit, this.unitAttack.getTargetsAllowed()));
@@ -362,6 +410,12 @@ public class CBehaviorAttack extends CAbstractRangedBehavior {
 			else {
 				if (this.firstSwingWaitPending) {
 					startFirstSwingWait(simulation);
+				}
+				else if (this.firstSwingOnArrival) {
+					this.firstSwingOnArrival = false;
+					this.holdUntil = 0;
+					this.firstSwingTime = Math.max(nextUnitTick(this.firstSwingTime),
+							nextUnitTick(CTimer.currentTime(simulation)));
 				}
 				if ((currentTurnTick >= cooldownEndTime) && !this.unit.isWhirlingAttackSuppressed()
 						&& swingReadyNow(simulation)) {

@@ -180,7 +180,7 @@ final class QuestNatives extends CommonNatives {
 					final CScriptDialog dialog = arguments.get(0).visit(ObjectJassValueVisitor.getInstance());
 					final String messageText = this.gameUI
 							.getTrigStr(arguments.get(1).visit(StringJassValueVisitor.getInstance()));
-					dialog.setTitle(this.gameUI, messageText);
+					meleeUI.setScriptDialogTitle(dialog, messageText);
 					return null;
 				});
 		jassProgramVisitor.getJassNativeManager().createNative("DialogAddButton",
@@ -203,7 +203,7 @@ final class QuestNatives extends CommonNatives {
 					final CScriptDialogButton button = meleeUI.createScriptDialogButton(dialog, buttonText,
 							(char) hotkeyInt);
 					// The melee victory and defeat dialogs quit to the score screen.
-					button.setQuitAction(() -> meleeUI.endGame(doScoreScreen));
+					button.setQuitAction(doScoreScreen, () -> meleeUI.endGame(doScoreScreen));
 					return newHandle(buttonType, button);
 				});
 		jassProgramVisitor.getJassNativeManager().createNative("DialogDisplay",
