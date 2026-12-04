@@ -556,6 +556,7 @@ public class MeleeUI implements CUnitStateListener, CommandButtonListener, Comma
 		this.cameraManager.target.y = startLocation[1];
 		this.cameraManager.setStepClock(this.war3MapViewer.simulation::getGameTurnTick,
 				(x, y) -> Math.max(smoothedGroundHeight(x, y), war3MapViewer.terrain.getWaterHeight(x, y)));
+		war3MapViewer.setBeforeRenderHook(this.cameraManager::syncTargetControllerToFrame);
 
 		this.widthRatioCorrection = this.uiViewport.getMinWorldWidth() / 1600f;
 		this.heightRatioCorrection = this.uiViewport.getMinWorldHeight() / 1200f;
@@ -902,8 +903,8 @@ public class MeleeUI implements CUnitStateListener, CommandButtonListener, Comma
 
 	@Override
 	public void update(final float deltaTime) {
-		this.moba.update();
 		this.mobile.update();
+		this.moba.update();
 		final boolean mobileLayout = MeleeUIMoba.isEnabled() && GameOptions.get().isMobileControls();
 		final boolean hideConsole = this.mobile.hidesConsole();
 		if ((mobileLayout != this.mobileLayout) || (hideConsole != this.mobileConsoleHidden)) {
@@ -983,8 +984,9 @@ public class MeleeUI implements CUnitStateListener, CommandButtonListener, Comma
 		final boolean scoreScreenShown = (this.scoreScreen != null) && this.scoreScreen.isVisible();
 		if (!this.allowDrag) {
 			// While a building's placement ghost follows the cursor, what it passes over gets no bar or hover text.
-			if ((this.mouseOverUnit != null) && !scoreScreenShown && isSelectionOn(PRE_SELECT_OFF)
-					&& (this.cursorModelInstance == null) && this.input.isUnitSelectable(this.mouseOverUnit)) {
+			if ((this.mouseOverUnit != null) && !scoreScreenShown && !this.mobile.isActive()
+					&& isSelectionOn(PRE_SELECT_OFF) && (this.cursorModelInstance == null)
+					&& this.input.isUnitSelectable(this.mouseOverUnit)) {
 				this.mouseOverBarsShown = true;
 				final SimpleStatusBarFrame simpleStatusBarFrame;
 				if (this.mouseOverUnit instanceof RenderUnit) {
@@ -1044,7 +1046,7 @@ public class MeleeUI implements CUnitStateListener, CommandButtonListener, Comma
 			this.dragSelectPreviewUnits = this.dragSelectPreviewUnitsUpcoming;
 			this.dragSelectPreviewUnitsUpcoming = temp;
 		}
-		if (this.consoleUI.isVisible() && !scoreScreenShown) {
+		if (this.consoleUI.isVisible() && !scoreScreenShown && !this.mobile.isActive()) {
 			// Alt shows every bar, or hides them when the option shows them always; the heroes' stay either way.
 			this.tooltips.showStatusBars(GameOptions.get().isAlwaysShowStatusBars() != MeleeUIInput.isAltDown());
 		}
@@ -1312,9 +1314,7 @@ public class MeleeUI implements CUnitStateListener, CommandButtonListener, Comma
 		if (this.scoreScreen.isVisible()) {
 			return;
 		}
-		this.mobile.render(batch);
-		// The mobile shop covers the minimap.
-		this.mobile.renderOverlay(batch);
+		this.mobile.renderWorldBars(batch);
 		this.timeIndicator.setSequence(this.war3MapViewer.simulation.isFalseTimeOfDay() ? 1 : 0);
 		this.timeIndicator.setFrameByRatio(this.war3MapViewer.simulation.getGameTimeOfDay()
 				/ this.war3MapViewer.simulation.getGameplayConstants().getGameDayHours());
@@ -1410,6 +1410,9 @@ public class MeleeUI implements CUnitStateListener, CommandButtonListener, Comma
 		if (fadingBatch != null) {
 			fadingBatch.setAlphaScale(1f);
 		}
+		this.mobile.render(batch);
+		// The mobile shop covers the minimap.
+		this.mobile.renderOverlay(batch);
 		if (WarsmashConstants.SHOW_FPS) {
 			final BitmapFont font14 = this.rootFrame.getFont14();
 			font14.setColor(Color.YELLOW);

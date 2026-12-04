@@ -302,6 +302,15 @@ public class CommandCardIcon extends AbstractRenderableFrame implements Clickabl
 		return Math.max(0, Math.min(1, remaining / this.cooldownMax));
 	}
 
+	/** Seconds remaining on this icon's cooldown, or 0 when ready. */
+	public float getCooldownRemainingSeconds() {
+		if ((this.cooldownMax <= 0) || (this.cooldownRemaining <= 0)) {
+			return 0f;
+		}
+		final float remaining = this.cooldownRemaining - ((System.nanoTime() - this.cooldownSetAt) / 1e9f);
+		return Math.max(0f, remaining);
+	}
+
 	public boolean isManaShort() {
 		return this.manaShort;
 	}

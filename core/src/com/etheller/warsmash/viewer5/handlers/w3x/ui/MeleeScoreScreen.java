@@ -198,15 +198,23 @@ public class MeleeScoreScreen {
 		this.frame.setSetAllPoints(true);
 		final String raceArt = raceArt(this.simulation.getPlayer(this.localPlayerIndex), this.simulation.getGameData().getGameVersion());
 		final SpriteFrame raceArtFrame = (SpriteFrame) root.getFrameByName("ScoreScreenRaceArt", 0);
-		if (raceArt != null) {
-			root.setSpriteFrameModel(raceArtFrame, raceArt);
-			raceArtFrame.setSequence(0);
+		if (raceArtFrame != null) {
+			if (raceArt != null) {
+				root.setSpriteFrameModel(raceArtFrame, raceArt);
+				raceArtFrame.setSequence(0);
+			}
+			// The 2D interface is one layer of the UI scene; these models go behind it, as the frame order has them in
+			// the original, with the bars over the race art.
+			raceArtFrame.setZDepth(-1.0f);
 		}
-		// The 2D interface is one layer of the UI scene; these models go behind it, as the frame order has them in
-		// the original, with the bars over the race art.
-		raceArtFrame.setZDepth(-1.0f);
-		((SpriteFrame) root.getFrameByName("ScoreScreenBackground", 0)).setZDepth(-1.0f);
-		((SpriteFrame) root.getFrameByName("ScoreScreenPageTab", 0)).setZDepth(-1.0f);
+		final UIFrame backgroundFrame = root.getFrameByName("ScoreScreenBackground", 0);
+		if (backgroundFrame instanceof SpriteFrame) {
+			((SpriteFrame) backgroundFrame).setZDepth(-1.0f);
+		}
+		final UIFrame pageTabFrame = root.getFrameByName("ScoreScreenPageTab", 0);
+		if (pageTabFrame instanceof SpriteFrame) {
+			((SpriteFrame) pageTabFrame).setZDepth(-1.0f);
+		}
 
 		final List<CPlayer> players = this.players;
 		for (int i = 0; i < (this.simulation.getGameData().getMaxPlayers() - 4); i++) {
@@ -256,36 +264,46 @@ public class MeleeScoreScreen {
 		}
 		final UIFrame saveReplayButton = root.getFrameByName("ScoreScreenSaveReplayButton", 0);
 		final UIFrame replaySavedButton = root.getFrameByName("ScoreScreenReplaySavedButton", 0);
-		saveReplayButton.setVisible(this.replaySaver != null);
-		replaySavedButton.setVisible(false);
+		if (saveReplayButton != null) {
+			saveReplayButton.setVisible(this.replaySaver != null);
+		}
+		if (replaySavedButton != null) {
+			replaySavedButton.setVisible(false);
+		}
 		if ((this.replaySaver != null) && (saveReplayButton instanceof GlueTextButtonFrame)) {
 			((GlueTextButtonFrame) saveReplayButton).setOnClick(() -> {
 				if (this.replaySaver.getAsBoolean()) {
 					saveReplayButton.setVisible(false);
-					replaySavedButton.setVisible(true);
+					if (replaySavedButton != null) {
+						replaySavedButton.setVisible(true);
+					}
 				}
 			});
 		}
-		// The original shows the scroll bar only when the rows do not fit.
+		// The original shows the scroll bar only when the rows do not fit (1.27 data has no scroll bar at all).
 		final ScrollBarFrame scrollBar = (ScrollBarFrame) root.getFrameByName("ScoreScreenScrollBar", 0);
-		scrollBar.setVisible(players.size() > VISIBLE_ROWS);
-		if (players.size() > VISIBLE_ROWS) {
-			// The scroll bar's value is a percentage, 100 at the top.
-			scrollBar.setChangeListener((gameUI, viewport, value) -> {
-				final int first = Math.round(((100 - value) / 100f) * (this.players.size() - VISIBLE_ROWS));
-				if (first != this.firstShownPlayer) {
-					this.firstShownPlayer = first;
-					selectTab(this.tab);
-				}
-			});
-			scrollBar.setValue(root, this.uiViewport, 100);
+		if (scrollBar != null) {
+			scrollBar.setVisible(players.size() > VISIBLE_ROWS);
+			if (players.size() > VISIBLE_ROWS) {
+				// The scroll bar's value is a percentage, 100 at the top.
+				scrollBar.setChangeListener((gameUI, viewport, value) -> {
+					final int first = Math.round(((100 - value) / 100f) * (this.players.size() - VISIBLE_ROWS));
+					if (first != this.firstShownPlayer) {
+						this.firstShownPlayer = first;
+						selectTab(this.tab);
+					}
+				});
+				scrollBar.setValue(root, this.uiViewport, 100);
+			}
 		}
-		final StringFrame teams = this.rootFrame.createStringFrame("SmashScoreScreenTeamsText", this.frame,
-				Color.WHITE, TextJustify.CENTER, TextJustify.MIDDLE, 0.009f);
-		teams.addSetPoint(new SetPoint(FramePoint.CENTER, root.getFrameByName("ScoreScreenTeamsButton", 0),
-				FramePoint.CENTER, 0, 0));
-		root.setText(teams, root.getTemplates().getDecoratedString("TEAMS"));
-		own(teams);
+		final UIFrame teamsButton = root.getFrameByName("ScoreScreenTeamsButton", 0);
+		if (teamsButton != null) {
+			final StringFrame teams = this.rootFrame.createStringFrame("SmashScoreScreenTeamsText", this.frame,
+					Color.WHITE, TextJustify.CENTER, TextJustify.MIDDLE, 0.009f);
+			teams.addSetPoint(new SetPoint(FramePoint.CENTER, teamsButton, FramePoint.CENTER, 0, 0));
+			root.setText(teams, root.getTemplates().getDecoratedString("TEAMS"));
+			own(teams);
+		}
 		selectTab(0);
 		this.frame.positionBounds(root, this.uiViewport);
 	}
@@ -376,6 +394,9 @@ public class MeleeScoreScreen {
 	private void setupTeamColorButton() {
 		final GlueButtonFrame button = (GlueButtonFrame) this.rootFrame.getFrameByName("ScoreScreenTeamColorButton",
 				0);
+		if (button == null) {
+			return;
+		}
 		button.setControlBackdrop(teamColorIcon(button, "MiniMapAllyButtonInactiveEnabled"));
 		button.setControlPushedBackdrop(teamColorIcon(button, "MiniMapAllyButtonInactivePushed"));
 		button.setControlDisabledBackdrop(teamColorIcon(button, "MiniMapAllyButtonInactiveDisabled"));

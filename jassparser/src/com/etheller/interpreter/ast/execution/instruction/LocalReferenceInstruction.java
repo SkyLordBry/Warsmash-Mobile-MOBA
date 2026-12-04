@@ -14,7 +14,9 @@ public class LocalReferenceInstruction implements JassInstruction {
 	public void run(final JassThread thread) {
 		if (thread.stackFrame.isUninitialized(this.localId)) {
 			// The original game silently stops a thread that reads a variable with no value; the game goes on.
-			Log.error("JASS thread stopped: read of a local that was never set");
+			if (thread.globalScope.shouldWarnUnsetLocal()) {
+				Log.error("JASS thread stopped: read of a local that was never set (further occurrences suppressed)");
+			}
 			thread.halt();
 			return;
 		}

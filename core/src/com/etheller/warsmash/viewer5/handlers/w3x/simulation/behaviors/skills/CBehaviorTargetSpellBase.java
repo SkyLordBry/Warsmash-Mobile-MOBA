@@ -351,6 +351,11 @@ public class CBehaviorTargetSpellBase extends CAbstractRangedBehavior {
 	}
 
 	@Override
+	public boolean isChanneling() {
+		return this.channeling || ((this.castEventTick >= 0) && !this.doneEffect);
+	}
+
+	@Override
 	public CBehaviorCategory getBehaviorCategory() {
 		return CBehaviorCategory.SPELL;
 	}

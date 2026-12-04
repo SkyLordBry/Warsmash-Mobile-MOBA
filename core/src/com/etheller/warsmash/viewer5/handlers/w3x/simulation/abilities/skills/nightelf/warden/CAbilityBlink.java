@@ -24,6 +24,14 @@ public class CAbilityBlink extends CAbilityPointTargetSpellBase {
 		super(handleId, alias);
 	}
 
+	public float getMaximumRange() {
+		return this.maximumRange;
+	}
+
+	public float getMinimumRange() {
+		return this.minimumRange;
+	}
+
 	@Override
 	public int getBaseOrderId() {
 		return OrderIds.blink;

@@ -47,6 +47,11 @@ public abstract class CBuffTimed extends AbstractCBuff {
 		this.timerPaused = timerPaused;
 	}
 
+	public void refreshDuration(final CSimulation game) {
+		this.expiry.cancel(game);
+		this.expiry.start(game, this.duration);
+	}
+
 	@Override
 	public void onTick(final CSimulation game, final CUnit caster) {
 		if (this.timerPaused) {

@@ -121,7 +121,7 @@ public class CPathfindingProcessor {
 	 * players' searches get their turn as before.
 	 */
 	private static final int TICK_ITERATIONS = 1500;
-	private static final int TICK_ITERATIONS_MAX = 4000;
+	private static final int TICK_ITERATIONS_MAX = 1500;
 	/** Ticks a computer player's search may keep waiting for the shared graph while human orders go before it. */
 	private static final int HUMAN_PRIORITY_MAX_WAIT = 200;
 	private static final double DETOUR_MIN_DISTANCE = 1024;
@@ -519,7 +519,7 @@ public class CPathfindingProcessor {
 	// A melee game asks for four walking sizes, each on cell points (reachability checks) and, for the sizes that
 	// path on corners, on corner points too, plus the naval and amphibious sizes; with fewer entries they pushed each
 	// other out and every search rebuilt one over the whole map. Entries are only allocated when asked for.
-	private static final int REACHABILITY_CACHE = 8;
+	private static final int REACHABILITY_CACHE = 12;
 
 	/** The grid points of a search graph for one kind of unit: their number, where they are, and whether a unit fits. */
 	abstract static class PointGrid {

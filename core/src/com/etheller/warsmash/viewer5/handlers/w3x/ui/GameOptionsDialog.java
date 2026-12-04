@@ -54,6 +54,9 @@ final class GameOptionsDialog {
 	// The data gives the panel no size of its own; it shares the backdrop of the main panel of the game menu.
 	private static final float PANEL_WIDTH = 0.288f;
 	private static final float PANEL_HEIGHT = 0.384f;
+	private static final float GAMEPLAY_WIDTH = 0.555f;
+	private static final float GAMEPLAY_COLUMN_X = 0.272f;
+	private static final float GAMEPLAY_COLUMN_TOP_Y = -0.055f;
 
 	private final GameUI rootFrame;
 	private final Viewport uiViewport;
@@ -65,6 +68,7 @@ final class GameOptionsDialog {
 	private final List<PopupMenuFrame> popups = new ArrayList<>();
 	private UIFrame panel;
 	private UIFrame optionsPanel;
+	private UIFrame gameplayPanel;
 	private UIFrame bottomPanel;
 	private UIFrame activePanel;
 	private Runnable activeWrite;
@@ -80,8 +84,11 @@ final class GameOptionsDialog {
 	private CheckBoxFrame newHeroBars;
 	private CheckBoxFrame mobileControls;
 	private CheckBoxFrame mobileHaptics;
+	private CheckBoxFrame invertScreenDrag;
 	private GlueTextButtonFrame targetPriorityButton;
 	private int targetPriority;
+	private GlueTextButtonFrame creepPriorityButton;
+	private int creepPriority;
 
 	private ScrollBarFrame gamma;
 	private CheckBoxFrame vSync;
@@ -198,6 +205,11 @@ final class GameOptionsDialog {
 		final UIFrame gameplayPanel = frame("GameplayPanel");
 		final UIFrame videoPanel = frame("VideoPanel");
 		final UIFrame soundPanel = frame("SoundPanel");
+		this.gameplayPanel = gameplayPanel;
+		gameplayPanel.setWidth(GameUI.convertX(this.uiViewport, GAMEPLAY_WIDTH));
+		gameplayPanel.setHeight(GameUI.convertY(this.uiViewport, PANEL_HEIGHT));
+		ensureMinSize(videoPanel, PANEL_WIDTH, PANEL_HEIGHT);
+		ensureMinSize(soundPanel, PANEL_WIDTH, PANEL_HEIGHT);
 		frame("NetworkPanel").setVisible(false);
 		gameplayPanel.setVisible(false);
 		videoPanel.setVisible(false);
@@ -240,10 +252,15 @@ final class GameOptionsDialog {
 		disableCheckBox("SubgroupCheckBox");
 		this.formationToggle = (CheckBoxFrame) frame("FormationToggleCheckBox");
 		hide("CustomKeysLabel", "CustomKeysValue", "DifficultyLabel", "DifficultyValue");
-		// Reforged has this choice in its own options screen; the panel gets it in the place of the hidden lines.
-		this.cinematicPortraits = addCheckBox("CinematicPortraitsCheckBox", "HealthBarsCheckBox",
-				"OPTIONS_SHOW_CINE_PORTRAITS",
-				this.rootFrame.smashString("SMASH_SHOW_CINE_PORTRAITS", "Show Portraits in Cinematics"));
+		// Place added engine and mobile options in a second column inside the widened GameplayPanel so they do not
+		// overlap WC3 checkboxes below HealthBarsCheckBox or overflow BottomButtonPanel.
+		final boolean inGameplay = this.gameplayPanel != null;
+		this.cinematicPortraits = inGameplay
+				? addCheckBox("CinematicPortraitsCheckBox", this.gameplayPanel.getName(), FramePoint.TOPLEFT,
+						GAMEPLAY_COLUMN_X, GAMEPLAY_COLUMN_TOP_Y, "OPTIONS_SHOW_CINE_PORTRAITS",
+						this.rootFrame.smashString("SMASH_SHOW_CINE_PORTRAITS", "Show Portraits in Cinematics"))
+				: addCheckBox("CinematicPortraitsCheckBox", "HealthBarsCheckBox", "OPTIONS_SHOW_CINE_PORTRAITS",
+						this.rootFrame.smashString("SMASH_SHOW_CINE_PORTRAITS", "Show Portraits in Cinematics"));
 		this.newHeroBars = addCheckBox("NewHeroBarsCheckBox", "CinematicPortraitsCheckBox",
 				"OPTIONS_NEW_HERO_BARS",
 				this.rootFrame.smashString("SMASH_NEW_HERO_BARS", "New hero bars"));
@@ -254,47 +271,89 @@ final class GameOptionsDialog {
 				this.mobileControls != null ? "MobileControlsCheckBox"
 						: (this.newHeroBars != null ? "NewHeroBarsCheckBox" : "CinematicPortraitsCheckBox"),
 				"OPTIONS_MOBILE_HAPTICS", "Button Vibration");
+		this.invertScreenDrag = addCheckBox("InvertScreenDragCheckBox",
+				this.mobileHaptics != null ? "MobileHapticsCheckBox"
+						: (this.mobileControls != null ? "MobileControlsCheckBox"
+								: (this.newHeroBars != null ? "NewHeroBarsCheckBox" : "CinematicPortraitsCheckBox")),
+				"OPTIONS_INVERT_SCREEN_DRAG", "Invert Screen Dragging");
 		addTargetPriorityRow();
 		addCustomFolderRow();
 	}
 
-	private final String[] targetPriorityNames = { "Targeting: Closest", "Targeting: Lowest Health %",
-			"Targeting: Lowest Health" };
+	private void ensureMinSize(final UIFrame target, final float width, final float height) {
+		if (target == null) {
+			return;
+		}
+		if (target.getAssignedWidth() <= 0) {
+			target.setWidth(GameUI.convertX(this.uiViewport, width));
+		}
+		if (target.getAssignedHeight() <= 0) {
+			target.setHeight(GameUI.convertY(this.uiViewport, height));
+		}
+	}
+
+	private final String[] heroPriorityNames = { "Hero Target: Closest", "Hero Target: Lowest HP %",
+			"Hero Target: Lowest Health" };
+	private final String[] creepPriorityNames = { "Creep Target: Closest", "Creep Target: Lowest HP %",
+			"Creep Target: Lowest Health" };
 
 	/**
-	 * Which enemy the mobile controls pick within reach (the attack button, a tapped skill): a button that steps
-	 * through the choices, under the vibration option.
+	 * Which enemy the mobile controls pick within reach: Hero priority (with Closest / Lowest HP % / Lowest HP)
+	 * and independent Creep/Minion priority.
 	 */
 	private void addTargetPriorityRow() {
-		final UIFrame above = frame(this.mobileHaptics != null ? "MobileHapticsCheckBox"
-				: this.mobileControls != null ? "MobileControlsCheckBox" : "CinematicPortraitsCheckBox");
+		final UIFrame above = frame(this.invertScreenDrag != null ? "InvertScreenDragCheckBox"
+				: this.mobileHaptics != null ? "MobileHapticsCheckBox"
+						: this.mobileControls != null ? "MobileControlsCheckBox" : "CinematicPortraitsCheckBox");
 		if ((above == null) || !(above.getParent() instanceof AbstractUIFrame)
 				|| (this.rootFrame.getTemplates().getFrame("EscMenuButtonTemplate") == null)) {
 			return;
 		}
 		final AbstractUIFrame panel = (AbstractUIFrame) above.getParent();
 		final UIFrame made = this.rootFrame.createFrame("EscMenuButtonTemplate", panel, 0, 0);
-		if (!(made instanceof GlueTextButtonFrame)) {
-			return;
-		}
-		final GlueTextButtonFrame button = (GlueTextButtonFrame) made;
-		button.setWidth(GameUI.convertX(this.uiViewport, 0.2f));
-		button.setHeight(GameUI.convertY(this.uiViewport, 0.028f));
-		button.addSetPoint(new SetPoint(FramePoint.TOPLEFT, above, FramePoint.BOTTOMLEFT, 0,
-				GameUI.convertY(this.uiViewport, -0.004f)));
-		panel.add(button);
-		this.targetPriorityButton = button;
-		button.setOnClick(() -> {
-			this.targetPriority = (this.targetPriority + 1) % this.targetPriorityNames.length;
+		if (made instanceof GlueTextButtonFrame) {
+			final GlueTextButtonFrame button = (GlueTextButtonFrame) made;
+			button.setWidth(GameUI.convertX(this.uiViewport, 0.235f));
+			button.setHeight(GameUI.convertY(this.uiViewport, 0.026f));
+			button.addSetPoint(new SetPoint(FramePoint.TOPLEFT, above, FramePoint.BOTTOMLEFT, 0,
+					GameUI.convertY(this.uiViewport, -0.006f)));
+			panel.add(button);
+			this.targetPriorityButton = button;
+			button.setOnClick(() -> {
+				this.targetPriority = (this.targetPriority + 1) % this.heroPriorityNames.length;
+				showTargetPriority();
+			});
 			showTargetPriority();
-		});
-		showTargetPriority();
+		}
+		final UIFrame madeCreep = this.rootFrame.createFrame("EscMenuButtonTemplate", panel, 0, 0);
+		if (madeCreep instanceof GlueTextButtonFrame) {
+			final GlueTextButtonFrame button = (GlueTextButtonFrame) madeCreep;
+			final UIFrame anchor = this.targetPriorityButton != null ? this.targetPriorityButton : above;
+			button.setWidth(GameUI.convertX(this.uiViewport, 0.235f));
+			button.setHeight(GameUI.convertY(this.uiViewport, 0.026f));
+			button.addSetPoint(new SetPoint(FramePoint.TOPLEFT, anchor, FramePoint.BOTTOMLEFT, 0,
+					GameUI.convertY(this.uiViewport, -0.006f)));
+			panel.add(button);
+			this.creepPriorityButton = button;
+			button.setOnClick(() -> {
+				this.creepPriority = (this.creepPriority + 1) % this.creepPriorityNames.length;
+				showCreepPriority();
+			});
+			showCreepPriority();
+		}
 	}
 
 	private void showTargetPriority() {
 		if ((this.targetPriorityButton != null) && (this.targetPriorityButton.getButtonText() instanceof StringFrame)) {
 			this.rootFrame.setText((StringFrame) this.targetPriorityButton.getButtonText(),
-					this.targetPriorityNames[this.targetPriority]);
+					this.heroPriorityNames[this.targetPriority]);
+		}
+	}
+
+	private void showCreepPriority() {
+		if ((this.creepPriorityButton != null) && (this.creepPriorityButton.getButtonText() instanceof StringFrame)) {
+			this.rootFrame.setText((StringFrame) this.creepPriorityButton.getButtonText(),
+					this.creepPriorityNames[this.creepPriority]);
 		}
 	}
 
@@ -304,10 +363,13 @@ final class GameOptionsDialog {
 	 */
 	private void addCustomFolderRow() {
 		final CustomFolderChooser chooser = CustomFolderChooser.Holder.get();
-		final UIFrame above = this.targetPriorityButton != null ? this.targetPriorityButton
-				: frame(this.mobileHaptics != null ? "MobileHapticsCheckBox"
-						: this.mobileControls != null ? "MobileControlsCheckBox"
-								: (this.newHeroBars != null ? "NewHeroBarsCheckBox" : "CinematicPortraitsCheckBox"));
+		final UIFrame above = this.creepPriorityButton != null ? this.creepPriorityButton
+				: (this.targetPriorityButton != null ? this.targetPriorityButton
+						: frame(this.invertScreenDrag != null ? "InvertScreenDragCheckBox"
+								: this.mobileHaptics != null ? "MobileHapticsCheckBox"
+										: this.mobileControls != null ? "MobileControlsCheckBox"
+												: (this.newHeroBars != null ? "NewHeroBarsCheckBox"
+														: "CinematicPortraitsCheckBox")));
 		final FrameDefinition buttonTemplate = this.rootFrame.getTemplates().getFrame("EscMenuButtonTemplate");
 		final FrameDefinition labelTemplate = this.rootFrame.getTemplates().getFrame("EscMenuLabelTextTemplate");
 		if ((chooser == null) || !this.host.offersCustomFolder() || (above == null) || !(above.getParent() instanceof AbstractUIFrame)
@@ -320,10 +382,10 @@ final class GameOptionsDialog {
 			return;
 		}
 		final GlueTextButtonFrame button = (GlueTextButtonFrame) made;
-		button.setWidth(GameUI.convertX(this.uiViewport, 0.2f));
+		button.setWidth(GameUI.convertX(this.uiViewport, 0.215f));
 		button.setHeight(GameUI.convertY(this.uiViewport, 0.028f));
 		button.addSetPoint(new SetPoint(FramePoint.TOPLEFT, above, FramePoint.BOTTOMLEFT, 0,
-				GameUI.convertY(this.uiViewport, -0.004f)));
+				GameUI.convertY(this.uiViewport, -0.008f)));
 		if (button.getButtonText() instanceof StringFrame) {
 			this.rootFrame.setText((StringFrame) button.getButtonText(),
 					this.rootFrame.smashString("SMASH_CUSTOM_CONTENT_FOLDER", "Custom Content Folder..."));
@@ -332,10 +394,10 @@ final class GameOptionsDialog {
 
 		final FrameDefinition label = new FrameDefinition(FrameClass.Frame, "TEXT", "CustomFolderValue");
 		label.inheritFrom(labelTemplate, false);
-		label.set("Width", new FloatFrameDefinitionField(0.26f));
+		label.set("Width", new FloatFrameDefinitionField(0.235f));
 		label.set("Height", new FloatFrameDefinitionField(0.02f));
 		label.set("Text", new StringFrameDefinitionField(customFolderText(chooser.current())));
-		label.add(new SetPointDefinition(FramePoint.TOPLEFT, button.getName(), FramePoint.BOTTOMLEFT, 0, 0));
+		label.add(new SetPointDefinition(FramePoint.TOPLEFT, button.getName(), FramePoint.BOTTOMLEFT, 0, -0.003f));
 		final UIFrame value = this.rootFrame.inflate(label, panel, null, label.has("DecorateFileNames"));
 		panel.add(value);
 		button.setOnClick(() -> chooser.choose(kept -> {
@@ -358,17 +420,26 @@ final class GameOptionsDialog {
 	 */
 	private CheckBoxFrame addCheckBox(final String name, final String below, final String textKey,
 			final String absentText) {
-		final UIFrame above = frame(below);
+		return addCheckBox(name, below, FramePoint.BOTTOMLEFT, 0, -0.005f, textKey, absentText);
+	}
+
+	private CheckBoxFrame addCheckBox(final String name, final String anchorName, final FramePoint anchorPoint,
+			final float offsetX, final float offsetY, final String textKey, final String absentText) {
+		final UIFrame anchor = frame(anchorName);
 		final FrameDefinition boxTemplate = this.rootFrame.getTemplates().getFrame("EscMenuCheckBoxTemplate");
 		final FrameDefinition labelTemplate = this.rootFrame.getTemplates().getFrame("EscMenuLabelTextTemplate");
-		if ((above == null) || !(above.getParent() instanceof AbstractUIFrame) || (boxTemplate == null)
-				|| (labelTemplate == null)) {
+		if ((anchor == null) || (boxTemplate == null) || (labelTemplate == null)) {
 			return null;
 		}
-		final AbstractUIFrame panel = (AbstractUIFrame) above.getParent();
+		final AbstractUIFrame panel = this.gameplayPanel instanceof AbstractUIFrame
+				? (AbstractUIFrame) this.gameplayPanel
+				: (anchor.getParent() instanceof AbstractUIFrame ? (AbstractUIFrame) anchor.getParent() : null);
+		if (panel == null) {
+			return null;
+		}
 		final FrameDefinition box = new FrameDefinition(FrameClass.Frame, "GLUECHECKBOX", name);
 		box.inheritFrom(boxTemplate, true);
-		box.add(new SetPointDefinition(FramePoint.TOPLEFT, below, FramePoint.BOTTOMLEFT, 0, 0));
+		box.add(new SetPointDefinition(FramePoint.TOPLEFT, anchorName, anchorPoint, offsetX, offsetY));
 		final UIFrame boxFrame = this.rootFrame.inflate(box, panel, null, box.has("DecorateFileNames"));
 		panel.add(boxFrame);
 		final String text = this.rootFrame.getTemplates().getDecoratedString(textKey);
@@ -583,7 +654,43 @@ final class GameOptionsDialog {
 	}
 
 	private void fit() {
-		SavedGameDialog.fit(this.holder, this.backdrop, this.optionsPanel, this.rootFrame, this.uiViewport);
+		final UIFrame sizedBy = this.activePanel != null ? this.activePanel : this.optionsPanel;
+		SavedGameDialog.fit(this.holder, this.backdrop, sizedBy, this.rootFrame, this.uiViewport);
+		if ((sizedBy != this.optionsPanel) && (sizedBy instanceof AbstractUIFrame)) {
+			expandToFitVisibleChildren((AbstractUIFrame) sizedBy);
+		}
+	}
+
+	/** Expands the backdrop and holder if any visible control extends past the right edge or into BottomButtonPanel. */
+	private void expandToFitVisibleChildren(final AbstractUIFrame panel) {
+		final float padX = GameUI.convertX(this.uiViewport, 0.022f);
+		final float padY = GameUI.convertY(this.uiViewport, 0.014f);
+		for (int pass = 0; pass < 2; pass++) {
+			final float rightLimit = this.backdrop.getFramePointX(FramePoint.RIGHT) - padX;
+			final float bottomLimit = ((this.bottomPanel != null) && this.bottomPanel.isVisible()
+					? this.bottomPanel.getFramePointY(FramePoint.TOP)
+					: this.backdrop.getFramePointY(FramePoint.BOTTOM)) + padY;
+			float extraW = 0f;
+			float extraH = 0f;
+			for (final UIFrame child : panel.getChildFrames()) {
+				if (!child.isVisible()) {
+					continue;
+				}
+				extraW = Math.max(extraW, child.getFramePointX(FramePoint.RIGHT) - rightLimit);
+				extraH = Math.max(extraH, bottomLimit - child.getFramePointY(FramePoint.BOTTOM));
+			}
+			if ((extraW <= 0f) && (extraH <= 0f)) {
+				break;
+			}
+			if (extraW > 0f) {
+				// Center-anchored holders grow symmetrically left and right, so double the horizontal delta on pass 0.
+				panel.setWidth(panel.getAssignedWidth() + (extraW * 2f));
+			}
+			if (extraH > 0f) {
+				panel.setHeight(panel.getAssignedHeight() + (extraH * 2f));
+			}
+			SavedGameDialog.fit(this.holder, this.backdrop, panel, this.rootFrame, this.uiViewport);
+		}
 	}
 
 	private void accept() {
@@ -613,8 +720,11 @@ final class GameOptionsDialog {
 		check(this.newHeroBars, options.isNewHeroBars());
 		check(this.mobileControls, options.isMobileControls());
 		check(this.mobileHaptics, options.isMobileHaptics());
+		check(this.invertScreenDrag, options.isInvertScreenDrag());
 		this.targetPriority = options.getTargetPriority();
+		this.creepPriority = options.getCreepPriority();
 		showTargetPriority();
+		showCreepPriority();
 	}
 
 	private void writeGameplay() {
@@ -629,7 +739,9 @@ final class GameOptionsDialog {
 		options.setNewHeroBars(checked(this.newHeroBars, options.isNewHeroBars()));
 		options.setMobileControls(checked(this.mobileControls, options.isMobileControls()));
 		options.setMobileHaptics(checked(this.mobileHaptics, options.isMobileHaptics()));
+		options.setInvertScreenDrag(checked(this.invertScreenDrag, options.isInvertScreenDrag()));
 		options.setTargetPriority(this.targetPriority);
+		options.setCreepPriority(this.creepPriority);
 	}
 
 	private void readVideo() {

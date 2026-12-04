@@ -21,5 +21,9 @@ public interface CBehavior {
 	
 	CBehaviorCategory getBehaviorCategory();
 
+	default boolean isChanneling() {
+		return false;
+	}
+
 	public <T> T visit(CBehaviorVisitor<T> visitor);
 }

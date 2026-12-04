@@ -308,9 +308,12 @@ public class RenderUnit implements RenderWidget {
 			this.lastSimTick = tick;
 		}
 		// A unit a script moves (SetUnitX/Y, a projectile dummy with a low move speed) is shown following the
-		// simulation at the rate it really moves, not at the speed it could walk.
-		final int speed = this.simulationUnit.getSpeed();
-		final float speedDelta = Math.max(speed, this.simRate * 1.25f) * deltaTime;
+		// simulation at the rate it really moves, not at the speed it could walk; avoid 1.25x overshoot that causes
+		// periodic 20Hz stop-and-go jitter at high speeds.
+		final float baseRate = Math.max(this.simulationUnit.getSpeed(), this.simRate);
+		final float singleStepDist = baseRate * WarsmashConstants.SIMULATION_STEP_TIME * 1.2f;
+		final float excess = Math.max(0f, distanceToSimulation - singleStepDist);
+		final float speedDelta = (baseRate * deltaTime) + (excess * Math.min(1f, deltaTime * 10f));
 		if ((distanceToSimulation > speedDelta) && (deltaTime < 1.0)) {
 			// The 1.0 here says that after 1 second of lag, units just teleport to show
 			// where they actually are

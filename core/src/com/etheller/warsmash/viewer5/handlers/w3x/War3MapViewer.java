@@ -370,6 +370,7 @@ public class War3MapViewer extends AbstractMdxModelViewer implements MdxAssetLoa
 	private boolean replayNotSaved;
 	boolean gameEnded;
 	private Runnable gameEndScreen;
+	private Runnable beforeRenderHook;
 
 	final Map<String, ArgbImage> filePathToPathingMap = new HashMap<>();
 	private CPathingTextures pathingTextures;
@@ -1252,6 +1253,16 @@ public class War3MapViewer extends AbstractMdxModelViewer implements MdxAssetLoa
 		this.gameEndScreen = gameEndScreen;
 	}
 
+	public void setBeforeRenderHook(final Runnable beforeRenderHook) {
+		this.beforeRenderHook = beforeRenderHook;
+	}
+
+	void runBeforeRenderHook() {
+		if (this.beforeRenderHook != null) {
+			this.beforeRenderHook.run();
+		}
+	}
+
 	/** Ends the game on its score screen, as a replay that ends without the game's own EndGame does. */
 	public void showGameEnd() {
 		if (this.gameEndScreen != null) {
@@ -1423,6 +1434,46 @@ public class War3MapViewer extends AbstractMdxModelViewer implements MdxAssetLoa
 				this.updateTime += rawDeltaTime * this.timeScale;
 			}
 
+			if (this.worldHidden || this.gameEnded) {
+				// The game is over on the score screen; its scores must not change behind it.
+				this.updateTime = 0;
+			}
+			int stepsThisFrame = 0;
+			// Advance simulation steps BEFORE widget visual interpolation so RenderUnits see current-tick positions immediately.
+			while ((this.updateTime >= WarsmashConstants.SIMULATION_STEP_TIME) && !this.gameEnded
+					&& !isGamePaused()) {
+				if (stepsThisFrame >= (MAX_STEPS_PER_FRAME * this.timeScale * this.replaySpeed)) {
+					// A slow device would otherwise spend the next frame catching up and fall further behind each
+					// time; like the original, the game runs slower instead.
+					this.updateTime = 0;
+					break;
+				}
+				stepsThisFrame++;
+				PerfStats.stepMark();
+				final int latestTurn = this.gameTurnManager.getLatestCompletedTurn();
+				if (isGamePaused()) {
+					break;
+				}
+				if (latestTurn >= this.simulation.getGameTurnTick()) {
+					this.updateTime -= WarsmashConstants.SIMULATION_STEP_TIME;
+					PerfStats.stepEnd(PerfStats.Step.TURN);
+					this.simulation.update();
+					PerfStats.simulationStep();
+					PerfStats.stepMark();
+					this.gameTurnManager.turnCompleted(this.simulation.getGameTurnTick());
+					PerfStats.stepEnd(PerfStats.Step.TURN);
+					MapViewerSaves.runPendingSaveRequests(this);
+					PerfStats.stepEnd(PerfStats.Step.SAVES);
+				} else {
+					if (this.updateTime > (WarsmashConstants.SIMULATION_STEP_TIME * 3)) {
+						this.gameTurnManager.framesSkipped(this.updateTime / WarsmashConstants.SIMULATION_STEP_TIME);
+						this.updateTime = 0;
+					}
+					break;
+				}
+			}
+			PerfStats.end(PerfStats.Section.SIMULATION);
+
 			final Iterator<TextTag> textTagIterator = this.textTags.iterator();
 			while (textTagIterator.hasNext()) {
 				if (textTagIterator.next().update(deltaTime)) {
@@ -1464,45 +1515,6 @@ public class War3MapViewer extends AbstractMdxModelViewer implements MdxAssetLoa
 			}
 
 			PerfStats.end(PerfStats.Section.WIDGETS);
-			if (this.worldHidden || this.gameEnded) {
-				// The game is over on the score screen; its scores must not change behind it.
-				this.updateTime = 0;
-			}
-			int stepsThisFrame = 0;
-			// A pause, from a command or the map's script, stops the very step it comes at, whatever the frame time.
-			while ((this.updateTime >= WarsmashConstants.SIMULATION_STEP_TIME) && !this.gameEnded
-					&& !isGamePaused()) {
-				if (stepsThisFrame >= (MAX_STEPS_PER_FRAME * this.timeScale * this.replaySpeed)) {
-					// A slow device would otherwise spend the next frame catching up and fall further behind each
-					// time; like the original, the game runs slower instead.
-					this.updateTime = 0;
-					break;
-				}
-				stepsThisFrame++;
-				PerfStats.stepMark();
-				final int latestTurn = this.gameTurnManager.getLatestCompletedTurn();
-				if (isGamePaused()) {
-					break;
-				}
-				if (latestTurn >= this.simulation.getGameTurnTick()) {
-					this.updateTime -= WarsmashConstants.SIMULATION_STEP_TIME;
-					PerfStats.stepEnd(PerfStats.Step.TURN);
-					this.simulation.update();
-					PerfStats.simulationStep();
-					PerfStats.stepMark();
-					this.gameTurnManager.turnCompleted(this.simulation.getGameTurnTick());
-					PerfStats.stepEnd(PerfStats.Step.TURN);
-					MapViewerSaves.runPendingSaveRequests(this);
-					PerfStats.stepEnd(PerfStats.Step.SAVES);
-				} else {
-					if (this.updateTime > (WarsmashConstants.SIMULATION_STEP_TIME * 3)) {
-						this.gameTurnManager.framesSkipped(this.updateTime / WarsmashConstants.SIMULATION_STEP_TIME);
-						this.updateTime = 0;
-					}
-					break;
-				}
-			}
-			PerfStats.end(PerfStats.Section.SIMULATION);
 			if (hasPendingModels()) {
 				finishReadyModels(MODEL_FINISH_SLICE_NANOS);
 			}

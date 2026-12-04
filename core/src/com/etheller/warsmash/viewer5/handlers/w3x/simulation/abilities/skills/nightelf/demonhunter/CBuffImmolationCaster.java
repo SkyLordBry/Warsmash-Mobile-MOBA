@@ -65,9 +65,13 @@ public class CBuffImmolationCaster extends AbstractCBuff {
 						enumUnit.damage(game, caster, DAMAGE_FLAGS, CAttackType.SPELLS, CDamageType.FIRE,
 								CWeaponSoundTypeJass.WHOKNOWS.name(),
 								CBuffImmolationCaster.this.abilityImmolation.getDamagePerInterval());
-						game.createPersistentSpellEffectOnUnit(enumUnit,
-								CBuffImmolationCaster.this.abilityImmolation.getBuffId(), CEffectType.SPECIAL, 0)
-								.remove();
+						game.createTemporarySpellEffectOnUnit(enumUnit,
+								CBuffImmolationCaster.this.abilityImmolation.getAlias(), CEffectType.SPECIAL);
+						if (!CBuffImmolationCaster.this.abilityImmolation.getAlias()
+								.equals(CBuffImmolationCaster.this.abilityImmolation.getBuffId())) {
+							game.createTemporarySpellEffectOnUnit(enumUnit,
+									CBuffImmolationCaster.this.abilityImmolation.getBuffId(), CEffectType.SPECIAL);
+						}
 					}
 					return false;
 				}

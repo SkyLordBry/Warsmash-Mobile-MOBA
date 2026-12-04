@@ -7,6 +7,7 @@ import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CWidget;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.CAbility;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.generic.GenericSingleIconActiveAbility;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.skills.CAbilitySpellBase;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.skills.nightelf.warden.CAbilityBlink;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.targeting.AbilityPointTarget;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilitybuilder.ability.CAbilityAbilityBuilderGenericActive;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.util.BooleanAbilityTargetCheckReceiver;
@@ -72,6 +73,12 @@ final class MobileAimShape {
 		else if (ability instanceof CAbilityAbilityBuilderGenericActive) {
 			this.range = ((CAbilityAbilityBuilderGenericActive) ability).getCastRange();
 		}
+		if (ability instanceof CAbilityBlink) {
+			final float maxBlink = ((CAbilityBlink) ability).getMaximumRange();
+			if (maxBlink > 0) {
+				this.range = maxBlink;
+			}
+		}
 		if (ability instanceof GenericSingleIconActiveAbility) {
 			final float uiArea = ((GenericSingleIconActiveAbility) ability).getUIAreaOfEffect();
 			this.area = Float.isNaN(uiArea) ? 0 : uiArea;
@@ -89,13 +96,29 @@ final class MobileAimShape {
 			return;
 		}
 		final BooleanAbilityTargetCheckReceiver<AbilityPointTarget> point = BooleanAbilityTargetCheckReceiver
-				.<AbilityPointTarget>getInstance().reset();
+				.<AbilityPointTarget>getInstance();
 		final double facing = Math.toRadians(caster.getFacing());
-		ability.checkCanTarget(game, caster, playerIndex, orderId, false,
-				new AbilityPointTarget(caster.getX() + (float) (Math.cos(facing) * 50),
-						caster.getY() + (float) (Math.sin(facing) * 50)),
-				point);
-		if (point.isTargetable()) {
+		final float cosFacing = (float) Math.cos(facing);
+		final float sinFacing = (float) Math.sin(facing);
+		// Probe beyond typical minimum-range thresholds first (e.g. Blink DataB) before falling back to unit targeting.
+		final float midRange = this.range > 0 ? Math.min(this.range * 0.5f, 450f) : 300f;
+		final float[] probeDistances = { 250f, midRange, 50f };
+		boolean pointTargetable = false;
+		for (final float probe : probeDistances) {
+			if (probe <= 0f) {
+				continue;
+			}
+			point.reset();
+			ability.checkCanTarget(game, caster, playerIndex, orderId, false,
+					new AbilityPointTarget(caster.getX() + (cosFacing * probe),
+							caster.getY() + (sinFacing * probe)),
+					point);
+			if (point.isTargetable()) {
+				pointTargetable = true;
+				break;
+			}
+		}
+		if (pointTargetable) {
 			final War3ID code = ability.getCode();
 			final String codeName = code == null ? "" : code.asStringValue();
 			for (final String line : this.lineCodes) {

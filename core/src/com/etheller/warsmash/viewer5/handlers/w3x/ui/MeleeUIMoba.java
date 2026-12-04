@@ -16,6 +16,9 @@ import com.etheller.warsmash.viewer5.handlers.w3x.rendersim.RenderWidget;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CUnit;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.CAbility;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.hero.CAbilityHero;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.targeting.AbilityPointTarget;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.util.BooleanAbilityTargetCheckReceiver;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.util.CWidgetAbilityTargetCheckReceiver;
 
 /**
  * MOBA controls for a game about one hero (the [Emulator] MobaControls=1 setting):
@@ -455,6 +458,60 @@ final class MeleeUIMoba {
 		// Straight to the world click, past the mobile buttons, which would take a point over them.
 		this.ui.input.touchDown(screenX, screenY, worldScreenY, Input.Buttons.LEFT);
 		this.ui.input.touchUp(screenX, screenY, worldScreenY, Input.Buttons.LEFT);
+	}
+
+	/** Gives the waiting point/area skill exact world coordinates, bypassing HUD/minimap screen-hit interception. */
+	boolean castAtWorldPoint(final float worldX, final float worldY) {
+		if ((this.ui.activeCommand == null) || (this.ui.activeCommandUnit == null)
+				|| (this.ui.draggingItem != null)) {
+			return false;
+		}
+		final AbilityPointTarget targetPoint = new AbilityPointTarget(worldX, worldY);
+		final BooleanAbilityTargetCheckReceiver<AbilityPointTarget> receiver = BooleanAbilityTargetCheckReceiver
+				.<AbilityPointTarget>getInstance().reset();
+		this.ui.activeCommand.checkCanTarget(this.ui.war3MapViewer.simulation,
+				this.ui.activeCommandUnit.getSimulationUnit(), this.ui.localPlayer.getId(),
+				this.ui.activeCommandOrderId, false, targetPoint, receiver);
+		if (!receiver.isTargetable()) {
+			return false;
+		}
+		MeleeUI.clickLocationTemp.set(worldX, worldY,
+				this.ui.war3MapViewer.terrain.getGroundHeight(worldX, worldY));
+		this.ui.war3MapViewer.showConfirmation(MeleeUI.clickLocationTemp, 0, 1, 0);
+		this.ui.unitOrderListener.issuePointOrder(this.ui.activeCommandUnit.getSimulationUnit().getHandleId(),
+				this.ui.activeCommand.getHandleId(), this.ui.activeCommandOrderId, worldX, worldY, false);
+		final RenderUnit selected = this.ui.getSelectedUnit();
+		if ((selected != null) && selected.soundset.yes.playUnitResponse(
+				this.ui.war3MapViewer.worldScene.audioContext, selected)) {
+			this.ui.infoPanel.portraitTalk(selected.soundset.yes);
+		}
+		this.ui.selectedSoundCount = 0;
+		this.ui.subMenuOrderIdStack.clear();
+		this.ui.activeCommandUnit = null;
+		this.ui.activeCommand = null;
+		this.ui.activeCommandOrderId = -1;
+		this.ui.commands.clearAndRepopulateCommandCard();
+		return true;
+	}
+
+	/** Gives the waiting unit-targeted skill a specific unit, bypassing screen raycast occlusion. */
+	boolean castAtUnit(final CUnit target) {
+		if ((this.ui.activeCommand == null) || (this.ui.activeCommandUnit == null) || (target == null)) {
+			return false;
+		}
+		final CWidgetAbilityTargetCheckReceiver receiver = CWidgetAbilityTargetCheckReceiver.INSTANCE.reset();
+		this.ui.activeCommand.checkCanTarget(this.ui.war3MapViewer.simulation,
+				this.ui.activeCommandUnit.getSimulationUnit(), this.ui.localPlayer.getId(),
+				this.ui.activeCommandOrderId, false, target, receiver);
+		if (receiver.getTarget() == null) {
+			return false;
+		}
+		final RenderWidget renderTarget = this.ui.war3MapViewer.getRenderPeer(receiver.getTarget());
+		if (renderTarget != null) {
+			this.ui.commands.useActiveCommandOnUnit(false, renderTarget);
+			return true;
+		}
+		return false;
 	}
 
 	/**

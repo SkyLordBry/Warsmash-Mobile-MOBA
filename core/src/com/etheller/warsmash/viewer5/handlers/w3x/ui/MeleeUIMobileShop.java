@@ -102,9 +102,11 @@ final class MeleeUIMobileShop {
 		private Texture icon;
 		private boolean iconLoaded;
 		final String description;
+		final String fullDescription;
 
 		Source(final Category category, final War3ID id, final boolean unit, final War3ID itemId, final String name,
-				final int cost, final java.util.function.Supplier<Texture> icon, final String description) {
+				final int cost, final java.util.function.Supplier<Texture> icon, final String description,
+				final String fullDescription) {
 			this.category = category;
 			this.id = id;
 			this.unit = unit;
@@ -114,6 +116,7 @@ final class MeleeUIMobileShop {
 			this.cost = cost;
 			this.iconSource = icon;
 			this.description = description;
+			this.fullDescription = fullDescription;
 		}
 
 		/** This ware's icon, read once on the frame it first shows; null when the game data has no picture for it. */
@@ -563,8 +566,9 @@ final class MeleeUIMobileShop {
 				final IconUI icon = iconOf(item);
 				if (type != null) {
 					final java.util.function.Supplier<Texture> iconSource = icon == null ? null : icon::getIcon;
-					wares.add(new Source(kind, item, false, item, nameOf(item), type.getGoldCost(), iconSource,
-							icon == null ? null : icon.getUberTip()));
+					final String tip = icon == null ? null : icon.getUberTip();
+					wares.add(new Source(kind, item, false, item, nameOf(item), type.getGoldCost(), iconSource, tip,
+							tip));
 				}
 			}
 			wares.sort(Comparator.comparingInt(ware -> {
@@ -594,12 +598,13 @@ final class MeleeUIMobileShop {
 					}
 					return read;
 				};
-				String description = unitUI == null ? null : unitUI.getUberTip();
-				if (((description == null) || description.isEmpty()) && (itemIcon != null)) {
-					description = itemIcon.getUberTip();
-				}
+				final String unitTip = unitUI == null ? null : unitUI.getUberTip();
+				final String itemTip = itemIcon == null ? null : itemIcon.getUberTip();
+				final String description = ((unitTip != null) && !unitTip.isEmpty()) ? unitTip : itemTip;
+				final String fullDescription = combineItemDescriptions(unitTip, itemTip);
 				unitWares.add(new Source(kind, sold, true, item, MeleeUIMobile.plain(type.getName()).trim(),
-						CAbilitySellUnits.getGoldCost(this.ui.localPlayer, type), texture, description));
+						CAbilitySellUnits.getGoldCost(this.ui.localPlayer, type), texture, description,
+						fullDescription));
 			}
 			unitWares.sort(Comparator.comparingInt(ware -> {
 				final int slot = sellUnits.getScriptStockSlot(ware.id);
@@ -1318,14 +1323,11 @@ final class MeleeUIMobileShop {
 		}
 	}
 
-	/** Buys what the Buy button buys, and follows the item when a part of it is what was bought. */
+	/** Buys what the Buy button buys without automatically following items. */
 	private void buyPlanned(final War3ID item) {
 		final War3ID buying = plan(item).next;
 		if (buying == null) {
 			return;
-		}
-		if (!buying.equals(item)) {
-			this.tracked = item;
 		}
 		buy(buying);
 		invalidate();
@@ -1451,15 +1453,15 @@ final class MeleeUIMobileShop {
 		final float progress = order.isEmpty() ? 1f
 				: Math.max(0f, Math.min(1f, gold / (float) Math.max(1, need)));
 		final float h = this.trackerH;
-		final float iconSide = h * 0.6f;
+		final float iconSide = h * 0.68f;
 		final float iconX = this.trackerX + (h * 0.14f);
-		final float iconY = this.trackerY + ((h - iconSide) / 2);
-		final float textX = iconX + iconSide + (h * 0.1f);
-		final float textW = (this.trackerX + this.trackerW) - (h * 0.3f) - textX;
+		final float iconY = this.trackerY + ((h - iconSide) / 2f);
+		final float textX = iconX + iconSide + (h * 0.12f);
+		final float textW = (this.trackerCloseX - this.trackerCloseR - (h * 0.08f)) - textX;
 		batch.setColor(0.04f, 0.06f, 0.09f, 0.9f);
 		hud.rect(batch, this.trackerX, this.trackerY, this.trackerW, h);
 		batch.setColor(0.85f, 0.72f, 0.45f, 0.55f);
-		final float line = Math.max(1, s * 0.0025f);
+		final float line = Math.max(1, s * 0.002f);
 		hud.rect(batch, this.trackerX, (this.trackerY + h) - line, this.trackerW, line);
 		final Texture trackerIcon = source.icon();
 		if (trackerIcon != null) {
@@ -1468,27 +1470,24 @@ final class MeleeUIMobileShop {
 			batch.setColor(shade, shade, shade, 1);
 			batch.draw(trackerIcon, iconX, iconY, iconSide, iconSide);
 		}
-		batch.setColor(0, 0, 0, 0.68f);
+		batch.setColor(0, 0, 0, 0.72f);
 		hud.rect(batch, iconX, iconY, iconSide, iconSide * 0.3f);
-		hud.text(batch, owned + "/" + partCount, iconX + (iconSide / 2),
-				iconY + (iconSide * 0.15f), iconSide * 0.13f, 1, 1, 1, 1);
-		hud.textClipped(batch, source.name, textX, this.trackerY + (h * 0.76f), h * 0.2f, textW, 1, 0.9f, 0.6f, 1);
-		final float barY = this.trackerY + (h * 0.43f);
-		final float barH = Math.max(2, h * 0.07f);
-		batch.setColor(0, 0, 0, 0.65f);
-		hud.rect(batch, textX, barY, textW, barH);
-		batch.setColor(0.24f, 0.62f, 0.3f, 1);
-		hud.rect(batch, textX, barY, textW * progress, barH);
-		final String nextLine;
-		if (order.isEmpty()) {
-			nextLine = "Ready to buy";
-		}
-		else {
-			nextLine = (nextSource == null ? "Next part" : nextSource.name) + "  " + need
-					+ (((nextSource != null) && !nextSource.category.home) ? "  ·  secret" : "");
-		}
-		hud.textClipped(batch, nextLine, textX, this.trackerY + (h * 0.2f), h * 0.15f, textW,
-				order.isEmpty() ? 0.5f : 0.95f, order.isEmpty() ? 0.9f : 0.8f, order.isEmpty() ? 0.5f : 0.35f, 1);
+		hud.text(batch, owned + "/" + partCount, iconX + (iconSide / 2f),
+				iconY + (iconSide * 0.15f), iconSide * 0.16f, 1, 1, 1, 1);
+		hud.textClipped(batch, source.name, textX, this.trackerY + (h * 0.77f), h * 0.21f, textW, 1, 0.9f, 0.6f, 1);
+		final float fullTextW = (this.trackerX + this.trackerW) - (h * 0.14f) - textX;
+		final String statusLine = order.isEmpty()
+				? (source.cost + "g  ·  Ready to buy")
+				: (source.cost + "g  ·  " + gold + "/" + need + "g"
+						+ (((nextSource != null) && !nextSource.category.home) ? " · secret" : ""));
+		hud.textClipped(batch, statusLine, textX, this.trackerY + (h * 0.48f), h * 0.165f, fullTextW,
+				order.isEmpty() ? 0.5f : 0.95f, order.isEmpty() ? 0.92f : 0.82f, order.isEmpty() ? 0.5f : 0.38f, 1);
+		final float barY = this.trackerY + (h * 0.18f);
+		final float barH = Math.max(2f, h * 0.09f);
+		batch.setColor(0, 0, 0, 0.68f);
+		hud.rect(batch, textX, barY, fullTextW, barH);
+		batch.setColor(order.isEmpty() ? 0.28f : 0.24f, order.isEmpty() ? 0.75f : 0.62f, 0.3f, 1);
+		hud.rect(batch, textX, barY, fullTextW * progress, barH);
 		batch.setColor(0.5f, 0.15f, 0.12f, 0.95f);
 		hud.circle(batch, hud.disc(), this.trackerCloseX, this.trackerCloseY, this.trackerCloseR);
 		hud.text(batch, "X", this.trackerCloseX, this.trackerCloseY, this.trackerCloseR * 0.9f, 1, 1, 1, 1);
@@ -1522,19 +1521,19 @@ final class MeleeUIMobileShop {
 		this.backR = 0.024f * s;
 		this.backX = this.detailX + this.backR;
 		this.backY = this.bodyTop - this.backR;
-		this.pathCell = Math.min(0.085f * s, this.detailW / (MAX_COMPONENTS + 0.5f));
+		this.pathCell = Math.min(0.056f * s, this.detailW / (MAX_COMPONENTS + 0.6f));
 		this.trackH = this.buyH;
 		this.trackW = Math.min(this.detailW * 0.34f, 0.2f * s);
 		this.trackX = this.buyX - (0.014f * s) - this.trackW;
 		this.trackY = this.buyY;
-		// Small, so that it marks the item on the side of the screen without covering the game.
-		this.trackerW = Math.min(0.26f * s, width * 0.42f);
-		this.trackerH = 0.125f * s;
-		this.trackerX = 0.015f * s;
+		// Compact side tracker showing icon, name, item price, and gold progress.
+		this.trackerW = Math.min(0.24f * s, width * 0.36f);
+		this.trackerH = 0.082f * s;
+		this.trackerX = 0.012f * s;
 		this.trackerY = (height / 2f) - (this.trackerH / 2f);
-		this.trackerCloseR = this.trackerH * 0.105f;
-		this.trackerCloseX = (this.trackerX + this.trackerW) - (this.trackerH * 0.14f);
-		this.trackerCloseY = (this.trackerY + this.trackerH) - (this.trackerH * 0.14f);
+		this.trackerCloseR = this.trackerH * 0.145f;
+		this.trackerCloseX = (this.trackerX + this.trackerW) - (this.trackerH * 0.17f);
+		this.trackerCloseY = (this.trackerY + this.trackerH) - (this.trackerH * 0.17f);
 	}
 
 	private boolean inPanel(final float x, final float y) {
@@ -1583,8 +1582,6 @@ final class MeleeUIMobileShop {
 				else {
 					this.history.clear();
 					this.selected = item;
-					// The side panel follows the item last looked at, so its progress is on screen when the shop closes.
-					this.tracked = item;
 				}
 			}
 			return true;
@@ -1936,41 +1933,41 @@ final class MeleeUIMobileShop {
 			hud.text(batch, "<", this.backX, this.backY, this.backR * 0.9f, 1, 1, 1, 1);
 			titleX += this.backR * 2.6f;
 		}
-		final float icon = s * 0.1f;
+		final float icon = s * 0.07f;
 		final Texture texture = source == null ? null : source.icon();
 		if (texture != null) {
 			batch.setColor(1, 1, 1, 1);
 			batch.draw(texture, titleX, top - icon, icon, icon);
 		}
-		final float textX = titleX + icon + (s * 0.015f);
+		final float textX = titleX + icon + (s * 0.012f);
 		final float textW = (this.detailX + this.detailW) - textX;
-		hud.textClipped(batch, source == null ? nameOf(this.selected) : source.name, textX, top - (icon * 0.22f),
-				s * 0.026f, textW, 1, 0.9f, 0.6f, 1);
+		hud.textClipped(batch, source == null ? nameOf(this.selected) : source.name, textX, top - (icon * 0.2f),
+				s * 0.022f, textW, 1, 0.9f, 0.6f, 1);
 		if (source != null) {
-			hud.textLeft(batch, source.cost + " gold", textX, top - (icon * 0.55f), s * 0.019f, 0.95f,
+			hud.textLeft(batch, source.cost + " gold", textX, top - (icon * 0.52f), s * 0.0175f, 0.95f,
 					0.8f, 0.35f, 1);
 			hud.textClipped(batch, (source.category.home ? "Sold by " : "Away from base: ") + source.category.name,
-					textX, top - (icon * 0.85f), s * 0.016f, textW, source.category.home ? 0.7f : 1f,
+					textX, top - (icon * 0.84f), s * 0.015f, textW, source.category.home ? 0.7f : 1f,
 					source.category.home ? 0.75f : 0.6f, source.category.home ? 0.8f : 0.45f, 1);
 		}
 
 		// What it is built from, as a tree: the item above the parts it is built from, their parts under them, and a
 		// recipe beside the parts it combines. Everything the hero carries is ticked, and what still stands between
 		// him and the next purchase is outlined.
-		float below = top - icon - (s * 0.025f);
+		float below = top - icon - (s * 0.014f);
 		if ((build.tree != null) && !build.tree.kids.isEmpty()) {
-			hud.textLeft(batch, "Build path", this.detailX, below - (s * 0.012f), s * 0.018f, 0.8f, 0.8f, 0.8f, 1);
+			hud.textLeft(batch, "Build path", this.detailX, below - (s * 0.01f), s * 0.016f, 0.8f, 0.8f, 0.8f, 1);
 			drawTree(batch, build, s);
-			below = build.treeBottom - (s * 0.01f);
+			below = build.treeBottom - (s * 0.008f);
 			if (build.hovered) {
 				final Source taken = build.nextSource;
 				hud.textClipped(batch,
 						(taken == null ? nameOf(build.next) : taken.name) + "  " + (taken == null ? 0 : taken.cost)
 								+ " gold   ·   tap it again to open it",
-						this.detailX, below, s * 0.017f, this.detailW, 0.6f, 0.92f, 1, 1);
+						this.detailX, below, s * 0.016f, this.detailW, 0.6f, 0.92f, 1, 1);
 			}
 			else if (build.order.isEmpty()) {
-				hud.textLeft(batch, "Every part held: buy it to combine", this.detailX, below, s * 0.018f, 0.5f, 0.9f,
+				hud.textLeft(batch, "Every part held: buy it to combine", this.detailX, below, s * 0.016f, 0.5f, 0.9f,
 						0.5f, 1);
 			}
 			else {
@@ -1982,15 +1979,15 @@ final class MeleeUIMobileShop {
 					}
 				}
 				hud.textLeft(batch, "Still to buy: " + still + " gold in " + build.order.size() + " pieces",
-						this.detailX, below, s * 0.018f, 0.95f, 0.8f, 0.35f, 1);
+						this.detailX, below, s * 0.016f, 0.95f, 0.8f, 0.35f, 1);
 			}
-			below -= s * 0.025f;
+			below -= s * 0.02f;
 		}
 
 		// What it does.
-		if ((source != null) && (source.description != null)) {
-			hud.textWrapped(batch, MeleeUIMobile.plain(source.description), this.detailX, below, this.detailW,
-					s * 0.016f, 0.82f, 0.82f, 0.82f, 1, this.buyY + this.buyH + (s * 0.012f));
+		if ((source != null) && (source.fullDescription != null) && !source.fullDescription.isEmpty()) {
+			hud.textWrappedFit(batch, MeleeUIMobile.plain(source.fullDescription), this.detailX, below, this.detailW,
+					s * 0.0155f, s * 0.0115f, 0.84f, 0.84f, 0.84f, 1, this.buyY + this.buyH + (s * 0.01f));
 		}
 
 		// Buy: the item when nothing of it is missing (a merge, for an item that has no recipe), else the next part.
@@ -2053,15 +2050,35 @@ final class MeleeUIMobileShop {
 		if ((root == null) || root.kids.isEmpty() || (s <= 0) || (this.detailW < (0.2f * s))) {
 			return;
 		}
-		final float top = this.bodyTop - (s * 0.175f);
+		final float top = this.bodyTop - (s * 0.125f);
 		final int leaves = Math.max(1, leafCount(root));
 		final float column = Math.min(this.pathCell, (this.detailW / leaves) * 0.98f);
-		final float rowGap = column * 1.1f;
+		final float rowGap = column * 1.12f;
 		final float width = Math.min(this.detailW, column * leaves);
 		final float left = this.detailX + ((this.detailW - width) / 2);
 		place(root, left, width, 0, top, rowGap, column);
-		build.treeBottom = top - (treeDepth(root) * rowGap) - (column * 0.62f) - (s * 0.03f);
+		build.treeBottom = top - (treeDepth(root) * rowGap) - (column * 0.54f) - (s * 0.032f);
 		flatten(root, build.nodes);
+	}
+
+	private static String combineItemDescriptions(final String unitTip, final String itemTip) {
+		final String cleanUnit = unitTip == null ? "" : unitTip.trim();
+		final String cleanItem = itemTip == null ? "" : itemTip.trim();
+		if (cleanItem.isEmpty()) {
+			return unitTip;
+		}
+		if (cleanUnit.isEmpty()) {
+			return itemTip;
+		}
+		final String plainUnit = MeleeUIMobile.plain(cleanUnit).trim();
+		final String plainItem = MeleeUIMobile.plain(cleanItem).trim();
+		if (plainItem.equals(plainUnit) || plainItem.contains(plainUnit)) {
+			return itemTip;
+		}
+		if (plainUnit.contains(plainItem)) {
+			return unitTip;
+		}
+		return cleanItem + "|n|n" + cleanUnit;
 	}
 
 	private static int leafCount(final PathNode node) {

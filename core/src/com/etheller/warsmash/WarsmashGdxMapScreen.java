@@ -1043,6 +1043,11 @@ public class WarsmashGdxMapScreen implements InputProcessor, Screen, TouchTarget
 		this.meleeUI.assignControlGroupSlot(slot, add);
 	}
 
+	@Override
+	public boolean mobileControlPointer(final int pointerId, final int action, final float x, final float y) {
+		return this.meleeUI.mobileControlPointer(pointerId, action, x, y);
+	}
+
 	private static class Message {
 		private final float time;
 		private final String text;

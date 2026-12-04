@@ -16,8 +16,10 @@ public class GlobalReferenceInstruction implements JassInstruction {
 		final GlobalScopeAssignable global = thread.globalScope.getAssignableGlobalById(this.globalId);
 		if (global.isUninitialized()) {
 			// The original game silently stops a thread that reads a variable with no value; the game goes on.
-			Log.error("JASS thread stopped: read of a global that was never set: "
-					+ thread.globalScope.getGlobalName(this.globalId));
+			if (thread.globalScope.shouldWarnUnsetGlobal()) {
+				Log.error("JASS thread stopped: read of a global that was never set: "
+						+ thread.globalScope.getGlobalName(this.globalId) + " (further occurrences suppressed)");
+			}
 			thread.halt();
 			return;
 		}

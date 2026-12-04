@@ -83,6 +83,8 @@ public final class GlobalScope {
 	private final List<JassThread> newThreads = new ArrayList<>();
 	private JassThread currentThread;
 	private boolean yieldedCurrentThread = false;
+	private boolean unsetLocalWarned = false;
+	private boolean unsetGlobalWarned = false;
 	private int lastGlobalsBlockEndInstructionPtr = -1;
 
 	public final HandleJassType handleType;
@@ -148,6 +150,22 @@ public final class GlobalScope {
 	/** The boolexpr Condition or Filter made for the function at this instruction, or null. */
 	public TriggerBooleanExpression getFunctionBoolExpr(final Object functionKey) {
 		return this.functionBoolExprs.get(functionKey);
+	}
+
+	public boolean shouldWarnUnsetLocal() {
+		if (this.unsetLocalWarned) {
+			return false;
+		}
+		this.unsetLocalWarned = true;
+		return true;
+	}
+
+	public boolean shouldWarnUnsetGlobal() {
+		if (this.unsetGlobalWarned) {
+			return false;
+		}
+		this.unsetGlobalWarned = true;
+		return true;
 	}
 
 	public void putFunctionBoolExpr(final Object functionKey, final TriggerBooleanExpression boolExpr) {

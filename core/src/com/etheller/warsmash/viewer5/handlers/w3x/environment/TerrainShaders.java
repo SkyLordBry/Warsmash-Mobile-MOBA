@@ -98,13 +98,9 @@ public class TerrainShaders {
 				"uniform sampler2D fogOfWarMap;\r\n" + //
 				"    uniform vec2 u_fogTexel;\r\n" + //
 				"    float softFog(sampler2D map, vec2 uv) {\r\n" + //
-				"      vec2 t = u_fogTexel;\r\n" + //
-				"      float m = texture(map, uv).r * 0.25;\r\n" + //
-				"      m += (texture(map, uv + vec2(t.x, 0.0)).r + texture(map, uv - vec2(t.x, 0.0)).r\r\n" + //
-				"          + texture(map, uv + vec2(0.0, t.y)).r + texture(map, uv - vec2(0.0, t.y)).r) * 0.125;\r\n" + //
-				"      m += (texture(map, uv + t).r + texture(map, uv - t).r\r\n" + //
-				"          + texture(map, uv + vec2(t.x, -t.y)).r + texture(map, uv + vec2(-t.x, t.y)).r) * 0.0625;\r\n" + //
-				"      return m;\r\n" + //
+				"      vec2 t = u_fogTexel * 0.65;\r\n" + //
+				"      return (texture(map, uv + t).r + texture(map, uv - t).r\r\n" + //
+				"          + texture(map, uv + vec2(t.x, -t.y)).r + texture(map, uv + vec2(-t.x, t.y)).r) * 0.25;\r\n" + //
 				"    }\r\n" + //
 				"\r\n" + //
 				"uniform bool show_lighting;\r\n" + //
@@ -233,13 +229,9 @@ public class TerrainShaders {
 				"uniform sampler2D fogOfWarMap;\r\n" + //
 				"    uniform vec2 u_fogTexel;\r\n" + //
 				"    float softFog(sampler2D map, vec2 uv) {\r\n" + //
-				"      vec2 t = u_fogTexel;\r\n" + //
-				"      float m = texture(map, uv).r * 0.25;\r\n" + //
-				"      m += (texture(map, uv + vec2(t.x, 0.0)).r + texture(map, uv - vec2(t.x, 0.0)).r\r\n" + //
-				"          + texture(map, uv + vec2(0.0, t.y)).r + texture(map, uv - vec2(0.0, t.y)).r) * 0.125;\r\n" + //
-				"      m += (texture(map, uv + t).r + texture(map, uv - t).r\r\n" + //
-				"          + texture(map, uv + vec2(t.x, -t.y)).r + texture(map, uv + vec2(-t.x, t.y)).r) * 0.0625;\r\n" + //
-				"      return m;\r\n" + //
+				"      vec2 t = u_fogTexel * 0.65;\r\n" + //
+				"      return (texture(map, uv + t).r + texture(map, uv - t).r\r\n" + //
+				"          + texture(map, uv + vec2(t.x, -t.y)).r + texture(map, uv + vec2(-t.x, t.y)).r) * 0.25;\r\n" + //
 				"    }\r\n" + //
 				"    uniform vec4 u_fogColor;\r\n" + //
 				"    uniform vec4 u_fogParams;\r\n    uniform vec4 u_fogHeight;\r\n    in float v_fogZ;\r\n" + //
@@ -386,13 +378,9 @@ public class TerrainShaders {
 				"uniform sampler2D fogOfWarMap;\r\n" + //
 				"    uniform vec2 u_fogTexel;\r\n" + //
 				"    float softFog(sampler2D map, vec2 uv) {\r\n" + //
-				"      vec2 t = u_fogTexel;\r\n" + //
-				"      float m = texture(map, uv).r * 0.25;\r\n" + //
-				"      m += (texture(map, uv + vec2(t.x, 0.0)).r + texture(map, uv - vec2(t.x, 0.0)).r\r\n" + //
-				"          + texture(map, uv + vec2(0.0, t.y)).r + texture(map, uv - vec2(0.0, t.y)).r) * 0.125;\r\n" + //
-				"      m += (texture(map, uv + t).r + texture(map, uv - t).r\r\n" + //
-				"          + texture(map, uv + vec2(t.x, -t.y)).r + texture(map, uv + vec2(-t.x, t.y)).r) * 0.0625;\r\n" + //
-				"      return m;\r\n" + //
+				"      vec2 t = u_fogTexel * 0.65;\r\n" + //
+				"      return (texture(map, uv + t).r + texture(map, uv - t).r\r\n" + //
+				"          + texture(map, uv + vec2(t.x, -t.y)).r + texture(map, uv + vec2(-t.x, t.y)).r) * 0.25;\r\n" + //
 				"    }\r\n" + //
 				"\r\n" + //
 				"\r\n" + //

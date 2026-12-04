@@ -150,6 +150,23 @@ public final class GameCameraManager extends CameraManager {
 	}
 
 	/**
+	 * Re-syncs a unit-followed camera right before rendering using this frame's updated RenderUnit coordinates so
+	 * fast-moving units never jitter against the camera or projected health bars by one frame.
+	 */
+	public void syncTargetControllerToFrame() {
+		if ((this.targetControllerUnit == null) || (this.cinematicCamera != null)) {
+			return;
+		}
+		this.renderState.save(this);
+		this.target.x = this.targetControllerUnit.getX() + this.targetControllerXOffset;
+		this.target.y = this.targetControllerUnit.getY() + this.targetControllerYOffset;
+		clampTargetToBounds();
+		updateView();
+		placeCamera(this.noisyEye, this.noisyTarget);
+		this.renderState.restore(this);
+	}
+
+	/**
 	 * Moves the camera with the game: once per game step, by the step's time, whatever the frame rate. What a script
 	 * reads from the camera natives is then the same on every machine and in a replay.
 	 */
@@ -1352,7 +1369,7 @@ public final class GameCameraManager extends CameraManager {
 		setTarget(destination.x, destination.y);
 	}
 
-	private Vector2 clampToBounds(final Vector2 point) {
+	public Vector2 clampToBounds(final Vector2 point) {
 		if (this.cameraBounds != null) {
 			final float margin = widescreenMarginX();
 			point.x = Math.max(this.cameraBounds.x + margin,

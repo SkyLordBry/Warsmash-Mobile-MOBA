@@ -17,7 +17,12 @@ import com.badlogic.gdx.math.Matrix4;
 import com.etheller.warsmash.util.War3ID;
 import com.etheller.warsmash.util.WarsmashConstants;
 import com.etheller.warsmash.viewer5.handlers.w3x.rendersim.RenderUnit;
+import com.etheller.warsmash.viewer5.handlers.w3x.rendersim.ability.AbilityUI;
+import com.etheller.warsmash.viewer5.handlers.w3x.rendersim.ability.BuffUI;
+import com.etheller.warsmash.viewer5.handlers.w3x.rendersim.ability.IconUI;
+import com.etheller.warsmash.viewer5.handlers.w3x.rendersim.ability.ItemUI;
 import com.etheller.warsmash.viewer5.handlers.w3x.rendersim.ability.UnitIconUI;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CDestructable;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CItem;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CSimulation;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CUnit;
@@ -25,11 +30,14 @@ import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CWidget;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.CAbility;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.CAbilityAttack;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.CAbilityMove;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.generic.CBuff;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.hero.CAbilityHero;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.inventory.CAbilityInventory;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.item.shop.CAbilitySellItems;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.item.shop.CAbilityNeutralBuilding;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.item.shop.CAbilitySellUnits;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.neutral.CAbilityWayGate;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.skills.nightelf.warden.CAbilityBlink;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.targeting.AbilityTargetVisitor;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.types.CAbilityType;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.behaviors.CBehavior;
@@ -89,14 +97,16 @@ final class MeleeUIMobile {
 	private static final float SWIPE_FROM_Y = 0.45f;
 	/** How far a touch there moves before it is a swipe, not a tap (short side units). */
 	private static final float SWIPE_SLOP = 0.03f;
-	/** How far the camera may look off the hero. */
-	private static final float LOOK_LIMIT = 4000f;
 	/** How long an item is held before it is picked up to be dropped, given or moved. */
 	private static final long CARRY_NANOS = 350_000_000L;
 	/** How near a unit an item is let go to be given to it. */
 	private static final float CARRY_PICK_RANGE = 140f;
 	/** How far an aimed skill reaches at the drag's full length, in screen size units. */
 	private static final float AIM_REACH = 0.55f;
+	/** Caps world aim drag reach so global/ultra-long spells (Ball Lightning, etc.) stay controllable on screen. */
+	private static final float MAX_DRAG_AIM_RANGE = 1600f;
+	/** Caps camera pan lean while aiming long-range or global skills so the camera stays near the hero. */
+	private static final float MAX_AIM_PAN = 520f;
 	/** How far an attack button press looks for an enemy. */
 	private static final float ATTACK_SEARCH_RANGE = 800f;
 	/** A thumb this far from the joystick's middle (of its reach) takes the joystick. */
@@ -133,20 +143,29 @@ final class MeleeUIMobile {
 	 * The layout: each control's middle as a distance from the screen edge it keeps to (or from the middle, plus to
 	 * the right), and its size, all in units of the screen's short side; a circle's size is its diameter.
 	 */
+	/** How long a skill or item must be held still to show its tooltip info. */
+	private static final long INFO_HOLD_NANOS = 450_000_000L;
+	private static final int MAX_SHOWN_BUFFS = 12;
+	private static final int ATTACK_ALL = 0;
+	private static final int ATTACK_MINION = 1;
+	private static final int ATTACK_GATE = 2;
+
 	private enum Control {
 		JOYSTICK(LEFT, BOTTOM, 0.23f, 0.2f, 0.26f, 0.26f, true),
 		ATTACK(RIGHT, BOTTOM, 0.18f, 0.2f, 0.2f, 0.2f, true),
+		MINION(RIGHT, BOTTOM, 0.295f, 0.088f, 0.082f, 0.082f, true),
+		GATE(RIGHT, BOTTOM, 0.065f, 0.315f, 0.082f, 0.082f, true),
 		SKILL1(RIGHT, BOTTOM, 0.42f, 0.12f, 0.117f, 0.117f, true),
 		SKILL2(RIGHT, BOTTOM, 0.38f, 0.26f, 0.12f, 0.12f, true),
 		SKILL3(RIGHT, BOTTOM, 0.31f, 0.39f, 0.12f, 0.12f, true),
 		SKILL4(RIGHT, BOTTOM, 0.17f, 0.44f, 0.14f, 0.14f, true),
 		SKILL5(RIGHT, TOP, 0.35f, 0.42f, 0.1f, 0.1f, false),
-		EXTRA1(RIGHT, TOP, 0.07f, 0.34f, 0.1f, 0.1f, false),
-		EXTRA2(RIGHT, TOP, 0.07f, 0.47f, 0.1f, 0.1f, false),
-		QUICK1(CENTRE, BOTTOM, 0.24f, 0.28f, 0.08f, 0.08f, true),
-		QUICK2(RIGHT, BOTTOM, 0.51f, 0.38f, 0.08f, 0.08f, true),
-		QUICK3(RIGHT, BOTTOM, 0.45f, 0.48f, 0.08f, 0.08f, true),
-		TP(RIGHT, TOP, 0.23f, 0.41f, 0.07f, 0.07f, true),
+		EXTRA1(RIGHT, BOTTOM, 0.51f, 0.38f, 0.095f, 0.095f, false),
+		EXTRA2(RIGHT, BOTTOM, 0.45f, 0.49f, 0.095f, 0.095f, false),
+		QUICK1(RIGHT, TOP, 0.08f, 0.34f, 0.08f, 0.08f, true),
+		QUICK2(RIGHT, TOP, 0.08f, 0.44f, 0.08f, 0.08f, true),
+		QUICK3(RIGHT, TOP, 0.19f, 0.38f, 0.08f, 0.08f, true),
+		TP(RIGHT, TOP, 0.29f, 0.34f, 0.07f, 0.07f, true),
 		INVENTORY(CENTRE, BOTTOM, 0f, 0.14f, 0.46f, 0.1f, true),
 		BARS(CENTRE, BOTTOM, 0f, 0.04f, 0.531f, 0.082f, true),
 		LEVEL(LEFT, BOTTOM, 0.45f, 0.1f, 0.11f, 0.11f, true),
@@ -191,7 +210,7 @@ final class MeleeUIMobile {
 			Control.CHAT };
 
 	private enum Kind {
-		NONE, ATTACK, SKILL, LEARN, ITEM, EXTRA, UNIT_SKILL, BUTTON, BLOCK
+		NONE, ATTACK, SKILL, LEARN, ITEM, EXTRA, UNIT_SKILL, PASSIVE, BUFF, BUTTON, BLOCK
 	}
 
 	private final MeleeUI ui;
@@ -208,7 +227,7 @@ final class MeleeUIMobile {
 	private final MeleeUIMobileShop shop;
 
 	// Pre-allocated batching queues so all circular icons share one roundShader bind per frame and all HUD texts draw together.
-	private static final int MAX_QUEUED_ICONS = 32;
+	private static final int MAX_QUEUED_ICONS = 64;
 	private int queuedIconCount;
 	private final Texture[] iconQueueTex = new Texture[MAX_QUEUED_ICONS];
 	private final float[] iconQueueX = new float[MAX_QUEUED_ICONS];
@@ -217,7 +236,7 @@ final class MeleeUIMobile {
 	private final float[] iconQueueCooldown = new float[MAX_QUEUED_ICONS];
 	private final float[] iconQueueColor = new float[MAX_QUEUED_ICONS * 4];
 
-	private static final int MAX_QUEUED_TEXTS = 40;
+	private static final int MAX_QUEUED_TEXTS = 96;
 	private int queuedTextCount;
 	private final String[] textQueueStr = new String[MAX_QUEUED_TEXTS];
 	private final float[] textQueueX = new float[MAX_QUEUED_TEXTS];
@@ -266,6 +285,12 @@ final class MeleeUIMobile {
 	private float lookY;
 	private float lookLastX;
 	private float lookLastY;
+	private float lookPlaneZ;
+	private final com.badlogic.gdx.math.Vector2 lookPointHeap = new com.badlogic.gdx.math.Vector2();
+	private final com.badlogic.gdx.math.Vector2 rayScreenHeap = new com.badlogic.gdx.math.Vector2();
+	private final float[] rayHeap = new float[6];
+	private final float[] planeFrom = new float[2];
+	private final float[] planeTo = new float[2];
 	/** A touch in the swipe area that has not yet moved far enough to be a swipe. */
 	private int swipeCandidate = Integer.MIN_VALUE;
 	private float swipeStartX;
@@ -278,10 +303,21 @@ final class MeleeUIMobile {
 	private final MobileHealthBars healthBars;
 	/** The unit the driven unit attacks now, the one a held attack button or a held skill would hit, if any. */
 	private CUnit attackingTarget;
-	private CUnit previewTarget;
+	private CWidget previewTarget;
+	private final List<String> buffVisibleGroups = new ArrayList<>();
+	private int shownBuffCount;
+	private final float[] buffX = new float[MAX_SHOWN_BUFFS];
+	private final float[] buffY = new float[MAX_SHOWN_BUFFS];
+	private float buffSize;
+	private final CBuff[] buffRefs = new CBuff[MAX_SHOWN_BUFFS];
+	private boolean infoSuppressed;
+	private boolean infoHeldShown;
 	private float markerTime;
 	/** What a held attack button is dragged onto: the unit or item to hit, or null for the ground. */
 	private CWidget dragTarget;
+	private final float[] attackAimWorld = new float[2];
+	private boolean attackAimValid;
+	private final float[] attackAimScreen = new float[2];
 	/** The item on the ground nearest the driven unit, offered with a floating button; null when there is none. */
 	private CItem floatingItem;
 	private final float[] floatingScreen = new float[2];
@@ -322,6 +358,9 @@ final class MeleeUIMobile {
 	/** The pending attack's swing has started. */
 	private boolean attackSwung;
 	private long attackOrderedAt;
+	/** A spell or active item order was just issued: the joystick waits so lockstep lag never cancels the cast/channel. */
+	private boolean spellPending;
+	private long spellOrderedAt;
 
 	// A held button.
 	private int buttonPointer = Integer.MIN_VALUE;
@@ -329,6 +368,8 @@ final class MeleeUIMobile {
 	private int buttonIndex;
 	private float buttonDownX;
 	private float buttonDownY;
+	private float touchDownX;
+	private float touchDownY;
 	private float buttonX;
 	private float buttonY;
 
@@ -497,7 +538,13 @@ final class MeleeUIMobile {
 				}
 			}
 			if (inControl(Control.ATTACK, x, y, 1)) {
-				return pressAt(pointer, Kind.ATTACK, 0, x, y, Control.ATTACK);
+				return pressAt(pointer, Kind.ATTACK, ATTACK_ALL, x, y, Control.ATTACK);
+			}
+			if (Control.MINION.visible && inControl(Control.MINION, x, y, 1.15f)) {
+				return pressAt(pointer, Kind.ATTACK, ATTACK_MINION, x, y, Control.MINION);
+			}
+			if (Control.GATE.visible && inControl(Control.GATE, x, y, 1.15f)) {
+				return pressAt(pointer, Kind.ATTACK, ATTACK_GATE, x, y, Control.GATE);
 			}
 			for (int i = 0; i < SKILLS; i++) {
 				if (courier) {
@@ -507,8 +554,8 @@ final class MeleeUIMobile {
 				}
 				else if (skillShown(hero, i) && inControl(SKILL_CONTROLS[i], x, y, 1.15f)) {
 					if (this.moba.skillButton(hero, i) == null) {
-						// A passive (or a skill not learned yet): its icon shows, but there is nothing to press.
-						return pressAt(pointer, Kind.BLOCK, 0, x, y, SKILL_CONTROLS[i]);
+						// A passive or unlearned skill: cannot cast, but long-press shows its info.
+						return pressAt(pointer, Kind.PASSIVE, i, x, y, SKILL_CONTROLS[i]);
 					}
 					return pressAt(pointer, Kind.SKILL, i, x, y, SKILL_CONTROLS[i]);
 				}
@@ -537,6 +584,13 @@ final class MeleeUIMobile {
 						return pressButton(pointer, Kind.ITEM, i, x, y, this.slotX[i] + (this.slotSize / 2),
 								this.slotY[i] + (this.slotSize / 2));
 					}
+				}
+			}
+			for (int i = 0; i < this.shownBuffCount; i++) {
+				if ((x >= this.buffX[i]) && (x <= (this.buffX[i] + this.buffSize)) && (y >= this.buffY[i])
+						&& (y <= (this.buffY[i] + this.buffSize))) {
+					return pressButton(pointer, Kind.BUFF, i, x, y, this.buffX[i] + (this.buffSize / 2),
+							this.buffY[i] + (this.buffSize / 2));
 				}
 			}
 			for (final Control control : TAP_CONTROLS) {
@@ -610,10 +664,14 @@ final class MeleeUIMobile {
 		this.buttonIndex = index;
 		this.buttonDownX = centerX;
 		this.buttonDownY = centerY;
+		this.touchDownX = x;
+		this.touchDownY = y;
 		this.buttonX = x;
 		this.buttonY = y;
 		this.buttonDownAt = System.nanoTime();
 		this.carrying = false;
+		this.infoSuppressed = false;
+		this.infoHeldShown = false;
 		this.heldKey = kind == Kind.LEARN ? SKILL_CONTROLS[index].ordinal()
 				: kind == Kind.ITEM ? CONTROLS.length + index : -1;
 		if (kind != Kind.BLOCK) {
@@ -655,6 +713,9 @@ final class MeleeUIMobile {
 			this.lookLastY = y;
 			this.lookX = this.panX;
 			this.lookY = this.panY;
+			final CUnit base = controlled();
+			this.lookPlaneZ = base == null ? 0f
+					: this.ui.war3MapViewer.terrain.getGroundHeight(base.getX(), base.getY());
 			this.tookOver = true;
 			return true;
 		}
@@ -665,6 +726,16 @@ final class MeleeUIMobile {
 		if (pointer == this.buttonPointer) {
 			this.buttonX = x;
 			this.buttonY = y;
+			final float sdx = x - this.touchDownX;
+			final float sdy = y - this.touchDownY;
+			final float slideSq = (sdx * sdx) + (sdy * sdy);
+			final float swipeThresh = this.buttonKind == Kind.BUFF
+					? Math.max(this.unit * 0.02f, this.buffSize * 0.45f)
+					: (this.heldKey >= CONTROLS.length ? this.slotSize * 0.45f : radius(Control.SKILL1) * 0.48f);
+			if (slideSq >= (swipeThresh * swipeThresh)) {
+				this.infoSuppressed = true;
+				this.infoHeldShown = false;
+			}
 			return true;
 		}
 		return false;
@@ -720,8 +791,27 @@ final class MeleeUIMobile {
 		return false;
 	}
 
-	/** The drag of a held button away from its middle, past the dead zone; null for a tap. */
+	/** The drag of a held button past its dead zone; null for a tap. */
 	private float[] aimOffset() {
+		if (this.buttonKind == Kind.ATTACK) {
+			final float dx = this.buttonX - this.touchDownX;
+			final float dy = this.buttonY - this.touchDownY;
+			final float length = (float) Math.sqrt((dx * dx) + (dy * dy));
+			final float buttonRadius = radius(Control.SKILL1);
+			final float deadZone = buttonRadius * 0.72f;
+			if (length < deadZone) {
+				return null;
+			}
+			final float maxDrag = buttonRadius * 3.5f;
+			final float reach = Math.min(1, (length - deadZone) / (maxDrag - deadZone)) * AIM_REACH * this.unit;
+			return new float[] { (dx / length) * reach, (dy / length) * reach };
+		}
+		final float sdx = this.buttonX - this.touchDownX;
+		final float sdy = this.buttonY - this.touchDownY;
+		final float slideMin = radius(Control.SKILL1) * 0.35f;
+		if (((sdx * sdx) + (sdy * sdy)) < (slideMin * slideMin)) {
+			return null;
+		}
 		final float dx = this.buttonX - this.buttonDownX;
 		final float dy = this.buttonY - this.buttonDownY;
 		final float length = (float) Math.sqrt((dx * dx) + (dy * dy));
@@ -737,22 +827,34 @@ final class MeleeUIMobile {
 
 	private void release(final Kind kind, final int index) {
 		switch (kind) {
+		case BUFF:
+		case PASSIVE:
+			break;
 		case LEARN:
 			this.moba.learnSkill(index);
 			this.feel.startFlash(SKILL_CONTROLS[index].ordinal());
 			break;
 		case ATTACK:
-			attackRelease();
+			attackRelease(index);
 			break;
 		case SKILL:
 		case ITEM:
 		case EXTRA:
 		case UNIT_SKILL: {
 			final float[] aim = aimOffset();
+			if (this.infoHeldShown && (aim == null)) {
+				// Long press inspected the skill/item without swiping: dismiss without casting or consuming it.
+				break;
+			}
 			if ((kind == Kind.SKILL) && toggleAutocast(index, aim)) {
 				break;
 			}
-			refuseIfNotReady(kind, index);
+			if (!refuseIfNotReady(kind, index)) {
+				this.spellPending = true;
+				this.spellOrderedAt = System.nanoTime();
+				this.attackPending = false;
+				this.busySince = 0;
+			}
 			if (kind == Kind.SKILL) {
 				this.moba.castSkill(index, false);
 			}
@@ -763,6 +865,7 @@ final class MeleeUIMobile {
 				final CommandCardIcon button = kind == Kind.EXTRA ? this.extraButtons[index]
 						: this.unitButtons[index];
 				if ((button == null) || (button.getOrderId() == 0)) {
+					this.spellPending = false;
 					return;
 				}
 				button.onClick(com.badlogic.gdx.Input.Buttons.LEFT);
@@ -774,12 +877,15 @@ final class MeleeUIMobile {
 					updateAimWorld();
 					if (this.aimShape.shape == MobileAimShape.Shape.UNIT) {
 						if (this.aimTarget != null) {
-							castAtWorld(this.aimTarget.getX(), this.aimTarget.getY());
+							if (!this.moba.castAtUnit(this.aimTarget)) {
+								castAtWorld(this.aimTarget.getX(), this.aimTarget.getY());
+							}
 						}
 						else {
 							// Nothing it can be cast on near the aim: nothing is cast.
 							this.ui.commands.cancelActiveCommand();
 							MobileButtonFeel.refuse();
+							this.spellPending = false;
 						}
 					}
 					else if (this.aimWorldValid) {
@@ -794,14 +900,36 @@ final class MeleeUIMobile {
 					}
 				}
 			}
-			else if ((aim == null) && (this.ui.activeCommand != null) && (this.aimAbility != null)
-					&& this.aimShape.isAimed()) {
-				// A tap: cast on the target the priority picks in reach, as mobile MOBAs quick-cast; with none in
-				// reach the skill waits for a tap on the map as before.
-				final CUnit target = quickTarget();
-				if (target != null) {
-					castAtWorld(target.getX(), target.getY());
+			else if ((aim == null) && (this.ui.activeCommand != null)) {
+				if ((this.aimAbility != null) && this.aimShape.isAimed()) {
+					// A tap: cast on the target the priority picks in reach, as mobile MOBAs quick-cast; with none in
+					// reach, cancel targeting instead of leaving the skills disabled behind Cancel.
+					final CUnit target = quickTarget();
+					if (target != null) {
+						if ((this.aimShape.shape != MobileAimShape.Shape.UNIT) || !this.moba.castAtUnit(target)) {
+							castAtWorld(target.getX(), target.getY());
+						}
+					}
+					else {
+						this.ui.commands.cancelActiveCommand();
+						MobileButtonFeel.refuse();
+						this.spellPending = false;
+					}
 				}
+				else if (kind != Kind.ITEM) {
+					this.ui.commands.cancelActiveCommand();
+					MobileButtonFeel.refuse();
+					this.spellPending = false;
+				}
+			}
+			if ((kind != Kind.ITEM) && (this.ui.activeCommand != null)) {
+				// Never leave mobile skill buttons hidden/disabled in desktop targeting mode.
+				this.ui.commands.cancelActiveCommand();
+				MobileButtonFeel.refuse();
+				this.spellPending = false;
+			}
+			if (this.spellPending) {
+				this.spellOrderedAt = System.nanoTime();
 			}
 			break;
 		}
@@ -991,6 +1119,7 @@ final class MeleeUIMobile {
 			this.moba.follow(null);
 			this.walking = false;
 			this.attackPending = false;
+			this.spellPending = false;
 			this.busySince = 0;
 			this.shop.close();
 			if (this.minimapPlaced) {
@@ -1015,6 +1144,14 @@ final class MeleeUIMobile {
 			this.aimWorldValid = false;
 			this.aimTarget = null;
 		}
+		if ((this.buttonPointer != Integer.MIN_VALUE) && (this.buttonKind == Kind.ATTACK)
+				&& (this.buttonIndex == ATTACK_ALL)) {
+			updateAttackAim(hero);
+		}
+		else {
+			this.attackAimValid = false;
+			this.dragTarget = null;
+		}
 		updateAimPan();
 		flashReadySkills();
 		updateTargets();
@@ -1027,6 +1164,7 @@ final class MeleeUIMobile {
 		}
 		final long now = System.nanoTime();
 		trackAttack(hero, now);
+		trackSpell(hero, now);
 		if (this.joyPointer == Integer.MIN_VALUE) {
 			return;
 		}
@@ -1040,9 +1178,14 @@ final class MeleeUIMobile {
 			return;
 		}
 		boolean force = false;
+		final CBehavior currentBehavior = hero == null ? null : hero.getCurrentBehavior();
+		final boolean channeling = (currentBehavior != null) && currentBehavior.isChanneling();
 		if ((hero != null) && heroBusy(hero)) {
-			// A cast, a channel or an attack's swing goes on while the stick is pushed; held long enough, the stick
-			// wins and the walk cuts it off.
+			// Active channels and spell casts during lockstep lag are never cut off by moving the joystick.
+			if (this.spellPending || channeling) {
+				this.busySince = 0;
+				return;
+			}
 			if (this.busySince == 0) {
 				this.busySince = now;
 			}
@@ -1063,24 +1206,12 @@ final class MeleeUIMobile {
 		if (hero == null) {
 			return;
 		}
-		// The stick's direction on the screen, turned into one on the ground (the camera may look along any way),
-		// from the middle of the screen so a courier far off the screen walks the same way.
-		final float ahead = WALK_REACH * this.unit;
-		final float middleX = this.layoutWidth / 2f;
-		final float middleY = this.layoutHeight / 2f;
-		this.ui.screenToWorld(Math.round(middleX), Math.round(middleY), this.worldHeap);
-		final float fromX = this.worldHeap[0];
-		final float fromY = this.worldHeap[1];
-		this.ui.screenToWorld(Math.round(middleX + (dirX * ahead)), Math.round(middleY - (dirY * ahead)),
-				this.worldHeap);
-		float worldDirX = this.worldHeap[0] - fromX;
-		float worldDirY = this.worldHeap[1] - fromY;
-		final float worldLength = (float) Math.sqrt((worldDirX * worldDirX) + (worldDirY * worldDirY));
-		if (worldLength < 1) {
+		// The stick's direction on the screen, turned into one on the ground (the camera may look along any way).
+		if (!screenDirectionOnGround(dirX, dirY, this.aimDir)) {
 			return;
 		}
-		worldDirX /= worldLength;
-		worldDirY /= worldLength;
+		final float worldDirX = this.aimDir[0];
+		final float worldDirY = this.aimDir[1];
 		if (walkTo(hero.getX() + (worldDirX * WALK_WORLD_REACH), hero.getY() + (worldDirY * WALK_WORLD_REACH))) {
 			this.walking = true;
 			this.lastWalkDirX = dirX;
@@ -1111,6 +1242,12 @@ final class MeleeUIMobile {
 					this.worldHeap);
 			wantX = (this.worldHeap[0] - unit.getX()) * AIM_PAN_SHARE;
 			wantY = (this.worldHeap[1] - unit.getY()) * AIM_PAN_SHARE;
+		}
+		final float wantLengthSquared = (wantX * wantX) + (wantY * wantY);
+		if (wantLengthSquared > (MAX_AIM_PAN * MAX_AIM_PAN)) {
+			final float scale = MAX_AIM_PAN / (float) Math.sqrt(wantLengthSquared);
+			wantX *= scale;
+			wantY *= scale;
 		}
 		if (this.lookPointer != Integer.MIN_VALUE) {
 			this.panX = this.lookX;
@@ -1303,7 +1440,7 @@ final class MeleeUIMobile {
 				|| (behavior instanceof CBehaviorAttack) || (behavior instanceof CBehaviorAttackMove))) {
 			return;
 		}
-		if (this.attackPending) {
+		if (this.attackPending || this.spellPending) {
 			return;
 		}
 		this.ui.unitOrderListener.issueImmediateOrder(hero.getHandleId(), 0, OrderIds.stop, false);
@@ -1311,7 +1448,7 @@ final class MeleeUIMobile {
 
 	/** Whether a walk order now would cut off something the hero is doing: a cast, a channel or a swing. */
 	private boolean heroBusy(final CUnit hero) {
-		if (this.attackPending) {
+		if (this.attackPending || this.spellPending) {
 			return true;
 		}
 		final CBehavior behavior = hero.getCurrentBehavior();
@@ -1322,6 +1459,25 @@ final class MeleeUIMobile {
 			return true;
 		}
 		return (behavior instanceof CBehaviorAttack) && ((CBehaviorAttack) behavior).isBeforeDamagePoint();
+	}
+
+	/** Waits across lockstep order latency right after a spell/item press until SPELL behavior actually begins. */
+	private void trackSpell(final CUnit hero, final long now) {
+		if (!this.spellPending) {
+			return;
+		}
+		final long age = now - this.spellOrderedAt;
+		if ((hero == null) || hero.isDead() || (age > ATTACK_PENDING_MAX_NANOS)) {
+			this.spellPending = false;
+			return;
+		}
+		final CBehavior behavior = hero.getCurrentBehavior();
+		if ((behavior != null) && (behavior.getBehaviorCategory() == CBehaviorCategory.SPELL)) {
+			this.spellPending = false;
+		}
+		else if (age > ORDER_LAG_NANOS) {
+			this.spellPending = false;
+		}
 	}
 
 	/**
@@ -1389,60 +1545,124 @@ final class MeleeUIMobile {
 			this.attackSwung = false;
 			this.attackOrderedAt = now;
 		}
-		else if (behavior instanceof CBehaviorAttackMove) {
-			// Already standing ready to attack whatever comes.
-			return;
-		}
-		else {
-			this.ui.unitOrderListener.issuePointOrder(hero.getHandleId(), attack.getHandleId(), OrderIds.attack,
-					hero.getX(), hero.getY(), false);
-		}
 	}
 
 	/**
-	 * The attack button let go: a tap attacks as it always did, a swipe takes exactly what is under the thumb (an
-	 * enemy, a creep of the player's own to deny, an item on the ground to destroy) and, on empty ground, attack-moves
-	 * there.
+	 * The attack (or minion/gate) button let go: minion/gate buttons attack only that category; the main attack
+	 * button attacks on tap, or on drag hits ONLY the locked target under the reticle without moving on empty ground.
 	 */
-	private void attackRelease() {
+	private void attackRelease(final int mode) {
+		if (mode == ATTACK_MINION) {
+			this.feel.startRipple(Control.MINION.ordinal());
+			attackSpecial(true);
+			return;
+		}
+		if (mode == ATTACK_GATE) {
+			this.feel.startRipple(Control.GATE.ordinal());
+			attackSpecial(false);
+			return;
+		}
 		this.feel.startRipple(Control.ATTACK.ordinal());
 		if (aimOffset() == null) {
 			attack();
 			return;
 		}
-		final CWidget target = widgetAt(this.buttonX, this.buttonY);
-		if (target != null) {
-			attackTarget(target);
+		final CUnit unit = controlled();
+		updateAttackAim(unit);
+		if (this.dragTarget != null) {
+			attackTarget(this.dragTarget);
 			return;
 		}
-		// An empty spot under the thumb is only taken as attack-move ground on a real swipe, so a tap that slid a
-		// little still attacks the nearest enemy.
 		final float dx = this.buttonX - this.buttonDownX;
 		final float dy = this.buttonY - this.buttonDownY;
 		final float far = radius(Control.ATTACK) * 1.3f;
-		if (((dx * dx) + (dy * dy)) >= (far * far)) {
-			attackMoveAt(this.buttonX, this.buttonY);
+		if (((dx * dx) + (dy * dy)) < (far * far)) {
+			attack();
 		}
 		else {
-			attack();
+			MobileButtonFeel.refuse();
 		}
 	}
 
+	private void attackSpecial(final boolean minionsOnly) {
+		final CUnit hero = controlled();
+		if (hero == null) {
+			return;
+		}
+		final CWidget target = minionsOnly ? pickMinionTarget(hero, attackReach(hero))
+				: pickStructureOrGateTarget(hero, Math.max(attackReach(hero), 1000f));
+		if (target == null) {
+			MobileButtonFeel.refuse();
+			return;
+		}
+		final CSimulation game = this.ui.war3MapViewer.simulation;
+		if (!minionsOnly && isPortalUnit(game, hero, target)) {
+			enterPortal(hero, (CUnit) target);
+			return;
+		}
+		if (hero.getFirstAbilityOfType(CAbilityAttack.class) == null) {
+			return;
+		}
+		final long now = System.nanoTime();
+		if (this.attackPending && ((now - this.attackOrderedAt) < ORDER_LAG_NANOS)) {
+			return;
+		}
+		final CBehavior behavior = hero.getCurrentBehavior();
+		if (behavior instanceof CBehaviorAttack) {
+			final com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.targeting.AbilityTarget atkTarget = ((CBehaviorAttack) behavior)
+					.getTarget();
+			final CUnit atkUnit = atkTarget.visit(AbilityTargetVisitor.UNIT);
+			final CDestructable atkDest = atkTarget.visit(AbilityTargetVisitor.DESTRUCTABLE);
+			final boolean alive = ((atkUnit != null) && !atkUnit.isDead()) || ((atkDest != null) && !atkDest.isDead());
+			if (alive) {
+				final boolean matches = minionsOnly
+						? (atkUnit != null) && !atkUnit.isHero() && !atkUnit.isBuilding()
+						: (atkDest != null) || ((atkUnit != null) && atkUnit.isBuilding());
+				if (matches) {
+					if (!this.attackPending) {
+						this.attackPending = true;
+						this.attackSwung = false;
+						this.attackOrderedAt = now;
+					}
+					return;
+				}
+			}
+		}
+		attackTarget(target);
+		this.attackPending = true;
+		this.attackSwung = false;
+		this.attackOrderedAt = now;
+	}
+
+	/** Updates the world-space aim point and lock-on target from the character while swiping the attack button. */
+	private void updateAttackAim(final CUnit unit) {
+		this.attackAimValid = false;
+		this.dragTarget = null;
+		if ((unit == null) || !aimDrag(this.dragHeap)
+				|| !screenDirectionOnGround(this.dragHeap[0], this.dragHeap[1], this.aimDir)) {
+			return;
+		}
+		final float reach = attackReach(unit);
+		final float distance = this.dragHeap[2] * reach;
+		this.attackAimWorld[0] = unit.getX() + (this.aimDir[0] * distance);
+		this.attackAimWorld[1] = unit.getY() + (this.aimDir[1] * distance);
+		this.attackAimValid = true;
+		toScreen(this.attackAimWorld[0], this.attackAimWorld[1], this.attackAimScreen);
+		this.dragTarget = widgetAtWorld(this.attackAimWorld[0], this.attackAimWorld[1], this.attackAimScreen[0],
+				this.attackAimScreen[1], unit);
+	}
+
 	/**
-	 * The unit or item nearest a screen point, within a thumb's reach of it: what a dragged attack button lands on.
+	 * The unit or item nearest the ground aim point (within a thumb's reach on screen): what a swiped attack lands on.
 	 * Items are offered too, so a dropped item can be destroyed, and the player's own units, so a creep can be denied.
 	 */
-	private CWidget widgetAt(final float x, final float y) {
+	private CWidget widgetAtWorld(final float worldX, final float worldY, final float screenX, final float screenY,
+			final CUnit self) {
 		final CSimulation game = this.ui.war3MapViewer.simulation;
 		final int playerIndex = this.ui.localPlayer.getId();
 		final float slop = TARGET_PICK_SLOP * this.unit;
 		final float slopSquared = slop * slop;
-		// Only what stands near the ground under the thumb is looked at, so a frame's pick stays cheap.
-		this.ui.screenToWorld(Math.round(x), Math.round(this.layoutHeight - y), this.worldHeap);
-		final float worldX = this.worldHeap[0];
-		final float worldY = this.worldHeap[1];
 		final float reachSquared = TARGET_PICK_REACH * TARGET_PICK_REACH;
-		final CUnit self = controlled();
 		CWidget best = null;
 		float bestDistance = Float.MAX_VALUE;
 		for (final CUnit unit : game.getUnits()) {
@@ -1450,7 +1670,7 @@ final class MeleeUIMobile {
 					|| (squaredDistance(unit.getX(), unit.getY(), worldX, worldY) > reachSquared)) {
 				continue;
 			}
-			final float distance = screenDistance(unit.getX(), unit.getY(), x, y);
+			final float distance = screenDistance(unit.getX(), unit.getY(), screenX, screenY);
 			if ((distance <= slopSquared) && (distance < bestDistance)) {
 				best = unit;
 				bestDistance = distance;
@@ -1461,7 +1681,7 @@ final class MeleeUIMobile {
 					|| (squaredDistance(item.getX(), item.getY(), worldX, worldY) > reachSquared)) {
 				continue;
 			}
-			final float distance = screenDistance(item.getX(), item.getY(), x, y);
+			final float distance = screenDistance(item.getX(), item.getY(), screenX, screenY);
 			// An item on the ground wins a tie: it is small, and a creep standing on it is easy to miss.
 			if ((distance <= slopSquared) && (distance <= bestDistance)) {
 				best = item;
@@ -1509,8 +1729,8 @@ final class MeleeUIMobile {
 		MobileButtonFeel.refuse();
 	}
 
-	/** Attack-moves the driven unit to the ground under a screen point. */
-	private void attackMoveAt(final float x, final float y) {
+	/** Attack-moves the driven unit to a world point. */
+	private void attackMoveAtWorld(final float worldX, final float worldY) {
 		final CUnit unit = controlled();
 		if (unit == null) {
 			return;
@@ -1519,13 +1739,12 @@ final class MeleeUIMobile {
 		if (attack == null) {
 			return;
 		}
-		this.ui.screenToWorld(Math.round(x), Math.round(this.layoutHeight - y), this.worldHeap);
-		this.ui.unitOrderListener.issuePointOrder(unit.getHandleId(), attack.getHandleId(), OrderIds.attack,
-				this.worldHeap[0], this.worldHeap[1], false);
+		this.ui.unitOrderListener.issuePointOrder(unit.getHandleId(), attack.getHandleId(), OrderIds.attack, worldX,
+				worldY, false);
 	}
 
-	/** Gives a unit a smart order on a widget: picks an item up, follows a friend, hits an enemy. */
-	private void smartOrder(final CUnit unit, final CWidget target) {
+	/** Gives a unit a smart order on a widget: picks an item up, uses a waygate/portal, hits an enemy. */
+	private boolean smartOrder(final CUnit unit, final CWidget target) {
 		final CSimulation game = this.ui.war3MapViewer.simulation;
 		final int playerIndex = this.ui.localPlayer.getId();
 		for (final CAbility ability : unit.getAbilities()) {
@@ -1535,9 +1754,48 @@ final class MeleeUIMobile {
 			if (accepted != null) {
 				this.ui.unitOrderListener.issueTargetOrder(unit.getHandleId(), ability.getHandleId(), OrderIds.smart,
 						accepted.getHandleId(), false);
-				return;
+				return true;
 			}
 		}
+		return false;
+	}
+
+	/** Orders the hero to enter a Way Gate or scripted portal just like a desktop right-click does. */
+	private void enterPortal(final CUnit hero, final CUnit portal) {
+		if (!smartOrder(hero, portal)) {
+			final CAbilityMove move = hero.getFirstAbilityOfType(CAbilityMove.class);
+			if (move != null) {
+				this.ui.unitOrderListener.issuePointOrder(hero.getHandleId(), move.getHandleId(), OrderIds.smart,
+						portal.getX(), portal.getY(), false);
+			}
+		}
+	}
+
+	private boolean isPortalUnit(final CSimulation game, final CUnit caster, final CWidget widget) {
+		if (!(widget instanceof CUnit) || (caster == null)) {
+			return false;
+		}
+		final CUnit unit = (CUnit) widget;
+		if (unit.isDead() || unit.isHidden() || (unit == caster)) {
+			return false;
+		}
+		if (CAbilityWayGate.getWayGateAbility(game, caster, unit, true, false) != null) {
+			return true;
+		}
+		final boolean friendlyOrNeutral = (unit.getPlayerIndex() == caster.getPlayerIndex())
+				|| this.ui.localPlayer.hasAlliance(unit.getPlayerIndex(), CAllianceType.PASSIVE)
+				|| game.isNeutralPlayer(unit.getPlayerIndex());
+		if (!friendlyOrNeutral || unit.isHero()
+				|| (unit.getFirstAbilityOfType(CAbilitySellItems.class) != null)
+				|| (unit.getFirstAbilityOfType(CAbilitySellUnits.class) != null)) {
+			return false;
+		}
+		final String name = unit.getUnitType() == null ? null : unit.getUnitType().getName();
+		if (name == null) {
+			return false;
+		}
+		final String lower = name.toLowerCase(java.util.Locale.ROOT);
+		return lower.contains("portal") || lower.contains("waygate") || lower.contains("twin gate");
 	}
 
 	/**
@@ -1589,7 +1847,7 @@ final class MeleeUIMobile {
 		this.floatingItem = best;
 		this.worldHeap[0] = best.getX();
 		this.worldHeap[1] = best.getY();
-		this.worldHeap[2] = this.ui.war3MapViewer.terrain.getGroundHeight(best.getX(), best.getY()) + 70;
+		this.worldHeap[2] = this.ui.war3MapViewer.terrain.getGroundHeight(best.getX(), best.getY()) + 135;
 		this.ui.worldToScreen(this.worldHeap, this.screenHeap);
 		this.floatingScreen[0] = this.screenHeap[0];
 		this.floatingScreen[1] = this.layoutHeight - this.screenHeap[1];
@@ -1603,7 +1861,7 @@ final class MeleeUIMobile {
 		if (!this.floatingOnScreen || (this.floatingItem == null)) {
 			return false;
 		}
-		if (!inCircle(x, y, this.floatingScreen[0], this.floatingScreen[1], this.unit * 0.085f)) {
+		if (!inCircle(x, y, this.floatingScreen[0], this.floatingScreen[1], this.unit * 0.062f)) {
 			return false;
 		}
 		final CUnit unit = controlled();
@@ -1621,11 +1879,11 @@ final class MeleeUIMobile {
 			return;
 		}
 		final float x = this.floatingScreen[0];
-		final float bob = (float) Math.sin(this.floatingTime * 4) * this.unit * 0.006f;
+		final float bob = (float) Math.sin(this.floatingTime * 4) * this.unit * 0.004f;
 		final float y = this.floatingScreen[1] + bob;
-		final float r = this.unit * 0.048f;
+		final float r = this.unit * 0.028f;
 		batch.setColor(0, 0, 0, 0.45f);
-		circle(batch, this.disc, x, y, r * 1.4f);
+		circle(batch, this.disc, x, y, r * 1.35f);
 		final Texture icon = itemIcon(this.floatingItem);
 		if (icon != null) {
 			queueRoundIcon(icon, x, y, r, 0, 1, 1, 1, 1);
@@ -1637,52 +1895,75 @@ final class MeleeUIMobile {
 			return;
 		}
 		final float x = this.floatingScreen[0];
-		final float bob = (float) Math.sin(this.floatingTime * 4) * this.unit * 0.006f;
+		final float bob = (float) Math.sin(this.floatingTime * 4) * this.unit * 0.004f;
 		final float y = this.floatingScreen[1] + bob;
-		final float r = this.unit * 0.048f;
+		final float r = this.unit * 0.028f;
 		batch.setColor(0.95f, 0.85f, 0.45f, 0.85f + (0.15f * (float) Math.sin(this.floatingTime * 6)));
 		circle(batch, this.ring, x, y, r);
-		// A small mark under it, pointing down at the item.
-		final float tipY = y - (r * 1.2f);
-		final float thickness = Math.max(2f, this.unit * 0.005f);
-		segment(batch, x - (r * 0.5f), tipY + (r * 0.5f), x, tipY, thickness);
-		segment(batch, x + (r * 0.5f), tipY + (r * 0.5f), x, tipY, thickness);
+		// A small mark under it, pointing down at the item below without obscuring it.
+		final float tipY = y - (r * 1.3f);
+		final float thickness = Math.max(1.5f, this.unit * 0.0035f);
+		segment(batch, x - (r * 0.42f), tipY + (r * 0.42f), x, tipY, thickness);
+		segment(batch, x + (r * 0.42f), tipY + (r * 0.42f), x, tipY, thickness);
 	}
 
 	// ---------------------------------------------------------------------------------------------- looking
 
-	/** The camera looks at the world point under the thumb on the minimap. */
+	/** The camera looks at the world point under the thumb on the minimap across the full map bounds. */
 	private void lookAtMinimap(final float screenX, final float screenYDown) {
-		final CUnit hero = this.moba.localHero();
-		if (hero == null) {
+		final CUnit base = controlled();
+		if (base == null) {
 			return;
 		}
-		final com.badlogic.gdx.math.Vector2 point = this.ui.uiViewport
-				.unproject(new com.badlogic.gdx.math.Vector2(screenX, screenYDown));
-		final com.badlogic.gdx.math.Vector2 worldPoint = this.ui.meleeUIMinimap.getWorldPointFromScreen(point.x,
-				point.y);
+		this.lookPointHeap.set(screenX, screenYDown);
+		this.ui.uiViewport.unproject(this.lookPointHeap);
+		final com.badlogic.gdx.math.Vector2 worldPoint = this.ui.meleeUIMinimap
+				.getWorldPointFromScreen(this.lookPointHeap.x, this.lookPointHeap.y);
 		if (worldPoint == null) {
 			return;
 		}
-		this.lookX = clampLook(worldPoint.x - hero.getX());
-		this.lookY = clampLook(worldPoint.y - hero.getY());
+		this.ui.getCameraManager().clampToBounds(worldPoint);
+		this.lookX = worldPoint.x - base.getX();
+		this.lookY = worldPoint.y - base.getY();
 	}
 
-	/** A swipe drags the world along under the thumb. */
+	/** A swipe drags the world along under the thumb using a fast single Z-plane intersection (no mesh raycast). */
 	private void swipeLook(final float x, final float y) {
-		this.ui.screenToWorld(Math.round(this.lookLastX), Math.round(this.layoutHeight - this.lookLastY),
-				this.worldHeap);
-		final float fromX = this.worldHeap[0];
-		final float fromY = this.worldHeap[1];
-		this.ui.screenToWorld(Math.round(x), Math.round(this.layoutHeight - y), this.worldHeap);
-		this.lookX = clampLook(this.lookX + (fromX - this.worldHeap[0]));
-		this.lookY = clampLook(this.lookY + (fromY - this.worldHeap[1]));
+		if (!screenPointOnPlane(this.lookLastX, this.lookLastY, this.lookPlaneZ, this.planeFrom)
+				|| !screenPointOnPlane(x, y, this.lookPlaneZ, this.planeTo)) {
+			this.lookLastX = x;
+			this.lookLastY = y;
+			return;
+		}
+		final float sign = GameOptions.get().isInvertScreenDrag() ? -1f : 1f;
+		float nextX = this.lookX + ((this.planeFrom[0] - this.planeTo[0]) * sign);
+		float nextY = this.lookY + ((this.planeFrom[1] - this.planeTo[1]) * sign);
+		final CUnit base = controlled();
+		if (base != null) {
+			this.lookPointHeap.set(base.getX() + nextX, base.getY() + nextY);
+			this.ui.getCameraManager().clampToBounds(this.lookPointHeap);
+			nextX = this.lookPointHeap.x - base.getX();
+			nextY = this.lookPointHeap.y - base.getY();
+		}
+		this.lookX = nextX;
+		this.lookY = nextY;
 		this.lookLastX = x;
 		this.lookLastY = y;
 	}
 
-	private static float clampLook(final float value) {
-		return Math.max(-LOOK_LIMIT, Math.min(LOOK_LIMIT, value));
+	/** Projects a bottom-up screen coordinate onto a horizontal plane without raycasting terrain triangles. */
+	private boolean screenPointOnPlane(final float x, final float yUp, final float planeZ, final float[] out) {
+		final com.etheller.warsmash.viewer5.Camera camera = this.ui.war3MapViewer.worldScene.camera;
+		this.rayScreenHeap.set(x, yUp);
+		camera.screenToWorldRay(this.rayHeap, this.rayScreenHeap);
+		final float dz = this.rayHeap[5] - this.rayHeap[2];
+		if (Math.abs(dz) < 1e-5f) {
+			return false;
+		}
+		final float t = (planeZ - this.rayHeap[2]) / dz;
+		out[0] = this.rayHeap[0] + ((this.rayHeap[3] - this.rayHeap[0]) * t);
+		out[1] = this.rayHeap[1] + ((this.rayHeap[4] - this.rayHeap[1]) * t);
+		return true;
 	}
 
 	/** Whether a swipe has just taken over a touch the interface had begun; answers true once. */
@@ -1694,19 +1975,20 @@ final class MeleeUIMobile {
 
 	// ---------------------------------------------------------------------------------------------- carrying items
 
-	/** An item slot held long enough, without dragging, picks its item up to be carried. */
+	/** Dragging an inventory item past a short hold picks it up to move/drop; holding still shows item info instead. */
 	private void checkItemPickUp() {
 		if (this.carrying || (this.buttonPointer == Integer.MIN_VALUE) || (this.buttonKind != Kind.ITEM)
 				|| (this.heldKey < CONTROLS.length) || ((System.nanoTime() - this.buttonDownAt) < CARRY_NANOS)) {
 			return;
 		}
-		final float dx = this.buttonX - this.buttonDownX;
-		final float dy = this.buttonY - this.buttonDownY;
-		if (((dx * dx) + (dy * dy)) > ((this.slotSize * 0.5f) * (this.slotSize * 0.5f))) {
-			return;
-		}
-		if (heldItem(controlled(), this.buttonIndex) != null) {
+		final float dx = this.buttonX - this.touchDownX;
+		final float dy = this.buttonY - this.touchDownY;
+		final float distSq = (dx * dx) + (dy * dy);
+		if ((distSq > ((this.slotSize * 0.45f) * (this.slotSize * 0.45f)))
+				&& (heldItem(controlled(), this.buttonIndex) != null)) {
 			this.carrying = true;
+			this.infoHeldShown = false;
+			this.infoSuppressed = true;
 			MobileButtonFeel.tap();
 		}
 	}
@@ -1848,18 +2130,39 @@ final class MeleeUIMobile {
 	 * for a heal); without one, the enemies an attack can hurt.
 	 */
 	private CUnit pickTarget(final CUnit caster, final float reach, final CAbility ability, final int orderId) {
+		return pickUnitTarget(caster, reach, ability, orderId, ATTACK_ALL);
+	}
+
+	private CUnit pickMinionTarget(final CUnit caster, final float reach) {
+		return pickUnitTarget(caster, reach, null, 0, ATTACK_MINION);
+	}
+
+	private CUnit pickUnitTarget(final CUnit caster, final float reach, final CAbility ability, final int orderId,
+			final int filterMode) {
 		if (caster == null) {
 			return null;
 		}
 		final CSimulation game = this.ui.war3MapViewer.simulation;
 		final int playerIndex = this.ui.localPlayer.getId();
-		final int priority = GameOptions.get().getTargetPriority();
+		final int priority = filterMode == ATTACK_MINION ? GameOptions.get().getCreepPriority()
+				: GameOptions.get().getTargetPriority();
 		final float reachSquared = reach * reach;
 		CUnit best = null;
+		boolean bestIsHero = false;
 		float bestScore = Float.MAX_VALUE;
 		float bestDistance = Float.MAX_VALUE;
 		for (final CUnit unit : game.getUnits()) {
 			if ((unit == caster) || unit.isDead() || unit.isHidden() || !unit.isVisible(game, playerIndex)) {
+				continue;
+			}
+			if ((filterMode == ATTACK_MINION) && (unit.isHero() || unit.isBuilding())) {
+				continue;
+			}
+			if ((filterMode == ATTACK_GATE) && !unit.isBuilding()) {
+				continue;
+			}
+			final boolean isHero = (filterMode == ATTACK_ALL) && unit.isHero();
+			if (bestIsHero && !isHero) {
 				continue;
 			}
 			final float dx = unit.getX() - caster.getX();
@@ -1890,11 +2193,67 @@ final class MeleeUIMobile {
 				score = distance;
 				break;
 			}
-			if ((score < bestScore) || ((score == bestScore) && (distance < bestDistance))) {
+			if ((isHero && !bestIsHero) || (score < bestScore) || ((score == bestScore) && (distance < bestDistance))) {
 				best = unit;
+				bestIsHero = isHero;
 				bestScore = score;
 				bestDistance = distance;
 			}
+		}
+		return best;
+	}
+
+	/** Picks the nearest Way Gate / portal, attackable structure/tower, or attackable destructable gate. */
+	private CWidget pickStructureOrGateTarget(final CUnit caster, final float reach) {
+		if (caster == null) {
+			return null;
+		}
+		final CSimulation game = this.ui.war3MapViewer.simulation;
+		final int playerIndex = this.ui.localPlayer.getId();
+		final float portalReach = Math.max(reach, 1400f);
+		final float portalReachSq = portalReach * portalReach;
+		CUnit bestPortal = null;
+		float bestPortalDist = Float.MAX_VALUE;
+		for (final CUnit unit : game.getUnits()) {
+			if ((unit == caster) || unit.isDead() || unit.isHidden() || !unit.isVisible(game, playerIndex)) {
+				continue;
+			}
+			if (isPortalUnit(game, caster, unit)) {
+				final float dist = squaredDistance(unit.getX(), unit.getY(), caster.getX(), caster.getY());
+				if ((dist <= portalReachSq) && (dist < bestPortalDist)) {
+					bestPortal = unit;
+					bestPortalDist = dist;
+				}
+			}
+		}
+		final CUnit building = pickUnitTarget(caster, reach, null, 0, ATTACK_GATE);
+		float bestDist = building == null ? reach * reach
+				: squaredDistance(building.getX(), building.getY(), caster.getX(), caster.getY());
+		CWidget best = building;
+		for (final CDestructable dest : game.getDestructables()) {
+			if (dest.isDead() || dest.isInvulnerable()) {
+				continue;
+			}
+			final float dist = squaredDistance(dest.getX(), dest.getY(), caster.getX(), caster.getY());
+			if (dist >= bestDist) {
+				continue;
+			}
+			boolean canAttack = false;
+			for (final CAbility ability : caster.getAbilities()) {
+				ability.checkCanTarget(game, caster, playerIndex, OrderIds.attack, false, dest,
+						CWidgetAbilityTargetCheckReceiver.INSTANCE.reset());
+				if (CWidgetAbilityTargetCheckReceiver.INSTANCE.getTarget() != null) {
+					canAttack = true;
+					break;
+				}
+			}
+			if (canAttack) {
+				best = dest;
+				bestDist = dist;
+			}
+		}
+		if ((bestPortal != null) && ((best == null) || (bestPortalDist <= bestDist))) {
+			return bestPortal;
 		}
 		return best;
 	}
@@ -1915,7 +2274,7 @@ final class MeleeUIMobile {
 		if ((caster == null) || (this.aimAbility == null) || !this.aimShape.isAimed()) {
 			return null;
 		}
-		final float reach = (this.aimShape.range > 0 ? this.aimShape.range : 600) + 50;
+		final float reach = (this.aimShape.range > 0 ? Math.min(this.aimShape.range, MAX_DRAG_AIM_RANGE) : 600) + 50;
 		if (this.aimShape.shape == MobileAimShape.Shape.UNIT) {
 			return pickTarget(caster, reach, this.aimAbility, this.aimOrderId);
 		}
@@ -1942,19 +2301,22 @@ final class MeleeUIMobile {
 		if (this.buttonPointer == Integer.MIN_VALUE) {
 			return;
 		}
-		this.dragTarget = null;
 		if (this.buttonKind == Kind.ATTACK) {
-			final float[] drag = aimOffset();
-			if (drag != null) {
-				// The thumb picks exactly what it rests on, so an item or a creep of the player's own can be hit.
-				this.dragTarget = widgetAt(this.buttonX, this.buttonY);
+			if (this.buttonIndex == ATTACK_MINION) {
+				this.previewTarget = pickMinionTarget(unit, attackReach(unit));
 			}
-			if (this.dragTarget instanceof CUnit) {
-				this.previewTarget = (CUnit) this.dragTarget;
+			else if (this.buttonIndex == ATTACK_GATE) {
+				this.previewTarget = pickStructureOrGateTarget(unit, Math.max(attackReach(unit), 1000f));
 			}
-			else if (drag == null) {
-				this.previewTarget = this.attackingTarget != null ? this.attackingTarget
-						: pickTarget(unit, attackReach(unit), null, 0);
+			else {
+				final float[] drag = aimOffset();
+				if (drag == null) {
+					this.previewTarget = this.attackingTarget != null ? this.attackingTarget
+							: pickTarget(unit, attackReach(unit), null, 0);
+				}
+				else if (this.dragTarget instanceof CUnit) {
+					this.previewTarget = (CUnit) this.dragTarget;
+				}
 			}
 		}
 		else if (isAimKind(this.buttonKind) && !this.carrying && (aimOffset() == null)) {
@@ -1966,11 +2328,16 @@ final class MeleeUIMobile {
 	private void drawTargetMarkers(final SpriteBatch batch) {
 		final boolean aimingSkill = isAimKind(this.buttonKind) && (this.buttonPointer != Integer.MIN_VALUE);
 		if ((this.previewTarget != null) && (this.previewTarget != this.attackingTarget)) {
-			if (aimingSkill) {
-				drawTargetMarker(batch, this.previewTarget, 1f, 0.62f, 0.2f, true);
+			if (this.previewTarget instanceof CUnit) {
+				if (aimingSkill) {
+					drawTargetMarker(batch, (CUnit) this.previewTarget, 1f, 0.62f, 0.2f, true);
+				}
+				else {
+					drawTargetMarker(batch, (CUnit) this.previewTarget, 1f, 0.3f, 0.22f, true);
+				}
 			}
 			else {
-				drawTargetMarker(batch, this.previewTarget, 1f, 0.3f, 0.22f, true);
+				drawItemMarker(batch, this.previewTarget);
 			}
 		}
 		if (this.attackingTarget != null) {
@@ -2106,8 +2473,8 @@ final class MeleeUIMobile {
 		this.lastCooldown[index] = cooldown;
 	}
 
-	/** A press on something that cannot be used now shakes, with a firmer buzz; the game still says why. */
-	private void refuseIfNotReady(final Kind kind, final int index) {
+	/** A press on something that cannot be used now shakes, with a firmer buzz; returns true if refused. */
+	private boolean refuseIfNotReady(final Kind kind, final int index) {
 		final CommandCardIcon button;
 		final int key;
 		switch (kind) {
@@ -2128,12 +2495,14 @@ final class MeleeUIMobile {
 			key = this.heldKeyOfSlot(index);
 			break;
 		default:
-			return;
+			return false;
 		}
 		if ((button != null) && ((button.getCooldownFraction() > 0) || button.isManaShort())) {
 			this.feel.startShake(key);
 			MobileButtonFeel.refuse();
+			return true;
 		}
+		return false;
 	}
 
 	/** The key of the round button (quick item, teleport) standing for a slot, else the slot's own. */
@@ -2283,6 +2652,27 @@ final class MeleeUIMobile {
 		return textWrapped(batch, text, x, top, width, capHeight, r, g, b, a, -Float.MAX_VALUE);
 	}
 
+	/** Wrapped text that scales down slightly if needed before truncating above bottom. */
+	float textWrappedFit(final SpriteBatch batch, final String text, final float x, final float top, final float width,
+			final float capHeight, final float minCapHeight, final float r, final float g, final float b,
+			final float a, final float bottom) {
+		if ((this.font == null) || (width <= 0) || (text == null)) {
+			return top;
+		}
+		float size = capHeight;
+		final float maxHeight = Math.max(0f, top - bottom);
+		this.textColor.set(r, g, b, a);
+		while (size > minCapHeight) {
+			this.font.getData().setScale(size / this.fontCapHeight);
+			this.glyphs.setText(this.font, text, this.textColor, width, com.badlogic.gdx.utils.Align.left, true);
+			if (this.glyphs.height <= maxHeight) {
+				break;
+			}
+			size = Math.max(minCapHeight, size * 0.9f);
+		}
+		return textWrapped(batch, text, x, top, width, size, r, g, b, a, bottom);
+	}
+
 	/** Wrapped text that stops (with "...") before it would go below a height. */
 	float textWrapped(final SpriteBatch batch, final String text, final float x, final float top, final float width,
 			final float capHeight, final float r, final float g, final float b, final float a, final float bottom) {
@@ -2331,6 +2721,25 @@ final class MeleeUIMobile {
 		batch.setProjectionMatrix(this.savedProjection);
 	}
 
+	/** Draws in-world unit health/mana bars behind text tags and HUD messages. */
+	void renderWorldBars(final SpriteBatch batch) {
+		if (!isActive()) {
+			return;
+		}
+		layout();
+		ensureTextures();
+		this.savedProjection.set(batch.getProjectionMatrix());
+		this.screenProjection.setToOrtho2D(0, 0, this.layoutWidth, this.layoutHeight);
+		batch.setProjectionMatrix(this.screenProjection);
+		final Color saved = batch.getColor().cpy();
+		this.queuedIconCount = 0;
+		this.queuedTextCount = 0;
+		this.healthBars.render(batch, this.layoutWidth, this.layoutHeight, this.unit);
+		flushQueuedTexts(batch);
+		batch.setColor(saved);
+		batch.setProjectionMatrix(this.savedProjection);
+	}
+
 	/** Draws the controls over the interface; the batch is drawing, with the interface's projection. */
 	void render(final SpriteBatch batch) {
 		if (!isActive()) {
@@ -2348,7 +2757,6 @@ final class MeleeUIMobile {
 		stepFeel();
 		this.queuedIconCount = 0;
 		this.queuedTextCount = 0;
-		this.healthBars.render(batch, this.layoutWidth, this.layoutHeight, this.unit);
 
 		drawTopBar(batch);
 		drawMinimapFrame(batch);
@@ -2382,6 +2790,7 @@ final class MeleeUIMobile {
 		drawButtonsFront(batch);
 		drawFloatingPickupFront(batch);
 		drawItems(batch);
+		drawBuffs(batch, driven);
 		drawRespawn(batch, hero);
 
 		flushQueuedTexts(batch);
@@ -2389,6 +2798,7 @@ final class MeleeUIMobile {
 		drawAttackRange(batch);
 		drawTargetMarkers(batch);
 		drawAim(batch);
+		drawInfoTooltip(batch, driven);
 		drawCarried(batch);
 		this.shop.renderTracker(batch, this.layoutWidth, this.layoutHeight, this.unit);
 
@@ -2397,28 +2807,33 @@ final class MeleeUIMobile {
 	}
 
 	/**
-	 * An attack button dragged off its middle: a line from the button to the thumb and a ring where the thumb is, with
-	 * a crosshair until it is over something, so the swipe can be seen while it is made. The unit or item it lands on
-	 * is marked by {@link #drawTargetMarkers}. A tap, which leaves the thumb in the middle, draws none of this.
+	 * An attack button swiped off its middle: a line of ground dots from the character toward the aim point and a
+	 * ground ring + crosshair when not locked on a unit/item (locked targets are marked by {@link #drawTargetMarkers}).
 	 */
 	private void drawAttackDrag(final SpriteBatch batch) {
-		if ((this.buttonKind != Kind.ATTACK) || (this.buttonPointer == Integer.MIN_VALUE) || (aimOffset() == null)) {
+		if ((this.buttonKind != Kind.ATTACK) || (this.buttonPointer == Integer.MIN_VALUE) || (aimOffset() == null)
+				|| !this.attackAimValid) {
 			return;
 		}
-		final int i = Control.ATTACK.ordinal();
-		final float thickness = Math.max(2f, this.unit * 0.004f);
-		batch.setColor(0.9f, 0.35f, 0.25f, 0.35f);
-		segment(batch, this.cx[i], this.cy[i], this.buttonX, this.buttonY, thickness * 1.6f);
-		final float r = this.unit * 0.05f;
-		batch.setColor(0, 0, 0, 0.35f);
-		circle(batch, this.disc, this.buttonX, this.buttonY, r * 1.25f);
-		batch.setColor(0.95f, 0.4f, 0.3f, 0.85f);
-		circle(batch, this.ring, this.buttonX, this.buttonY, r);
+		final CUnit unit = controlled();
+		if (unit == null) {
+			return;
+		}
+		final float toX = (this.dragTarget != null) ? this.dragTarget.getX() : this.attackAimWorld[0];
+		final float toY = (this.dragTarget != null) ? this.dragTarget.getY() : this.attackAimWorld[1];
+		final float thickness = Math.max(2f, this.unit * 0.005f);
+		batch.setColor(1f, 0.4f, 0.32f, 0.78f);
+		groundDots(batch, unit.getX(), unit.getY(), toX, toY);
 		if (this.dragTarget == null) {
-			final float arm = r * 0.5f;
-			batch.setColor(1f, 0.85f, 0.7f, 0.7f);
-			segment(batch, this.buttonX - arm, this.buttonY, this.buttonX + arm, this.buttonY, thickness);
-			segment(batch, this.buttonX, this.buttonY - arm, this.buttonX, this.buttonY + arm, thickness);
+			batch.setColor(0.95f, 0.4f, 0.3f, 0.85f);
+			groundRing(batch, toX, toY, 55, thickness);
+			toScreen(toX, toY, this.attackAimScreen);
+			final float arm = this.unit * 0.022f;
+			batch.setColor(1f, 0.85f, 0.7f, 0.85f);
+			segment(batch, this.attackAimScreen[0] - arm, this.attackAimScreen[1], this.attackAimScreen[0] + arm,
+					this.attackAimScreen[1], thickness);
+			segment(batch, this.attackAimScreen[0], this.attackAimScreen[1] - arm, this.attackAimScreen[0],
+					this.attackAimScreen[1] + arm, thickness);
 		}
 	}
 
@@ -2437,13 +2852,55 @@ final class MeleeUIMobile {
 	private void drawAttack(final SpriteBatch batch) {
 		final int i = Control.ATTACK.ordinal();
 		final float r = fr(i, Control.ATTACK);
-		final boolean held = this.buttonKind == Kind.ATTACK;
+		final boolean held = (this.buttonKind == Kind.ATTACK) && (this.buttonIndex == ATTACK_ALL);
 		batch.setColor(0.55f, 0.12f, 0.08f, held ? 0.95f : 0.8f);
 		circle(batch, this.disc, this.cx[i], this.cy[i], r);
 		batch.setColor(1, 0.85f, 0.6f, 0.9f);
 		circle(batch, this.ring, this.cx[i], this.cy[i], r);
 		drawSword(batch, this.cx[i], this.cy[i], r * 0.55f);
 		drawGlow(batch, i, r);
+		if (Control.MINION.visible) {
+			final int mc = Control.MINION.ordinal();
+			final float mr = fr(mc, Control.MINION);
+			final boolean mHeld = (this.buttonKind == Kind.ATTACK) && (this.buttonIndex == ATTACK_MINION);
+			batch.setColor(0.14f, 0.25f, 0.28f, mHeld ? 0.95f : 0.8f);
+			circle(batch, this.disc, this.cx[mc], this.cy[mc], mr);
+			batch.setColor(0.65f, 0.9f, 0.82f, 0.9f);
+			circle(batch, this.ring, this.cx[mc], this.cy[mc], mr);
+			drawMinionMark(batch, this.cx[mc], this.cy[mc], mr * 0.55f);
+			drawGlow(batch, mc, mr);
+		}
+		if (Control.GATE.visible) {
+			final int gc = Control.GATE.ordinal();
+			final float gr = fr(gc, Control.GATE);
+			final boolean gHeld = (this.buttonKind == Kind.ATTACK) && (this.buttonIndex == ATTACK_GATE);
+			batch.setColor(0.32f, 0.2f, 0.12f, gHeld ? 0.95f : 0.8f);
+			circle(batch, this.disc, this.cx[gc], this.cy[gc], gr);
+			batch.setColor(0.95f, 0.8f, 0.52f, 0.9f);
+			circle(batch, this.ring, this.cx[gc], this.cy[gc], gr);
+			drawGateMark(batch, this.cx[gc], this.cy[gc], gr * 0.55f);
+			drawGlow(batch, gc, gr);
+		}
+	}
+
+	private void drawMinionMark(final SpriteBatch batch, final float x, final float y, final float size) {
+		batch.setColor(0.85f, 0.96f, 0.9f, 1);
+		circle(batch, this.disc, x, y + (size * 0.35f), size * 0.34f);
+		rect(batch, x - (size * 0.45f), y - (size * 0.55f), size * 0.9f, size * 0.6f);
+	}
+
+	private void drawGateMark(final SpriteBatch batch, final float x, final float y, final float size) {
+		batch.setColor(0.98f, 0.88f, 0.65f, 1);
+		final float baseW = size * 1.15f;
+		final float baseH = size * 0.85f;
+		rect(batch, x - (baseW / 2), y - (baseH * 0.65f), baseW, baseH);
+		final float merlonW = baseW * 0.26f;
+		final float merlonH = size * 0.3f;
+		rect(batch, x - (baseW / 2), y + (baseH * 0.2f), merlonW, merlonH);
+		rect(batch, x - (merlonW / 2), y + (baseH * 0.2f), merlonW, merlonH);
+		rect(batch, (x + (baseW / 2)) - merlonW, y + (baseH * 0.2f), merlonW, merlonH);
+		batch.setColor(0.2f, 0.12f, 0.06f, 1);
+		rect(batch, x - (size * 0.22f), y - (baseH * 0.65f), size * 0.44f, size * 0.52f);
 	}
 
 	/** A selected courier's own buttons in the skills' places. */
@@ -2470,6 +2927,7 @@ final class MeleeUIMobile {
 			final int c = control.ordinal();
 			final float r = fr(c, control);
 			drawButtonFront(batch, button, fx(c, control), this.cy[c], r);
+			queueCooldownText(button, fx(c, control), this.cy[c], r * 0.72f);
 			drawGlow(batch, c, r);
 		}
 	}
@@ -2509,6 +2967,7 @@ final class MeleeUIMobile {
 			}
 			else {
 				drawButtonFront(batch, button, x, this.cy[c], r);
+				queueCooldownText(button, x, this.cy[c], r * 0.72f);
 			}
 			drawGlow(batch, c, r);
 			if ((button != null) && button.isAutoCastActive()) {
@@ -2554,6 +3013,7 @@ final class MeleeUIMobile {
 			final int c = control.ordinal();
 			final float r = fr(c, control);
 			drawButtonFront(batch, button, fx(c, control), this.cy[c], r);
+			queueCooldownText(button, fx(c, control), this.cy[c], r * 0.72f);
 			drawGlow(batch, c, r);
 		}
 	}
@@ -2590,10 +3050,250 @@ final class MeleeUIMobile {
 				if (cooldown > 0) {
 					batch.setColor(0, 0, 0, 0.6f);
 					rect(batch, this.slotX[i], this.slotY[i], this.slotSize, this.slotSize * cooldown);
+					queueCooldownText(this.moba.itemButton(i), this.slotX[i] + (this.slotSize / 2),
+							this.slotY[i] + (this.slotSize / 2), this.slotSize * 0.36f);
 				}
 				drawCharges(batch, item, (this.slotX[i] + this.slotSize) - (this.slotSize * 0.18f),
 						this.slotY[i] + (this.slotSize * 0.18f), this.slotSize * 0.17f);
 			}
+		}
+	}
+
+	/** Draws the active buffs and debuffs of the driven unit cleanly above the bottom inventory item row. */
+	private void drawBuffs(final SpriteBatch batch, final CUnit hero) {
+		this.shownBuffCount = 0;
+		if ((hero == null) || hero.isDead() || !Control.INVENTORY.visible) {
+			return;
+		}
+		this.buffVisibleGroups.clear();
+		final float size = this.unit * 0.044f;
+		this.buffSize = size;
+		final float gap = size * 0.16f;
+		final float step = size + gap;
+		final int inv = Control.INVENTORY.ordinal();
+		final float y = this.cy[inv] + (this.ch[inv] / 2) + (this.unit * 0.014f);
+		final int maxShown = MAX_SHOWN_BUFFS;
+		int count = 0;
+		for (final CAbility ability : hero.getAbilities()) {
+			if (!(ability instanceof CBuff)) {
+				continue;
+			}
+			final CBuff buff = (CBuff) ability;
+			if (!buff.isIconShowing() || buff.isTimedLifeBar()) {
+				continue;
+			}
+			final String group = buff.getVisibilityGroup();
+			if ((group != null) && this.buffVisibleGroups.contains(group)) {
+				continue;
+			}
+			final BuffUI buffUI = this.ui.war3MapViewer.getAbilityDataUI().getBuffUI(buff.getAlias());
+			final IconUI iconUI = buffUI == null ? null : buffUI.getOnIconUI();
+			if ((iconUI == null) || (iconUI.getIcon() == null)) {
+				continue;
+			}
+			if (group != null) {
+				this.buffVisibleGroups.add(group);
+			}
+			count++;
+			if (count >= maxShown) {
+				break;
+			}
+		}
+		if (count == 0) {
+			return;
+		}
+		final float totalWidth = (count * size) + ((count - 1) * gap);
+		final float startX = this.cx[inv] - (totalWidth / 2f);
+		final float border = Math.max(1.5f, size * 0.06f);
+		final CSimulation game = this.ui.war3MapViewer.simulation;
+		this.buffVisibleGroups.clear();
+		int index = 0;
+		for (final CAbility ability : hero.getAbilities()) {
+			if (!(ability instanceof CBuff)) {
+				continue;
+			}
+			final CBuff buff = (CBuff) ability;
+			if (!buff.isIconShowing() || buff.isTimedLifeBar()) {
+				continue;
+			}
+			final String group = buff.getVisibilityGroup();
+			if ((group != null) && this.buffVisibleGroups.contains(group)) {
+				continue;
+			}
+			final BuffUI buffUI = this.ui.war3MapViewer.getAbilityDataUI().getBuffUI(buff.getAlias());
+			final IconUI iconUI = buffUI == null ? null : buffUI.getOnIconUI();
+			final Texture icon = iconUI == null ? null : iconUI.getIcon();
+			if (icon == null) {
+				continue;
+			}
+			if (group != null) {
+				this.buffVisibleGroups.add(group);
+			}
+			final float x = startX + (index * step);
+			if (this.shownBuffCount < MAX_SHOWN_BUFFS) {
+				this.buffX[this.shownBuffCount] = x;
+				this.buffY[this.shownBuffCount] = y;
+				this.buffRefs[this.shownBuffCount] = buff;
+				this.shownBuffCount++;
+			}
+			if (buff.isPositive()) {
+				batch.setColor(0.32f, 0.85f, 0.45f, 0.9f);
+			}
+			else {
+				batch.setColor(0.9f, 0.28f, 0.25f, 0.9f);
+			}
+			rect(batch, x - border, y - border, size + (2 * border), size + (2 * border));
+			batch.setColor(1, 1, 1, 1);
+			batch.draw(icon, x, y, size, size);
+			final float rem = buff.getDurationRemaining(game, hero);
+			final float max = buff.getDurationMax();
+			if ((rem > 0) && (max > 0)) {
+				final float elapsed = Math.max(0f, Math.min(1f, 1f - (rem / max)));
+				batch.setColor(0, 0, 0, 0.55f);
+				rect(batch, x, y + (size * (1f - elapsed)), size, size * elapsed);
+				queueText(formatCooldown(rem), x + (size / 2), y + (size / 2), size * 0.36f, 1, 1, 1, 1);
+			}
+			else if (buff.isLeveled() && (buff.getLevel() > 1)) {
+				queueText(Integer.toString(buff.getLevel()), x + (size / 2), y + (size / 2), size * 0.34f, 1, 0.92f,
+						0.6f, 1);
+			}
+			index++;
+			if (index >= count) {
+				break;
+			}
+		}
+	}
+
+	/** Shows ability, item, or status tooltip info on press/long-press unless the player swipes away. */
+	private void drawInfoTooltip(final SpriteBatch batch, final CUnit driven) {
+		final long now = System.nanoTime();
+		String title = null;
+		String body = null;
+		if ((this.buttonPointer != Integer.MIN_VALUE) && (this.buttonKind == Kind.BUFF)
+				&& !this.infoSuppressed && (this.buttonIndex >= 0) && (this.buttonIndex < this.shownBuffCount)) {
+			final CBuff buff = this.buffRefs[this.buttonIndex];
+			if ((buff != null) && (driven != null)) {
+				final BuffUI buffUI = this.ui.war3MapViewer.getAbilityDataUI().getBuffUI(buff.getAlias());
+				final IconUI iconUI = buffUI == null ? null : buffUI.getOnIconUI();
+				if (iconUI != null) {
+					title = plain(iconUI.getToolTip());
+					body = plain(iconUI.getUberTip());
+					final float rem = buff.getDurationRemaining(this.ui.war3MapViewer.simulation, driven);
+					if (rem > 0) {
+						final String remText = "Duration left: " + formatCooldown(rem) + "s";
+						body = body.isEmpty() ? remText : (remText + "\n" + body);
+					}
+				}
+			}
+		}
+		else if ((this.buttonPointer != Integer.MIN_VALUE) && !this.carrying && !this.infoSuppressed
+				&& ((now - this.buttonDownAt) >= INFO_HOLD_NANOS) && (aimOffset() == null)) {
+			if (this.buttonKind == Kind.SKILL) {
+				final CommandCardIcon btn = this.moba.skillButton(this.moba.localHero(), this.buttonIndex);
+				if (btn != null) {
+					title = plain(btn.getToolTip());
+					body = plain(btn.getUberTip());
+				}
+			}
+			else if (this.buttonKind == Kind.PASSIVE) {
+				final CUnit hero = this.moba.localHero();
+				final War3ID skillId = this.moba.skillAt(hero, this.buttonIndex);
+				if (skillId != null) {
+					final AbilityUI abilityUI = this.ui.war3MapViewer.getAbilityDataUI().getUI(skillId);
+					if (abilityUI != null) {
+						final int lvl = this.moba.skillLevel(hero, this.buttonIndex);
+						IconUI iconUI = lvl > 0 ? abilityUI.getOnIconUI(lvl - 1) : abilityUI.getLearnIconUI();
+						if (iconUI == null) {
+							iconUI = abilityUI.getLearnIconUI();
+						}
+						if (iconUI != null) {
+							title = plain(iconUI.getToolTip());
+							body = plain(iconUI.getUberTip());
+						}
+					}
+				}
+			}
+			else if (this.buttonKind == Kind.EXTRA) {
+				final CommandCardIcon btn = (this.buttonIndex >= 0) && (this.buttonIndex < EXTRAS)
+						? this.extraButtons[this.buttonIndex]
+						: null;
+				if (btn != null) {
+					title = plain(btn.getToolTip());
+					body = plain(btn.getUberTip());
+				}
+			}
+			else if (this.buttonKind == Kind.UNIT_SKILL) {
+				final CommandCardIcon btn = (this.buttonIndex >= 0) && (this.buttonIndex < SKILLS)
+						? this.unitButtons[this.buttonIndex]
+						: null;
+				if (btn != null) {
+					title = plain(btn.getToolTip());
+					body = plain(btn.getUberTip());
+				}
+			}
+			else if (this.buttonKind == Kind.ITEM) {
+				final CItem item = heldItem(driven, this.buttonIndex);
+				if (item != null) {
+					final ItemUI itemUI = this.ui.war3MapViewer.getAbilityDataUI().getItemUI(item.getTypeId());
+					final IconUI iconUI = itemUI == null ? null : itemUI.getIconUI();
+					if (iconUI != null) {
+						title = plain(iconUI.getToolTip());
+						body = plain(iconUI.getUberTip());
+					}
+				}
+			}
+			if ((title != null) && !title.isEmpty()) {
+				this.infoHeldShown = true;
+			}
+		}
+		if ((title == null) || title.isEmpty()) {
+			return;
+		}
+		final float maxBoxW = Math.min(this.unit * 0.45f, this.layoutWidth * 0.44f);
+		final float minBoxW = this.unit * 0.2f;
+		final float pad = this.unit * 0.014f;
+		final float titleH = this.unit * 0.022f;
+		final float bodyH = this.unit * 0.017f;
+		final float maxTextW = maxBoxW - (2 * pad);
+		final String safeBody = body == null ? "" : body.trim();
+		float contentW = this.unit * 0.14f;
+		float bodyHeight = 0f;
+		if (this.font != null) {
+			this.font.getData().setScale(titleH / this.fontCapHeight);
+			this.textColor.set(1f, 1f, 1f, 1f);
+			this.glyphs.setText(this.font, title, 0, title.length(), this.textColor, maxTextW,
+					com.badlogic.gdx.utils.Align.left, false, "...");
+			contentW = Math.max(contentW, this.glyphs.width);
+			if (!safeBody.isEmpty()) {
+				this.font.getData().setScale(bodyH / this.fontCapHeight);
+				this.glyphs.setText(this.font, safeBody, this.textColor, maxTextW,
+						com.badlogic.gdx.utils.Align.left, true);
+				contentW = Math.max(contentW, this.glyphs.width);
+				bodyHeight = this.glyphs.height;
+			}
+		}
+		final float boxW = Math.min(maxBoxW, Math.max(minBoxW, contentW + (2 * pad)));
+		final float titleGap = safeBody.isEmpty() ? 0f : (titleH * 0.45f);
+		final float maxBoxH = this.unit * 0.22f;
+		final float boxH = Math.min(maxBoxH, Math.max(this.unit * 0.052f, (2 * pad) + titleH + titleGap + bodyHeight));
+		final float boxX = Math.max(this.unit * 0.04f,
+				Math.min(this.layoutWidth - boxW - (this.unit * 0.04f), (this.layoutWidth - boxW) / 2f));
+		final float boxY = this.unit * 0.27f;
+		batch.setColor(0.05f, 0.07f, 0.1f, 0.92f);
+		rect(batch, boxX, boxY, boxW, boxH);
+		final float border = Math.max(1.5f, this.unit * 0.003f);
+		batch.setColor(0.85f, 0.72f, 0.42f, 0.9f);
+		rect(batch, boxX, boxY + boxH - border, boxW, border);
+		rect(batch, boxX, boxY, boxW, border);
+		rect(batch, boxX, boxY, border, boxH);
+		rect(batch, boxX + boxW - border, boxY, border, boxH);
+		final float textX = boxX + pad;
+		final float textW = boxW - (2 * pad);
+		final float titleY = (boxY + boxH) - pad - (titleH / 2f);
+		textClipped(batch, title, textX, titleY, titleH, textW, 1f, 0.88f, 0.52f, 1f);
+		if (!safeBody.isEmpty()) {
+			textWrapped(batch, safeBody, textX, titleY - (titleH * 0.75f), textW, bodyH, 0.92f, 0.94f, 0.96f, 1f,
+					boxY + pad);
 		}
 	}
 
@@ -2658,7 +3358,32 @@ final class MeleeUIMobile {
 		}
 		batch.setColor(1f, 0.85f, 0.55f, 0.9f);
 		circle(batch, this.ring, this.cx[c], this.cy[c], r);
+		if (slot >= 0) {
+			queueCooldownText(this.moba.itemButton(slot), this.cx[c], this.cy[c], r * 0.72f);
+		}
 		drawCharges(batch, item, this.cx[c] + (r * 0.55f), this.cy[c] - (r * 0.55f), r * 0.32f);
+	}
+
+	private void queueCooldownText(final CommandCardIcon button, final float x, final float y, final float capHeight) {
+		if (button == null) {
+			return;
+		}
+		final float remaining = button.getCooldownRemainingSeconds();
+		if (remaining <= 0f) {
+			return;
+		}
+		queueText(formatCooldown(remaining), x, y, capHeight, 1f, 0.96f, 0.82f, 1f);
+	}
+
+	private static String formatCooldown(final float seconds) {
+		if (seconds >= 10f) {
+			return Integer.toString((int) Math.ceil(seconds));
+		}
+		final int tenths = Math.max(1, (int) Math.ceil(seconds * 10f));
+		if (tenths >= 100) {
+			return "10";
+		}
+		return (tenths / 10) + "." + (tenths % 10);
 	}
 
 	/** The item in a slot of the unit's inventory, or null. */
@@ -2996,10 +3721,13 @@ final class MeleeUIMobile {
 		}
 	}
 
-	/** Where a dragged skill or item will land, drawn on the ground as the skill's own shape. */
+	/** Where a dragged skill or item will land, drawn on the ground as the skill's own shape, plus a mini joystick. */
 	private void drawAim(final SpriteBatch batch) {
 		if (!isAimKind(this.buttonKind) || (this.buttonPointer == Integer.MIN_VALUE) || this.carrying) {
 			return;
+		}
+		if (this.buttonKind != Kind.ITEM) {
+			drawSkillJoystick(batch);
 		}
 		final float[] aim = aimOffset();
 		if (aim != null) {
@@ -3041,9 +3769,10 @@ final class MeleeUIMobile {
 		case POINT:
 		case AREA:
 		case LINE: {
-			if (shape.range > 0) {
+			final float displayRange = Math.min(shape.range, MAX_DRAG_AIM_RANGE);
+			if (displayRange > 0) {
 				batch.setColor(0.6f, 0.9f, 1f, 0.45f);
-				groundRing(batch, caster.getX(), caster.getY(), shape.range, thin);
+				groundRing(batch, caster.getX(), caster.getY(), displayRange, thin);
 			}
 			if (!this.aimWorldValid) {
 				break;
@@ -3263,6 +3992,27 @@ final class MeleeUIMobile {
 
 	// ---------------------------------------------------------------------------------------------- aiming
 
+	/** Mini joystick halo around a held skill/item button while aiming. */
+	private void drawSkillJoystick(final SpriteBatch batch) {
+		final float r = radius(Control.SKILL1) * 1.45f;
+		final float cx = this.buttonDownX;
+		final float cy = this.buttonDownY;
+		float dx = this.buttonX - cx;
+		float dy = this.buttonY - cy;
+		final float len = (float) Math.sqrt((dx * dx) + (dy * dy));
+		if (len > r) {
+			dx *= r / len;
+			dy *= r / len;
+		}
+		final boolean cancel = overCancel();
+		batch.setColor(0f, 0f, 0f, 0.32f);
+		circle(batch, this.disc, cx, cy, r);
+		batch.setColor(cancel ? 0.95f : 0.6f, cancel ? 0.3f : 0.9f, cancel ? 0.25f : 1f, 0.78f);
+		circle(batch, this.ring, cx, cy, r);
+		batch.setColor(cancel ? 1f : 0.85f, cancel ? 0.45f : 0.96f, cancel ? 0.4f : 1f, 0.92f);
+		circle(batch, this.disc, cx + dx, cy + dy, radius(Control.SKILL1) * 0.42f);
+	}
+
 	/** Reads the held skill's (or item's) shape on the ground from its ability. */
 	private void describeAim(final Kind kind, final int index) {
 		this.aimAbility = null;
@@ -3280,6 +4030,9 @@ final class MeleeUIMobile {
 			break;
 		case UNIT_SKILL:
 			button = this.unitButtons[index];
+			break;
+		case ITEM:
+			button = this.moba.itemButton(index);
 			break;
 		default:
 			break;
@@ -3305,13 +4058,23 @@ final class MeleeUIMobile {
 
 	/** The drag of a held button as a direction on the screen and how far along its reach (0 to 1); false for a tap. */
 	private boolean aimDrag(final float[] out) {
-		final float dx = this.buttonX - this.buttonDownX;
-		final float dy = this.buttonY - this.buttonDownY;
+		final float originX = this.buttonKind == Kind.ATTACK ? this.touchDownX : this.buttonDownX;
+		final float originY = this.buttonKind == Kind.ATTACK ? this.touchDownY : this.buttonDownY;
+		final float dx = this.buttonX - originX;
+		final float dy = this.buttonY - originY;
 		final float length = (float) Math.sqrt((dx * dx) + (dy * dy));
 		final float buttonRadius = radius(Control.SKILL1);
-		final float deadZone = buttonRadius * 0.8f;
+		final float deadZone = this.buttonKind == Kind.ATTACK ? buttonRadius * 0.72f : buttonRadius * 0.8f;
 		if (length < deadZone) {
 			return false;
+		}
+		if (this.buttonKind != Kind.ATTACK) {
+			final float sdx = this.buttonX - this.touchDownX;
+			final float sdy = this.buttonY - this.touchDownY;
+			final float slideMin = buttonRadius * 0.35f;
+			if (((sdx * sdx) + (sdy * sdy)) < (slideMin * slideMin)) {
+				return false;
+			}
 		}
 		final float maxDrag = buttonRadius * 3.5f;
 		out[0] = dx / length;
@@ -3336,8 +4099,15 @@ final class MeleeUIMobile {
 		if (!screenDirectionOnGround(this.dragHeap[0], this.dragHeap[1], this.aimDir)) {
 			return;
 		}
-		final float reach = this.aimShape.range > 0 ? this.aimShape.range : 600;
-		final float distance = this.aimShape.shape == MobileAimShape.Shape.LINE ? reach : this.dragHeap[2] * reach;
+		final float rawReach = this.aimShape.range > 0 ? this.aimShape.range : 600;
+		final float reach = Math.min(rawReach, MAX_DRAG_AIM_RANGE);
+		float distance = this.aimShape.shape == MobileAimShape.Shape.LINE ? reach : this.dragHeap[2] * reach;
+		if (this.aimAbility instanceof CAbilityBlink) {
+			final float minBlink = ((CAbilityBlink) this.aimAbility).getMinimumRange();
+			if ((minBlink > 0f) && (reach > (minBlink + 16f))) {
+				distance = Math.max(distance, minBlink + 16f);
+			}
+		}
 		this.aimWorld[0] = caster.getX() + (this.aimDir[0] * distance);
 		this.aimWorld[1] = caster.getY() + (this.aimDir[1] * distance);
 		this.aimWorldValid = true;
@@ -3372,15 +4142,16 @@ final class MeleeUIMobile {
 		final float ahead = WALK_REACH * this.unit;
 		final float middleX = this.layoutWidth / 2f;
 		final float middleY = this.layoutHeight / 2f;
-		this.ui.screenToWorld(Math.round(middleX), Math.round(middleY), this.worldHeap);
-		final float fromX = this.worldHeap[0];
-		final float fromY = this.worldHeap[1];
-		this.ui.screenToWorld(Math.round(middleX + (screenDirX * ahead)), Math.round(middleY - (screenDirY * ahead)),
-				this.worldHeap);
-		final float dx = this.worldHeap[0] - fromX;
-		final float dy = this.worldHeap[1] - fromY;
+		final float planeZ = this.ui.getCameraManager().target.z;
+		if (!screenPointOnPlane(middleX, middleY, planeZ, this.planeFrom)
+				|| !screenPointOnPlane(middleX + (screenDirX * ahead), middleY + (screenDirY * ahead), planeZ,
+						this.planeTo)) {
+			return false;
+		}
+		final float dx = this.planeTo[0] - this.planeFrom[0];
+		final float dy = this.planeTo[1] - this.planeFrom[1];
 		final float length = (float) Math.sqrt((dx * dx) + (dy * dy));
-		if (length < 1) {
+		if (length < 1e-3f) {
 			return false;
 		}
 		out[0] = dx / length;
@@ -3390,6 +4161,9 @@ final class MeleeUIMobile {
 
 	/** Gives the waiting skill a point (or the unit standing there) in the world, as a tap there would. */
 	private void castAtWorld(final float x, final float y) {
+		if (this.moba.castAtWorldPoint(x, y)) {
+			return;
+		}
 		this.worldHeap[0] = x;
 		this.worldHeap[1] = y;
 		this.worldHeap[2] = this.ui.war3MapViewer.terrain.getGroundHeight(x, y);

@@ -173,7 +173,7 @@ final class MeleeUICommands {
 						this.ui.rootFrame, false, null);
 				final TextureFrame numberOverlayFrame = new TextureFrame(
 						"SmashCommandButton_" + commandButtonIndex + "_NumberOverlay", this.ui.rootFrame, true, null);
-				final SpriteFrame cooldownFrame = (SpriteFrame) this.ui.rootFrame.createFrameByType("SPRITE",
+				final SpriteFrame cooldownFrame = (SpriteFrame) this.ui.rootFrame.createOwnedFrameByType("SPRITE",
 						"SmashInventoryButton_" + commandButtonIndex + "_Cooldown", this.ui.rootFrame, "", 0);
 				commandCardIcon.addSetPoint(new SetPoint(FramePoint.TOPLEFT, this.ui.inventoryBarFrame,
 						FramePoint.TOPLEFT, GameUI.convertX(this.ui.uiViewport, 0.0037f + (0.04f * i)),
@@ -257,9 +257,9 @@ final class MeleeUICommands {
 				activeHighlightFrame.setFilterMode(FilterMode.ADDALPHA);
 				final TextureFrame numberOverlayFrame = new TextureFrame(
 						"SmashCommandButton_" + commandButtonIndex + "_NumberOverlay", this.ui.rootFrame, true, null);
-				final SpriteFrame cooldownFrame = (SpriteFrame) this.ui.rootFrame.createFrameByType("SPRITE",
+				final SpriteFrame cooldownFrame = (SpriteFrame) this.ui.rootFrame.createOwnedFrameByType("SPRITE",
 						"SmashCommandButton_" + commandButtonIndex + "_Cooldown", this.ui.rootFrame, "", 0);
-				final SpriteFrame autocastFrame = (SpriteFrame) this.ui.rootFrame.createFrameByType("SPRITE",
+				final SpriteFrame autocastFrame = (SpriteFrame) this.ui.rootFrame.createOwnedFrameByType("SPRITE",
 						"SmashCommandButton_" + commandButtonIndex + "_Autocast", this.ui.rootFrame, "", 0);
 				commandCardIcon.addAnchor(new AnchorDefinition(FramePoint.BOTTOMLEFT,
 						GameUI.convertX(this.ui.uiViewport,
@@ -312,7 +312,7 @@ final class MeleeUICommands {
 				hotkeyStringFrame.setFontShadowOffsetY(GameUI.convertY(this.ui.uiViewport, -0.0006f));
 				commandCardIcon.setHotkeyFrame(hotkeyStringFrame);
 				if (this.ui.rootFrame.hasSkinField("CommandButtonEffect")) {
-					final SpriteFrame effectFrame = (SpriteFrame) this.ui.rootFrame.createFrameByType("SPRITE",
+					final SpriteFrame effectFrame = (SpriteFrame) this.ui.rootFrame.createOwnedFrameByType("SPRITE",
 							"SmashCommandButton_" + commandButtonIndex + "_Effect", this.ui.rootFrame, "", 0);
 					effectFrame.addSetPoint(new SetPoint(FramePoint.CENTER, commandCardIcon, FramePoint.CENTER, 0, 0));
 					this.ui.rootFrame.setSpriteFrameModel(effectFrame,

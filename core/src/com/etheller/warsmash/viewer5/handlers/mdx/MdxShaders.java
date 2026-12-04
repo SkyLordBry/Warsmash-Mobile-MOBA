@@ -5,13 +5,9 @@ import com.etheller.warsmash.viewer5.Shaders;
 public class MdxShaders {
 	/** The ground softens its fog of war this way; a model drawn as part of it has to fade with it. */
 	private static final String GROUND_FOG = "    float groundFog(vec2 uv) {\r\n" + //
-			"      vec2 t = u_fogTexel;\r\n" + //
-			"      float m = texture2D(u_groundFogOfWarMap, uv).r * 0.25;\r\n" + //
-			"      m += (texture2D(u_groundFogOfWarMap, uv + vec2(t.x, 0.0)).r + texture2D(u_groundFogOfWarMap, uv - vec2(t.x, 0.0)).r\r\n" + //
-			"          + texture2D(u_groundFogOfWarMap, uv + vec2(0.0, t.y)).r + texture2D(u_groundFogOfWarMap, uv - vec2(0.0, t.y)).r) * 0.125;\r\n" + //
-			"      m += (texture2D(u_groundFogOfWarMap, uv + t).r + texture2D(u_groundFogOfWarMap, uv - t).r\r\n" + //
-			"          + texture2D(u_groundFogOfWarMap, uv + vec2(t.x, -t.y)).r + texture2D(u_groundFogOfWarMap, uv + vec2(-t.x, t.y)).r) * 0.0625;\r\n" + //
-			"      return m;\r\n" + //
+			"      vec2 t = u_fogTexel * 0.65;\r\n" + //
+			"      return (texture2D(u_groundFogOfWarMap, uv + t).r + texture2D(u_groundFogOfWarMap, uv - t).r\r\n" + //
+			"          + texture2D(u_groundFogOfWarMap, uv + vec2(t.x, -t.y)).r + texture2D(u_groundFogOfWarMap, uv + vec2(-t.x, t.y)).r) * 0.25;\r\n" + //
 			"    }\r\n";
 
 	public static final String vsHd = "#version 120\r\n" + Shaders.boneTexture + "\r\n" + //
