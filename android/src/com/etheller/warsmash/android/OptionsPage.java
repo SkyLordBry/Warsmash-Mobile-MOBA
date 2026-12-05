@@ -606,7 +606,7 @@ final class OptionsPage extends LauncherViews {
 	}
 
 	/** The phone's part is read off the main thread, the catalog adds the game's part, then the copy is made. */
-	private void makeReport() {
+	void makeReport() {
 		if (this.makingReport) {
 			return;
 		}

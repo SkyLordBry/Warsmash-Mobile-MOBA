@@ -94,6 +94,7 @@ final class ExitLogs {
 			logged = true;
 			final String summary = describe(exit);
 			preferences.edit().putString(KEY_SUMMARY, summary).apply();
+			CrashLogs.markExitRecoveryPending(context, summary);
 			if (CrashLogs.enabled(context)) {
 				write(context, exit, summary);
 				logInSessions(exit, summary);

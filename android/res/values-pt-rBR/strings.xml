@@ -144,6 +144,10 @@
     <string name="data_folder_incomplete_detail">%1$s. Você pode continuar, mas os mapas talvez não iniciem; prepare os dados novamente com todas as opções ou importe o ZIP completo.</string>
     <string name="data_folder_old_version_detail">%1$s. A versão 1.30 e anteriores guardam os arquivos do jogo em arquivos MPQ, que o jogo não lê. Use a 1.31 ou mais recente, ou o Reforged.</string>
     <string name="data_folder_import">Importar ZIP</string>
+    <string name="data_folder_export_logs">Exportar logs</string>
+    <string name="data_folder_crash_title">O aplicativo fechou inesperadamente</string>
+    <string name="data_folder_crash_line">A inicialização anterior foi encerrada inesperadamente.\n\nVocê pode exportar ou compartilhar os logs de erro abaixo, ou escolher outra pasta de dados do jogo.</string>
+    <string name="data_folder_crash_detail">A inicialização anterior foi encerrada inesperadamente:\n%1$s\n\nVocê pode exportar ou compartilhar os logs de erro abaixo, ou escolher outra pasta de dados do jogo.</string>
     <string name="data_folder_import_cancel">Cancelar</string>
     <string name="data_folder_importing">Importando os dados do jogo…</string>
     <string name="data_folder_importing_open">Lendo o pacote</string>

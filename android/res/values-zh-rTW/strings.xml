@@ -144,6 +144,10 @@
     <string name="data_folder_incomplete_detail">%1$s。你可以繼續，但地圖可能無法啟動；請以所有選項重新製作資料，或匯入完整的 ZIP。</string>
     <string name="data_folder_old_version_detail">%1$s。1.30 及更早版本把遊戲檔案存放在 MPQ 封存檔中，遊戲無法讀取。請使用 1.31 或更新版本，或 Reforged。</string>
     <string name="data_folder_import">匯入 ZIP</string>
+    <string name="data_folder_export_logs">匯出記錄</string>
+    <string name="data_folder_crash_title">應用程式意外關閉</string>
+    <string name="data_folder_crash_line">上次啟動意外關閉。\n\n您可以在下方匯出或分享錯誤記錄，或重新選擇遊戲資料資料夾。</string>
+    <string name="data_folder_crash_detail">上次啟動意外關閉：\n%1$s\n\n您可以在下方匯出或分享錯誤記錄，或重新選擇遊戲資料資料夾。</string>
     <string name="data_folder_import_cancel">取消</string>
     <string name="data_folder_importing">正在匯入遊戲資料…</string>
     <string name="data_folder_importing_open">正在讀取套件</string>

@@ -144,6 +144,10 @@
     <string name="data_folder_incomplete_detail">%1$s. Vous pouvez continuer, mais les cartes risquent de ne pas démarrer ; préparez à nouveau les données avec toutes les options ou importez le ZIP complet.</string>
     <string name="data_folder_old_version_detail">%1$s. La version 1.30 et antérieures gardent les fichiers du jeu dans des archives MPQ, que le jeu ne lit pas. Utilisez la version 1.31 ou plus récente, ou Reforged.</string>
     <string name="data_folder_import">Importer un ZIP</string>
+    <string name="data_folder_export_logs">Exporter les journaux</string>
+    <string name="data_folder_crash_title">L’application s’est fermée de façon inattendue</string>
+    <string name="data_folder_crash_line">Le lancement précédent s’est fermé de façon inattendue.\n\nVous pouvez exporter ou partager les journaux d’erreurs ci-dessous, ou choisir un autre dossier de données.</string>
+    <string name="data_folder_crash_detail">Le lancement précédent s’est fermé de façon inattendue :\n%1$s\n\nVous pouvez exporter ou partager les journaux d’erreurs ci-dessous, ou choisir un autre dossier de données.</string>
     <string name="data_folder_import_cancel">Annuler</string>
     <string name="data_folder_importing">Importation des données du jeu…</string>
     <string name="data_folder_importing_open">Lecture du paquet</string>

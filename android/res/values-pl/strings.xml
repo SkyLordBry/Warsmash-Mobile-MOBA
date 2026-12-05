@@ -144,6 +144,10 @@
     <string name="data_folder_incomplete_detail">%1$s. Możesz kontynuować, ale mapy mogą się nie uruchomić; przygotuj dane ponownie ze wszystkimi opcjami lub zaimportuj pełny ZIP.</string>
     <string name="data_folder_old_version_detail">%1$s. Wersja 1.30 i starsze trzymają pliki gry w archiwach MPQ, których gra nie odczytuje. Użyj wersji 1.31 lub nowszej albo Reforged.</string>
     <string name="data_folder_import">Importuj ZIP</string>
+    <string name="data_folder_export_logs">Eksportuj logi</string>
+    <string name="data_folder_crash_title">Aplikacja zamknęła się nieoczekiwanie</string>
+    <string name="data_folder_crash_line">Poprzednie uruchomienie zostało nieoczekiwanie przerwane.\n\nPoniżej możesz wyeksportować lub udostępnić logi błędów albo wybrać inny folder danych gry.</string>
+    <string name="data_folder_crash_detail">Poprzednie uruchomienie zostało nieoczekiwanie przerwane:\n%1$s\n\nPoniżej możesz wyeksportować lub udostępnić logi błędów albo wybrać inny folder danych gry.</string>
     <string name="data_folder_import_cancel">Anuluj</string>
     <string name="data_folder_importing">Importowanie danych gry…</string>
     <string name="data_folder_importing_open">Odczytywanie pakietu</string>

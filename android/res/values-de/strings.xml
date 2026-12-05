@@ -144,6 +144,10 @@
     <string name="data_folder_incomplete_detail">%1$s. Du kannst fortfahren, aber die Karten starten eventuell nicht; bereite die Daten mit allen Optionen erneut vor oder importiere die vollständige ZIP-Datei.</string>
     <string name="data_folder_old_version_detail">%1$s. Version 1.30 und älter speichern die Spieldateien in MPQ-Archiven, die das Spiel nicht liest. Verwende 1.31 oder neuer, oder Reforged.</string>
     <string name="data_folder_import">ZIP importieren</string>
+    <string name="data_folder_export_logs">Logs exportieren</string>
+    <string name="data_folder_crash_title">Die App wurde unerwartet geschlossen</string>
+    <string name="data_folder_crash_line">Der vorherige Start wurde unerwartet beendet.\n\nUnten können Fehlerprotokolle exportiert oder geteilt werden, oder wählen Sie einen anderen Spieldatenordner.</string>
+    <string name="data_folder_crash_detail">Der vorherige Start wurde unerwartet beendet:\n%1$s\n\nUnten können Fehlerprotokolle exportiert oder geteilt werden, oder wählen Sie einen anderen Spieldatenordner.</string>
     <string name="data_folder_import_cancel">Abbrechen</string>
     <string name="data_folder_importing">Spieldaten werden importiert…</string>
     <string name="data_folder_importing_open">Paket wird gelesen</string>

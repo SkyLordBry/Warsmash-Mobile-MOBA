@@ -144,6 +144,10 @@
     <string name="data_folder_incomplete_detail">%1$s. Можно продолжить, но карты могут не запуститься; подготовьте данные заново со всеми параметрами или импортируйте полный ZIP.</string>
     <string name="data_folder_old_version_detail">%1$s. В версии 1.30 и старше файлы игры хранятся в архивах MPQ, которые игра не читает. Используйте 1.31 или новее, либо Reforged.</string>
     <string name="data_folder_import">Импорт ZIP</string>
+    <string name="data_folder_export_logs">Экспорт логов</string>
+    <string name="data_folder_crash_title">Приложение неожиданно закрылось</string>
+    <string name="data_folder_crash_line">Предыдущий запуск завершился неожиданно.\n\nВы можете экспортировать или отправить журналы ошибок ниже, либо выбрать другую папку с данными игры.</string>
+    <string name="data_folder_crash_detail">Предыдущий запуск завершился неожиданно:\n%1$s\n\nВы можете экспортировать или отправить журналы ошибок ниже, либо выбрать другую папку с данными игры.</string>
     <string name="data_folder_import_cancel">Отмена</string>
     <string name="data_folder_importing">Импорт данных игры…</string>
     <string name="data_folder_importing_open">Чтение пакета</string>

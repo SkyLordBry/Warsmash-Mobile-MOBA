@@ -10,23 +10,28 @@ import java.time.ZoneId;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
+import java.util.Locale;
 
 import android.content.ClipData;
 import android.content.ContentResolver;
 import android.content.ContentValues;
 import android.content.Context;
 import android.content.Intent;
+import android.content.SharedPreferences;
 import android.content.pm.ApplicationInfo;
 import android.database.Cursor;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Environment;
+import android.os.Handler;
+import android.os.Looper;
 import android.provider.MediaStore;
 import android.util.Log;
 
 import com.etheller.warsmash.BuildInfo;
 import com.etheller.warsmash.datasources.GraphicsSettings;
 import com.etheller.warsmash.launcher.CrashReport;
+import com.etheller.warsmash.launcher.LauncherKeys;
 import com.etheller.warsmash.launcher.LauncherOptions;
 import com.etheller.warsmash.launcher.ProblemReport;
 
@@ -40,7 +45,14 @@ final class CrashLogs {
 	/** The folder under Download the reports are copied to. */
 	static final String FOLDER = "Warsmash";
 	private static final String SHARED_FOLDER = "crash-logs";
+	private static final String KEY_STARTUP_INCOMPLETE = "startupIncomplete";
+	private static final String KEY_LAST_PROCESS_CRASH = "lastProcessCrash";
+	private static final String KEY_PENDING_EXIT_REPORT = "pendingExitReport";
 	private static final long LOGCAT_MILLIS = 5000;
+
+	interface ReportCallback {
+		void done(ProblemReport.Result result, String publishedPath);
+	}
 	/** In a debuggable build, this file in the app's files folder makes the next game crash after a few seconds. */
 	private static final String CRASH_TEST_FILE = "crash-test";
 	private static final long CRASH_TEST_MILLIS = 8000;
@@ -115,11 +127,32 @@ final class CrashLogs {
 		return files;
 	}
 
-	/** Writes the report of a crash; never throws, as the program is already going down. */
+	/** Writes the report of a game crash; never throws, as the program is already going down. */
 	static void write(final AndroidLauncher game, final Thread thread, final Throwable error) {
+		writeCrash(game, game, thread, error);
+	}
+
+	/** Writes an uncaught exception from any process thread and records a startup recovery note. */
+	static void recordUncaughtProcessCrash(final Context context, final Thread thread, final Throwable error) {
+		if (context == null) {
+			return;
+		}
+		try {
+			final String detail = describeError(error);
+			context.getSharedPreferences(LauncherKeys.PREFERENCES, Context.MODE_PRIVATE).edit()
+					.putString(KEY_LAST_PROCESS_CRASH, detail)
+					.commit();
+		}
+		catch (final Throwable ignored) {
+		}
+		writeCrash(context, null, thread, error);
+	}
+
+	private static void writeCrash(final Context context, final AndroidLauncher game, final Thread thread,
+			final Throwable error) {
 		reserve = null;
 		try {
-			if (!enabled(game)) {
+			if (!enabled(context)) {
 				return;
 			}
 			final CrashReport.Details details = new CrashReport.Details();
@@ -140,15 +173,120 @@ final class CrashLogs {
 			details.androidVersion = Build.VERSION.RELEASE + " (API " + Build.VERSION.SDK_INT + ")";
 			details.log = ownLog();
 			details.renderer = CrashReport.rendererFrom(details.log);
-			details.graphics = graphics(game);
-			details.map = map(game);
-			details.memory = memoryAtCrash(game);
+			details.graphics = graphics(context);
+			details.map = game == null ? null : map(game);
+			details.memory = memoryAtCrash(context);
 			final String name = CrashReport.fileName(details.time, ZoneId.systemDefault());
-			store(game, name, CrashReport.text(details, ZoneId.systemDefault()).getBytes(StandardCharsets.UTF_8));
+			store(context, name, CrashReport.text(details, ZoneId.systemDefault()).getBytes(StandardCharsets.UTF_8));
 		}
 		catch (final Throwable e) {
 			Log.e(TAG, "Unable to write the crash log", e);
 		}
+	}
+
+	private static String describeError(final Throwable error) {
+		if (error == null) {
+			return "Unexpected error";
+		}
+		final String type = error.getClass().getSimpleName();
+		final String message = error.getMessage();
+		return (message == null || message.trim().isEmpty()) ? type : (type + ": " + message.trim());
+	}
+
+	/** Marks whether the launcher is in the middle of opening with the chosen game data folder. */
+	static void setStartupIncomplete(final Context context, final boolean incomplete) {
+		if (context == null) {
+			return;
+		}
+		final SharedPreferences.Editor edit = context.getSharedPreferences(LauncherKeys.PREFERENCES, Context.MODE_PRIVATE)
+				.edit().putBoolean(KEY_STARTUP_INCOMPLETE, incomplete);
+		if (incomplete) {
+			edit.commit();
+		}
+		else {
+			edit.apply();
+		}
+	}
+
+	/** Marks an OS-recorded abnormal exit so the next interactive screen can offer log export. */
+	static void markExitRecoveryPending(final Context context, final String summary) {
+		if ((context == null) || (summary == null)) {
+			return;
+		}
+		context.getSharedPreferences(LauncherKeys.PREFERENCES, Context.MODE_PRIVATE).edit()
+				.putString(KEY_PENDING_EXIT_REPORT, summary)
+				.apply();
+	}
+
+	/**
+	 * Checks and clears any crash from the previous launcher/import startup attempt so a crash loop is interrupted
+	 * and the setup screen can offer to export logs or pick a different folder.
+	 */
+	static String consumePendingStartupCrash(final Context context) {
+		if (context == null) {
+			return null;
+		}
+		final SharedPreferences prefs = context.getSharedPreferences(LauncherKeys.PREFERENCES, Context.MODE_PRIVATE);
+		final String explicit = prefs.getString(KEY_LAST_PROCESS_CRASH, null);
+		final boolean incomplete = prefs.getBoolean(KEY_STARTUP_INCOMPLETE, false);
+		final String pendingExit = prefs.getString(KEY_PENDING_EXIT_REPORT, null);
+		if ((explicit == null) && !incomplete && (pendingExit == null)) {
+			return null;
+		}
+		prefs.edit()
+				.remove(KEY_LAST_PROCESS_CRASH)
+				.putBoolean(KEY_STARTUP_INCOMPLETE, false)
+				.remove(KEY_PENDING_EXIT_REPORT)
+				.commit();
+		if (explicit != null) {
+			return explicit;
+		}
+		return pendingExit != null ? pendingExit : "Previous startup closed unexpectedly";
+	}
+
+	/** Checks and clears a pending abnormal OS exit summary once the launcher is ready to show dialogs. */
+	static String consumePendingExitReport(final Context context) {
+		if (context == null) {
+			return null;
+		}
+		final SharedPreferences prefs = context.getSharedPreferences(LauncherKeys.PREFERENCES, Context.MODE_PRIVATE);
+		final String pendingExit = prefs.getString(KEY_PENDING_EXIT_REPORT, null);
+		final String explicit = prefs.getString(KEY_LAST_PROCESS_CRASH, null);
+		if ((pendingExit == null) && (explicit == null)) {
+			return null;
+		}
+		prefs.edit().remove(KEY_PENDING_EXIT_REPORT).remove(KEY_LAST_PROCESS_CRASH).apply();
+		return explicit != null ? explicit : pendingExit;
+	}
+
+	/** Builds and publishes a problem-report zip from logs/device facts without needing the game catalog. */
+	static void buildBasicReport(final Context context, final ReportCallback callback) {
+		final Context app = context.getApplicationContext();
+		final Handler main = new Handler(Looper.getMainLooper());
+		new Thread(() -> {
+			ProblemReport.Result written = null;
+			String published = null;
+			try {
+				final ProblemReport.Request request = reportRequest(app);
+				written = ProblemReport.write(request, privateFolder(app), ZoneId.systemDefault());
+				try {
+					published = publish(app, written.file);
+				}
+				catch (final IOException | RuntimeException e) {
+					Log.e(TAG, "Unable to copy the report for the player", e);
+				}
+			}
+			catch (final IOException | RuntimeException e) {
+				Log.e(TAG, "Unable to create the bug report", e);
+			}
+			final ProblemReport.Result finalResult = written;
+			final String finalPublished = published;
+			main.post(() -> callback.done(finalResult, finalPublished));
+		}, "basic-problem-report").start();
+	}
+
+	static String formatMegabytes(final long bytes) {
+		return String.format(Locale.ROOT, "%.1f MB", bytes / (double) (1 << 20));
 	}
 
 	/** Keeps a log in the private folder and drops the oldest ones. */

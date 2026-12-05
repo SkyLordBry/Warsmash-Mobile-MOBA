@@ -272,9 +272,11 @@ public class LauncherActivity extends AndroidApplication {
 		}
 		this.cache = this.ini == null ? null : SkinCache.forConfiguration(this, this.ini, chosenSkin());
 		if ((this.cache == null) || !DataFolderCheck.hasGameData(this.ini.get("DataSources"))) {
+			CrashLogs.setStartupIncomplete(this, false);
 			openGameData();
 			return;
 		}
+		CrashLogs.setStartupIncomplete(this, true);
 		if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
 			getWindow().getAttributes().layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES;
 		}
@@ -417,7 +419,11 @@ public class LauncherActivity extends AndroidApplication {
 		this.returned = null;
 		this.returnedUnexpectedly = false;
 		if (unexpectedly) {
-			this.dialogs.showMessage(getString(R.string.game_closed_title), getString(R.string.game_closed_line));
+			CrashLogs.consumePendingExitReport(this);
+			this.dialogs.showQuestion(getString(R.string.game_closed_title), getString(R.string.game_closed_line),
+					new CharSequence[] { this.dialogs.glueLabel("OK", getString(R.string.options_report_ok)),
+						getString(R.string.options_report) },
+					new Runnable[] { null, this.optionsPage::makeReport }, null, 12, true);
 		}
 		else if ((result != null) && (result.loadFailure != null)) {
 			this.dialogs.showMessage(getString(R.string.game_cannot_load),
@@ -473,6 +479,7 @@ public class LauncherActivity extends AndroidApplication {
 
 	@Override
 	protected void onPause() {
+		CrashLogs.setStartupIncomplete(this, false);
 		this.resumed = false;
 		this.lanClock.removeCallbacks(this.lanTick);
 		if (currentActivity == this) {
@@ -697,6 +704,7 @@ public class LauncherActivity extends AndroidApplication {
 	}
 
 	void showAfterPrep() {
+		CrashLogs.setStartupIncomplete(this, false);
 		final int next = this.afterPrep;
 		this.afterPrep = PAGE_HOME;
 		this.prepPage.prepDone = 0;
@@ -704,6 +712,16 @@ public class LauncherActivity extends AndroidApplication {
 		showPage(next);
 		if (this.returnedUnexpectedly || (this.returned != null)) {
 			showReturnDialog();
+		}
+		else {
+			final String exitReport = CrashLogs.consumePendingExitReport(this);
+			if (exitReport != null) {
+				this.dialogs.showQuestion(getString(R.string.data_folder_crash_title),
+						getString(R.string.data_folder_crash_detail, exitReport),
+						new CharSequence[] { this.dialogs.glueLabel("OK", getString(R.string.options_report_ok)),
+							getString(R.string.options_report) },
+						new Runnable[] { null, this.optionsPage::makeReport }, null, 12, true);
+			}
 		}
 		showSessionLogNotice();
 	}
@@ -975,6 +993,7 @@ public class LauncherActivity extends AndroidApplication {
 			// A second tap before this window is gone would open the data folder window twice.
 			return;
 		}
+		CrashLogs.setStartupIncomplete(this, false);
 		final Intent intent = new Intent(this, DataFolderActivity.class);
 		intent.putExtra(DataFolderActivity.EXTRA_OPEN, true);
 		startActivity(intent);

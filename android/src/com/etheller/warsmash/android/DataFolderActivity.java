@@ -12,6 +12,9 @@ import java.util.List;
 
 import android.Manifest;
 import android.app.Activity;
+import android.app.AlertDialog;
+import android.content.ClipData;
+import android.content.ClipboardManager;
 import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
@@ -59,6 +62,7 @@ import com.etheller.warsmash.launcher.DataContentCheck;
 import com.etheller.warsmash.launcher.DataFolderCheck;
 import com.etheller.warsmash.launcher.DataPackage;
 import com.etheller.warsmash.launcher.LauncherSettingsMirror;
+import com.etheller.warsmash.launcher.ProblemReport;
 import com.etheller.warsmash.launcher.StorageTree;
 
 /**
@@ -240,7 +244,9 @@ public class DataFolderActivity extends Activity {
 	/** What the found data lacks of scripts and maps; empty for complete data. */
 	private List<DataContentCheck.Problem> contentProblems = Collections.emptyList();
 	private Button importButton;
+	private Button exportLogsButton;
 	private Button cancelButton;
+	private boolean exportingLogs;
 	private ProgressBar progressBar;
 	/** Why the last import stopped, shown until the next choice. */
 	private String importProblem;
@@ -263,6 +269,7 @@ public class DataFolderActivity extends Activity {
 	@Override
 	protected void onCreate(final Bundle savedInstanceState) {
 		super.onCreate(savedInstanceState);
+		ExitLogs.recordPreviousExit(this);
 		if (GlesSupport.refuse(this)) {
 			return;
 		}
@@ -311,7 +318,8 @@ public class DataFolderActivity extends Activity {
 		this.chosenFolder = this.dataFolder;
 		this.appHasData = DataFolderCheck.detect(appData) != DataFolderCheck.Kind.NONE;
 		final boolean open = getIntent().getBooleanExtra(EXTRA_OPEN, false);
-		if (!open && (importJob == null) && (this.dataFolder != null) && (saved != null)) {
+		final String pendingCrash = CrashLogs.consumePendingStartupCrash(this);
+		if ((pendingCrash == null) && !open && (importJob == null) && (this.dataFolder != null) && (saved != null)) {
 			this.kind = DataFolderCheck.detect(this.dataFolder);
 			if ((this.kind != DataFolderCheck.Kind.NONE) && start()) {
 				return;
@@ -319,6 +327,9 @@ public class DataFolderActivity extends Activity {
 		}
 		setContentView(buildLayout());
 		refresh();
+		if (pendingCrash != null) {
+			showStartupCrashDialog(pendingCrash);
+		}
 	}
 
 	/**
@@ -589,7 +600,84 @@ public class DataFolderActivity extends Activity {
 		});
 		this.importButton.setText(R.string.data_folder_import);
 		place(panel, this.importButton, x, board.bottomY, board.action, board.buttonH);
+		final float exportW = board.action * 0.78f;
+		this.exportLogsButton = button(board.buttonText, view -> exportLogs());
+		this.exportLogsButton.setText(R.string.data_folder_export_logs);
+		look(this.exportLogsButton, Look.NORMAL);
+		place(panel, this.exportLogsButton, x + ((w - exportW) / 2f), board.bottomY, exportW, board.buttonH);
 		return root;
+	}
+
+	private void exportLogs() {
+		if (this.exportingLogs) {
+			return;
+		}
+		this.exportingLogs = true;
+		updateExportLogsButton();
+		CrashLogs.buildBasicReport(this, this::showExportResult);
+	}
+
+	private void updateExportLogsButton() {
+		if (this.exportLogsButton == null) {
+			return;
+		}
+		this.exportLogsButton.setText(this.exportingLogs ? R.string.options_report_making : R.string.data_folder_export_logs);
+		look(this.exportLogsButton, this.exportingLogs ? Look.DISABLED : Look.NORMAL);
+	}
+
+	private void showExportResult(final ProblemReport.Result result, final String copy) {
+		this.exportingLogs = false;
+		updateExportLogsButton();
+		if (isFinishing()) {
+			return;
+		}
+		if (result == null) {
+			new AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+					.setTitle(R.string.options_report)
+					.setMessage(R.string.options_report_failed)
+					.setPositiveButton(R.string.options_report_ok, null)
+					.show();
+			return;
+		}
+		final String size = CrashLogs.formatMegabytes(result.size);
+		final String message = copy != null ? getString(R.string.options_report_done, copy, size)
+				: getString(R.string.options_report_not_copied, CrashLogs.reportLocation(this));
+		new AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+				.setTitle(R.string.options_report)
+				.setMessage(message)
+				.setPositiveButton(R.string.options_report_share, (dialog, which) -> {
+					try {
+						CrashLogs.share(this, result.file, "Warsmash bug report");
+					}
+					catch (final RuntimeException e) {
+						Log.w(TAG, "Unable to share bug report", e);
+					}
+				})
+				.setNeutralButton(R.string.options_report_copy, (dialog, which) -> {
+					final ClipboardManager clipboard = (ClipboardManager) getSystemService(CLIPBOARD_SERVICE);
+					if (clipboard != null) {
+						clipboard.setPrimaryClip(ClipData.newPlainText("Warsmash bug report", result.issueText));
+						android.widget.Toast.makeText(this, R.string.options_report_copied,
+								android.widget.Toast.LENGTH_SHORT).show();
+					}
+				})
+				.setNegativeButton(R.string.options_report_ok, null)
+				.show();
+	}
+
+	private void showStartupCrashDialog(final String detail) {
+		if (isFinishing()) {
+			return;
+		}
+		final String message = (detail != null) && !detail.isEmpty()
+				? getString(R.string.data_folder_crash_detail, detail)
+				: getString(R.string.data_folder_crash_line);
+		new AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+				.setTitle(R.string.data_folder_crash_title)
+				.setMessage(message)
+				.setPositiveButton(R.string.data_folder_export_logs, (dialog, which) -> exportLogs())
+				.setNegativeButton(R.string.options_report_ok, null)
+				.show();
 	}
 
 	/** Searches the folder off the main thread; a large folder would otherwise freeze the window. */
@@ -681,7 +769,24 @@ public class DataFolderActivity extends Activity {
 	}
 
 	private String problemText(final DataContentCheck.Problem problem) {
-		return getString(getResources().getIdentifier(problem.message, "string", getPackageName()));
+		switch (problem) {
+		case UNSUPPORTED_VERSION:
+			return getString(R.string.data_content_old_version);
+		case SCRIPTS:
+			return getString(R.string.data_content_scripts);
+		case REQUIRED_FILES:
+			return getString(R.string.data_content_required);
+		case NO_CAMPAIGN_LIST:
+			return getString(R.string.data_content_no_campaigns);
+		case NO_CAMPAIGN_MAPS:
+			return getString(R.string.data_content_no_campaign_maps);
+		case NO_MELEE_MAPS:
+			return getString(R.string.data_content_no_melee_maps);
+		default: {
+			final int id = getResources().getIdentifier(problem.message, "string", getPackageName());
+			return id != 0 ? getString(id) : problem.message;
+		}
+		}
 	}
 
 	/** The problems after the first, which the status line names. */
@@ -1287,6 +1392,9 @@ public class DataFolderActivity extends Activity {
 		if (extras != null) {
 			intent.putExtras(extras);
 			intent.removeExtra(EXTRA_OPEN);
+		}
+		if (!map) {
+			CrashLogs.setStartupIncomplete(this, true);
 		}
 		startActivity(intent);
 		finish();

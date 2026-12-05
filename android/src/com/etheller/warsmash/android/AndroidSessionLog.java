@@ -25,6 +25,7 @@ import com.etheller.warsmash.launcher.SessionLog;
 final class AndroidSessionLog {
 	private static final String TAG = "Warsmash";
 	private static SessionLog log;
+	private static volatile Context appContext;
 	/** The session before this one, which an exit the system recorded belongs to. */
 	private static File previous;
 	private static boolean handlerSet;
@@ -64,7 +65,9 @@ final class AndroidSessionLog {
 
 	/** Once per process, when the app starts. */
 	static synchronized void start(final Context context) {
+		appContext = context.getApplicationContext();
 		if ((log != null) || !enabled(context)) {
+			watchCrashes();
 			return;
 		}
 		final File folder = folder(context);
@@ -183,6 +186,7 @@ final class AndroidSessionLog {
 			try {
 				line("CRASH on thread " + (thread == null ? "?" : thread.getName()) + "\n"
 						+ CrashReport.trace(error));
+				CrashLogs.recordUncaughtProcessCrash(appContext, thread, error);
 			}
 			catch (final Throwable e) {
 				Log.e(TAG, "Unable to log the crash", e);
