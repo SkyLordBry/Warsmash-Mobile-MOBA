@@ -154,7 +154,7 @@ This project is open source and community-driven — if you enjoy playing DotA o
 
 ## Credits & licence
 
-- **[nikoltu](https://github.com/nikoltu)** — [W3AndroidEngine](https://github.com/nikoltu/W3AndroidEngine) (Android port, mobile HUD & MOBA shop foundation, launcher, LAN support).
+- **[nikoltu](https://github.com/nikoltu)** — [W3AndroidEngine](https://github.com/nikoltu/W3AndroidEngine) (Android port, launcher, LAN support).
 - **[Retera](https://github.com/Retera)** and contributors — [WarsmashModEngine](https://github.com/Retera/WarsmashModEngine) (the original open-source W3 engine).
 - **Libraries:** [libGDX](https://libgdx.com/) (`gdx-freetype`), LWJGL 2, ANTLR 4, Gson, Guava, Apache Commons Compress/IO, and FFmpeg (JavaCPP), [Lua](https://www.lua.org/) 5.3.6, [Eris](https://github.com/fnuecke/eris), and [musl](https://musl.libc.org/).
 
