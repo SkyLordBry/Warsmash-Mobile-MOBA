@@ -72,6 +72,7 @@ When **Mobile Controls** and **MOBA mode** are enabled in Options, the desktop R
 |---|---|
 | **Move stick** (bottom-left) | Drag to steer your hero smoothly in any direction. |
 | **Attack button** (bottom-right) | Tap to basic-attack nearby targets; tap a unit in the world to target-lock. |
+| **Last Hit button** | Attacks the lowest-health enemy creep inside your attack range, so creep gold is not lost to the attack button preferring a nearby hero. |
 | **Skill buttons & aim** | Tap to quick-cast, or hold and drag to aim ground/directional spells and release to fire (drag over **X** to cancel). |
 | **Skill upgrades (`+`)** | When you level up, tap the **`+`** badge on a skill icon to learn or upgrade it without opening another menu. |
 | **6-slot item bar & ground pickup** | Tap items to use them, long-press to drag/drop/give, or tap the floating pickup button when standing near items on the ground. |

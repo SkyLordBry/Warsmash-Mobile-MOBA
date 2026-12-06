@@ -58,6 +58,8 @@ import com.etheller.warsmash.viewer5.handlers.w3x.simulation.util.CWidgetAbility
  * <li>an attack button: the hero attacks the nearest enemy it can see, or attack-moves where it stands. Pressing it
  * again while the hero already attacks a living enemy changes nothing, so tapping it never restarts a swing; with the
  * joystick held, the hero lands one attack and then walks on (kiting);</li>
+ * <li>a last hit button: the hero attacks the lowest-health enemy creep (or other non-hero unit) within its own attack
+ * range, so creep gold is never lost to the attack button preferring a nearby hero;</li>
  * <li>the hero's skills: a tap casts, and a skill that needs a target then waits for a tap on the map, which drops
  * the skill when it finds no target; a drag away from the button aims, and letting go casts at that point. A "+"
  * learns a level. The fifth place (Attribute Bonus in DotA) shows only while it can be learned;</li>
@@ -149,12 +151,14 @@ final class MeleeUIMobile {
 	private static final int ATTACK_ALL = 0;
 	private static final int ATTACK_MINION = 1;
 	private static final int ATTACK_GATE = 2;
+	private static final int ATTACK_LASTHIT = 3;
 
 	private enum Control {
 		JOYSTICK(LEFT, BOTTOM, 0.23f, 0.2f, 0.26f, 0.26f, true),
 		ATTACK(RIGHT, BOTTOM, 0.18f, 0.2f, 0.2f, 0.2f, true),
 		MINION(RIGHT, BOTTOM, 0.295f, 0.088f, 0.082f, 0.082f, true),
 		GATE(RIGHT, BOTTOM, 0.065f, 0.315f, 0.082f, 0.082f, true),
+		LASTHIT(RIGHT, BOTTOM, 0.065f, 0.09f, 0.082f, 0.082f, true),
 		SKILL1(RIGHT, BOTTOM, 0.42f, 0.12f, 0.117f, 0.117f, true),
 		SKILL2(RIGHT, BOTTOM, 0.38f, 0.26f, 0.12f, 0.12f, true),
 		SKILL3(RIGHT, BOTTOM, 0.31f, 0.39f, 0.12f, 0.12f, true),
@@ -545,6 +549,9 @@ final class MeleeUIMobile {
 			}
 			if (Control.GATE.visible && inControl(Control.GATE, x, y, 1.15f)) {
 				return pressAt(pointer, Kind.ATTACK, ATTACK_GATE, x, y, Control.GATE);
+			}
+			if (Control.LASTHIT.visible && inControl(Control.LASTHIT, x, y, 1.15f)) {
+				return pressAt(pointer, Kind.ATTACK, ATTACK_LASTHIT, x, y, Control.LASTHIT);
 			}
 			for (int i = 0; i < SKILLS; i++) {
 				if (courier) {
@@ -1562,6 +1569,11 @@ final class MeleeUIMobile {
 			attackSpecial(false);
 			return;
 		}
+		if (mode == ATTACK_LASTHIT) {
+			this.feel.startRipple(Control.LASTHIT.ordinal());
+			lastHit();
+			return;
+		}
 		this.feel.startRipple(Control.ATTACK.ordinal());
 		if (aimOffset() == null) {
 			attack();
@@ -1629,6 +1641,43 @@ final class MeleeUIMobile {
 			}
 		}
 		attackTarget(target);
+		this.attackPending = true;
+		this.attackSwung = false;
+		this.attackOrderedAt = now;
+	}
+
+	/**
+	 * The last hit button: attacks the enemy creep nearest death within the hero's own attack reach, so creep gold is
+	 * not lost to the attack button preferring a nearby hero. With no such creep it refuses instead of walking off.
+	 */
+	private void lastHit() {
+		final CUnit hero = controlled();
+		final CAbilityAttack attack = hero == null ? null : hero.getFirstAbilityOfType(CAbilityAttack.class);
+		final CUnit target = ((attack == null) || (hero == null) || hero.isDead()) ? null
+				: pickLastHitTarget(hero, attackRange(hero));
+		if (target == null) {
+			MobileButtonFeel.refuse();
+			return;
+		}
+		final long now = System.nanoTime();
+		if (this.attackPending && ((now - this.attackOrderedAt) < ORDER_LAG_NANOS)) {
+			return;
+		}
+		final CBehavior behavior = hero.getCurrentBehavior();
+		if (behavior instanceof CBehaviorAttack) {
+			final CUnit current = ((CBehaviorAttack) behavior).getTarget().visit(AbilityTargetVisitor.UNIT);
+			if (current == target) {
+				// Already on it: a fresh order would start its swing over.
+				if (!this.attackPending) {
+					this.attackPending = true;
+					this.attackSwung = false;
+					this.attackOrderedAt = now;
+				}
+				return;
+			}
+		}
+		this.ui.unitOrderListener.issueTargetOrder(hero.getHandleId(), attack.getHandleId(), OrderIds.attack,
+				target.getHandleId(), false);
 		this.attackPending = true;
 		this.attackSwung = false;
 		this.attackOrderedAt = now;
@@ -2137,6 +2186,52 @@ final class MeleeUIMobile {
 		return pickUnitTarget(caster, reach, null, 0, ATTACK_MINION);
 	}
 
+	/**
+	 * The creep the last hit button hits: the living, visible enemy creep (or other non-hero unit) the hero's attack
+	 * can hit within the last hit reach that has the least health left. Ties go to the closer one. Null when there is
+	 * none, so the button never makes the hero walk or hit a hero.
+	 */
+	private CUnit pickLastHitTarget(final CUnit hero, final float reach) {
+		if (hero == null) {
+			return null;
+		}
+		final CAbilityAttack attack = hero.getFirstAbilityOfType(CAbilityAttack.class);
+		if (attack == null) {
+			return null;
+		}
+		final CSimulation game = this.ui.war3MapViewer.simulation;
+		final int playerIndex = this.ui.localPlayer.getId();
+		final float reachSquared = reach * reach;
+		CUnit best = null;
+		float bestLife = Float.MAX_VALUE;
+		float bestDistance = Float.MAX_VALUE;
+		for (final CUnit unit : game.getUnits()) {
+			if ((unit == hero) || unit.isDead() || unit.isHidden() || unit.isHero() || unit.isBuilding()
+					|| unit.isInvulnerable() || !unit.isVisible(game, playerIndex)
+					|| (unit.getPlayerIndex() == playerIndex)
+					|| this.ui.localPlayer.hasAlliance(unit.getPlayerIndex(), CAllianceType.PASSIVE)) {
+				continue;
+			}
+			final float distance = squaredDistance(unit.getX(), unit.getY(), hero.getX(), hero.getY());
+			if (distance > reachSquared) {
+				continue;
+			}
+			// Some creeps (wards, spell immune buildings) refuse a plain attack; only offer what it can hit.
+			attack.checkCanTarget(game, hero, playerIndex, OrderIds.attack, false, unit,
+					CWidgetAbilityTargetCheckReceiver.INSTANCE.reset());
+			if (CWidgetAbilityTargetCheckReceiver.INSTANCE.getTarget() == null) {
+				continue;
+			}
+			final float life = Math.max(0, unit.getLife());
+			if ((life < bestLife) || ((life == bestLife) && (distance < bestDistance))) {
+				best = unit;
+				bestLife = life;
+				bestDistance = distance;
+			}
+		}
+		return best;
+	}
+
 	private CUnit pickUnitTarget(final CUnit caster, final float reach, final CAbility ability, final int orderId,
 			final int filterMode) {
 		if (caster == null) {
@@ -2268,6 +2363,19 @@ final class MeleeUIMobile {
 		return Math.max(ATTACK_SEARCH_RANGE, range + 250f);
 	}
 
+	/**
+	 * How far the last hit button looks for a creep: the hero's own attack range with a little slack, so the hero takes
+	 * a step to reach a dying creep but never chases one across the lane.
+	 */
+	private float attackRange(final CUnit unit) {
+		int range = 0;
+		for (final com.etheller.warsmash.viewer5.handlers.w3x.simulation.combat.attacks.CUnitAttack attack : unit
+				.getCurrentAttacks()) {
+			range = Math.max(range, attack.getRange());
+		}
+		return Math.max(128f, range + 60f);
+	}
+
 	/** What a tapped skill would be cast on: the priority's pick within its range. */
 	private CUnit quickTarget() {
 		final CUnit caster = controlled();
@@ -2307,6 +2415,9 @@ final class MeleeUIMobile {
 			}
 			else if (this.buttonIndex == ATTACK_GATE) {
 				this.previewTarget = pickStructureOrGateTarget(unit, Math.max(attackReach(unit), 1000f));
+			}
+			else if (this.buttonIndex == ATTACK_LASTHIT) {
+				this.previewTarget = pickLastHitTarget(unit, attackRange(unit));
 			}
 			else {
 				final float[] drag = aimOffset();
@@ -2811,8 +2922,8 @@ final class MeleeUIMobile {
 	 * ground ring + crosshair when not locked on a unit/item (locked targets are marked by {@link #drawTargetMarkers}).
 	 */
 	private void drawAttackDrag(final SpriteBatch batch) {
-		if ((this.buttonKind != Kind.ATTACK) || (this.buttonPointer == Integer.MIN_VALUE) || (aimOffset() == null)
-				|| !this.attackAimValid) {
+		if ((this.buttonKind != Kind.ATTACK) || (this.buttonIndex != ATTACK_ALL) || (this.buttonPointer == Integer.MIN_VALUE)
+				|| (aimOffset() == null) || !this.attackAimValid) {
 			return;
 		}
 		final CUnit unit = controlled();
@@ -2881,6 +2992,29 @@ final class MeleeUIMobile {
 			drawGateMark(batch, this.cx[gc], this.cy[gc], gr * 0.55f);
 			drawGlow(batch, gc, gr);
 		}
+		if (Control.LASTHIT.visible) {
+			final int lc = Control.LASTHIT.ordinal();
+			final float lr = fr(lc, Control.LASTHIT);
+			final boolean lHeld = (this.buttonKind == Kind.ATTACK) && (this.buttonIndex == ATTACK_LASTHIT);
+			batch.setColor(0.42f, 0.3f, 0.06f, lHeld ? 0.95f : 0.8f);
+			circle(batch, this.disc, this.cx[lc], this.cy[lc], lr);
+			batch.setColor(1f, 0.82f, 0.3f, 0.92f);
+			circle(batch, this.ring, this.cx[lc], this.cy[lc], lr);
+			drawLastHitMark(batch, this.cx[lc], this.cy[lc], lr * 0.62f);
+			drawGlow(batch, lc, lr);
+		}
+	}
+
+	/** A coin under a blade striking down on it, for the last hit button. */
+	private void drawLastHitMark(final SpriteBatch batch, final float x, final float y, final float size) {
+		batch.setColor(0.96f, 0.94f, 0.88f, 1);
+		rect(batch, x - (size * 0.09f), y + (size * 0.2f), size * 0.18f, size * 0.7f);
+		batch.setColor(0.85f, 0.65f, 0.25f, 1);
+		rect(batch, x - (size * 0.34f), y + (size * 0.78f), size * 0.68f, size * 0.16f);
+		batch.setColor(0.98f, 0.8f, 0.24f, 1);
+		circle(batch, this.disc, x, y - (size * 0.32f), size * 0.36f);
+		batch.setColor(0.45f, 0.3f, 0.05f, 1);
+		circle(batch, this.ring, x, y - (size * 0.32f), size * 0.36f);
 	}
 
 	private void drawMinionMark(final SpriteBatch batch, final float x, final float y, final float size) {
