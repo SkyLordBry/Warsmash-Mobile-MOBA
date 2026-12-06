@@ -638,8 +638,12 @@ public class WarsmashGdxMapScreen implements InputProcessor, Screen, TouchTarget
 		if (layer == null) {
 			layer = GameLanguage.childFolder(path, language);
 		}
-		if ((layer != null) && new File(layer).isDirectory()) {
-			sources.add(new FolderDataSourceDescriptor(layer));
+		// GameLanguage matches "_locales\xx.w3mod" the way the game names it, with backslashes; the folder itself has
+		// to be opened with the separators of this machine.
+		final String folder = (layer == null) ? null
+				: layer.replace('/', File.separatorChar).replace('\\', File.separatorChar);
+		if ((folder != null) && new File(folder).isDirectory()) {
+			sources.add(new FolderDataSourceDescriptor(folder));
 		}
 	}
 

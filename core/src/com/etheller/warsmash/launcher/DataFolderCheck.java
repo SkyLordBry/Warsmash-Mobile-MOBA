@@ -1110,6 +1110,13 @@ public final class DataFolderCheck {
 		if (children == null) {
 			return null;
 		}
+		// A phone's storage ignores case, but a desktop folder can hold "ui" and "UI" side by side; the exact name is
+		// the one meant, so it wins over a folder that only differs in case.
+		for (final File child : children) {
+			if (child.getName().equals(name)) {
+				return child;
+			}
+		}
 		for (final File child : children) {
 			if (child.getName().equalsIgnoreCase(name)) {
 				return child;
