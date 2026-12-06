@@ -217,9 +217,12 @@ final class MeleeUIMobileShop {
 	private float tapY;
 	private final Status status = new Status();
 	private float listScroll;
+	private float gridScroll;
+	private float dragStartX;
 	private float dragStartY;
 	private float dragStartScroll;
 	private boolean draggingList;
+	private boolean draggingGrid;
 
 	// Layout, in screen pixels with y up.
 	private float px;
@@ -304,6 +307,7 @@ final class MeleeUIMobileShop {
 		this.open = false;
 		this.pointer = Integer.MIN_VALUE;
 		this.draggingList = false;
+		this.draggingGrid = false;
 		this.hover = null;
 		this.tapId = null;
 	}
@@ -448,8 +452,7 @@ final class MeleeUIMobileShop {
 				this.nearCategories.add(kind);
 			}
 			for (final Source ware : waresOf(shop, kind)) {
-				// A grid's worth is all the panel can show of one kind.
-				if ((kind.items.size() >= (COLUMNS * ROWS)) || kind.items.contains(ware.id)) {
+				if (kind.items.contains(ware.id)) {
 					continue;
 				}
 				kind.items.add(ware.id);
@@ -484,13 +487,15 @@ final class MeleeUIMobileShop {
 			for (final Category kind : list) {
 				if (kind.name.equals(name)) {
 					this.category = kind;
+					this.gridScroll = 0;
 					return;
 				}
 			}
 		}
 		if (!list.isEmpty()) {
-			this.category = list.get(0);
+			this.category = list().get(0);
 		}
+		this.gridScroll = 0;
 	}
 
 	/** How much a group of shops is the player's: the player's side's buildings near it less the others'. */
@@ -555,7 +560,7 @@ final class MeleeUIMobileShop {
 		}
 	}
 
-	/** What a shop sells, in the order of its buttons, at most a grid's worth. */
+	/** What a shop sells, in the order of its buttons. */
 	private List<Source> waresOf(final CUnit shop, final Category kind) {
 		final CSimulation game = this.ui.war3MapViewer.simulation;
 		final List<Source> wares = new ArrayList<>();
@@ -615,9 +620,6 @@ final class MeleeUIMobileShop {
 				return icon == null ? 99 : (icon.getButtonPositionY() * COLUMNS) + icon.getButtonPositionX();
 			}));
 			wares.addAll(unitWares);
-		}
-		while (wares.size() > (COLUMNS * ROWS)) {
-			wares.remove(wares.size() - 1);
 		}
 		return wares;
 	}
@@ -1405,7 +1407,9 @@ final class MeleeUIMobileShop {
 		this.selected = this.tracked;
 		this.history.clear();
 		this.draggingList = false;
+		this.draggingGrid = false;
 		this.listScroll = 0;
+		this.gridScroll = 0;
 	}
 
 	/** A touch on the side panel: the mark clears it, the rest opens the shop at the item. */
@@ -1548,6 +1552,12 @@ final class MeleeUIMobileShop {
 		return Math.max(0, (list().size() * this.rowH) - listHeight());
 	}
 
+	private float maxGridScroll() {
+		final int count = (this.category == null) ? 0 : this.category.items.size();
+		final int rows = (count + COLUMNS - 1) / COLUMNS;
+		return Math.max(0, (rows * this.cell) - (ROWS * this.cell));
+	}
+
 	// ---------------------------------------------------------------------------------------------- touches
 
 	/** A touch on the open shop, in screen pixels with y up; true when the shop took it. */
@@ -1563,27 +1573,20 @@ final class MeleeUIMobileShop {
 		if ((x >= this.listX) && (x <= (this.listX + this.listW)) && (y <= this.bodyTop)) {
 			// A tap picks a shop; a drag scrolls the list.
 			this.draggingList = true;
+			this.dragStartX = x;
 			this.dragStartY = y;
 			this.dragStartScroll = this.listScroll;
 			return true;
 		}
 		final int column = (int) Math.floor((x - this.gridX) / this.cell);
-		final int row = (int) Math.floor((this.bodyTop - y) / this.cell);
-		if ((this.category != null) && (x >= this.gridX) && (y <= this.bodyTop) && (column >= 0)
-				&& (column < COLUMNS) && (row >= 0) && (row < ROWS)) {
-			final int index = (row * COLUMNS) + column;
-			if (index < this.category.items.size()) {
-				final War3ID item = this.category.items.get(index);
-				// An item tapped in the grid is the item itself, not the part that was taken from its tree.
-				clearHover();
-				if (item.equals(this.selected) && this.history.isEmpty()) {
-					buyPlanned(item);
-				}
-				else {
-					this.history.clear();
-					this.selected = item;
-				}
-			}
+		final float gridBottom = this.bodyTop - (ROWS * this.cell);
+		if ((this.category != null) && (x >= this.gridX) && (x < (this.gridX + (COLUMNS * this.cell)))
+				&& (y <= this.bodyTop) && (y >= gridBottom) && (column >= 0) && (column < COLUMNS)) {
+			// A tap picks/buys an item; a drag scrolls the grid when there are more items than one screen.
+			this.draggingGrid = true;
+			this.dragStartX = x;
+			this.dragStartY = y;
+			this.dragStartScroll = this.gridScroll;
 			return true;
 		}
 		if (this.selected != null) {
@@ -1642,8 +1645,14 @@ final class MeleeUIMobileShop {
 	}
 
 	void pointerMoved(final int pointer, final float y) {
-		if ((pointer == this.pointer) && this.draggingList) {
+		if (pointer != this.pointer) {
+			return;
+		}
+		if (this.draggingList) {
 			this.listScroll = Math.max(0, Math.min(maxScroll(), this.dragStartScroll + (y - this.dragStartY)));
+		}
+		else if (this.draggingGrid) {
+			this.gridScroll = Math.max(0, Math.min(maxGridScroll(), this.dragStartScroll + (y - this.dragStartY)));
 		}
 	}
 
@@ -1665,9 +1674,30 @@ final class MeleeUIMobileShop {
 			final int row = (int) ((this.bodyTop - y + this.listScroll) / this.rowH);
 			if ((row >= 0) && (row < list().size())) {
 				this.category = list().get(row);
+				this.gridScroll = 0;
+			}
+		}
+		else if (this.draggingGrid && (Math.abs(y - this.dragStartY) < (this.rowH * 0.3f))) {
+			final int column = (int) Math.floor((this.dragStartX - this.gridX) / this.cell);
+			final int row = (int) Math.floor((this.bodyTop - this.dragStartY + this.gridScroll) / this.cell);
+			if ((this.category != null) && (column >= 0) && (column < COLUMNS) && (row >= 0)) {
+				final int index = (row * COLUMNS) + column;
+				if (index < this.category.items.size()) {
+					final War3ID item = this.category.items.get(index);
+					// An item tapped in the grid is the item itself, not the part that was taken from its tree.
+					clearHover();
+					if (item.equals(this.selected) && this.history.isEmpty()) {
+						buyPlanned(item);
+					}
+					else {
+						this.history.clear();
+						this.selected = item;
+					}
+				}
 			}
 		}
 		this.draggingList = false;
+		this.draggingGrid = false;
 		this.pointer = Integer.MIN_VALUE;
 	}
 
@@ -1875,13 +1905,20 @@ final class MeleeUIMobileShop {
 		final float gap = this.cell * 0.08f;
 		final CUnit hero = this.hud.drivenUnit();
 		final int gold = this.ui.localPlayer.getGold();
-		for (int i = 0; i < (COLUMNS * ROWS); i++) {
+		final int count = (this.category == null) ? 0 : this.category.items.size();
+		final int totalRows = Math.max(ROWS, (count + COLUMNS - 1) / COLUMNS);
+		final float gridBottom = this.bodyTop - (ROWS * this.cell);
+		this.gridScroll = Math.max(0, Math.min(maxGridScroll(), this.gridScroll));
+		for (int i = 0; i < (totalRows * COLUMNS); i++) {
 			final float x = this.gridX + ((i % COLUMNS) * this.cell) + (gap / 2);
-			final float y = (this.bodyTop - (((i / COLUMNS) + 1) * this.cell)) + (gap / 2);
+			final float y = (this.bodyTop - (((i / COLUMNS) + 1) * this.cell)) + (gap / 2) + this.gridScroll;
 			final float side = this.cell - gap;
+			if ((y + side) <= gridBottom || y >= this.bodyTop) {
+				continue;
+			}
 			batch.setColor(0, 0, 0, 0.5f);
 			hud.rect(batch, x, y, side, side);
-			if ((this.category == null) || (i >= this.category.items.size())) {
+			if (i >= count) {
 				continue;
 			}
 			final War3ID item = this.category.items.get(i);
