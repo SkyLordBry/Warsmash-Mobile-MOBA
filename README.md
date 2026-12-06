@@ -79,6 +79,7 @@ When **Mobile Controls** and **MOBA mode** are enabled in Options, the desktop R
 | **Courier & TP controls** | Quick-switch to your courier or trigger courier actions (deliver, return, speed burst) and Town Portal right from the right-hand cluster. |
 | **Item Shop (`$` button)** | Browse nearby base shops and away/secret shops in one overlay, see interactive component trees with owned checkmarks, **Follow** items on a side tracker, and tap **Buy next** to purchase missing parts in order. |
 | **Camera look & minimap** | Swipe the upper-right area of the screen to peek around the map, or tap the top-left minimap. |
+| **Layout editor** | Tap the tiles button on the left to drag every control where you want it; **Reset** puts them back and **Done** saves the layout for this profile. |
 
 ## Quick start on Android
 

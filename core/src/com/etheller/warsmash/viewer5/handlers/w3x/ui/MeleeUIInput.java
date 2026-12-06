@@ -267,6 +267,10 @@ final class MeleeUIInput {
 			}
 		}
 		if (keycode == Input.Keys.BACK) {
+			// The layout editor takes Back as its Done: it saves what was dragged and lets go of the game.
+			if (this.ui.mobile.closeLayoutEditor()) {
+				return true;
+			}
 			// Back opens the game menu as F10 does; inside the menu or chat it steps back as Escape does.
 			return keyDown((this.ui.smashEscMenu.isVisible() || this.ui.chat.isEntryOpen()) ? Input.Keys.ESCAPE
 					: Input.Keys.F10);
@@ -317,6 +321,9 @@ final class MeleeUIInput {
 		if ((keycode == Input.Keys.ENTER) || (keycode == Input.Keys.NUMPAD_ENTER)) {
 			this.ui.chat.openEntryFromEnterKey(isShiftDown() ? MeleeChat.Recipient.ALL
 					: isControlDown() ? MeleeChat.Recipient.ALLIES : null);
+			return true;
+		}
+		if (((keycode == Input.Keys.ESCAPE) || (keycode == Input.Keys.F10)) && this.ui.mobile.closeLayoutEditor()) {
 			return true;
 		}
 		if ((keycode == Input.Keys.ESCAPE) && this.ui.allianceDialog.isVisible()) {

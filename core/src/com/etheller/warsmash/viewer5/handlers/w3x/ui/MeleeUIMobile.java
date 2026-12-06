@@ -66,7 +66,7 @@ import com.etheller.warsmash.viewer5.handlers.w3x.simulation.util.CWidgetAbility
  * <li>two places for spells a hero gets besides its skills (Invoker's invoked spells), shown when it has them;</li>
  * <li>the six item slots, three quick buttons for the first usable items and one for a teleport scroll;</li>
  * <li>health and mana, the hero's level (a tap selects the hero again), gold, the heroes of both sides with the game
- * time, the minimap, and buttons for the shop, the game menu, the courier, a ping and chat.</li>
+ * time, the minimap, and buttons for the shop, the game menu, the courier, a ping, chat and the HUD layout editor.</li>
  * </ul>
  * The console is hidden while the hero is selected; selecting anything else (a shop to buy from) shows it again.
  * Everything goes through the command card, the orders and the world click of the normal interface, so the game's
@@ -180,7 +180,8 @@ final class MeleeUIMobile {
 		SETTINGS(RIGHT, TOP, 0.08f, 0.22f, 0.08f, 0.08f, true),
 		COURIER(RIGHT, TOP, 0.21f, 0.26f, 0.08f, 0.08f, true),
 		PING(LEFT, TOP, 0.12f, 0.37f, 0.07f, 0.07f, true),
-		CHAT(LEFT, TOP, 0.21f, 0.37f, 0.07f, 0.07f, true);
+		CHAT(LEFT, TOP, 0.21f, 0.37f, 0.07f, 0.07f, true),
+		LAYOUT(LEFT, TOP, 0.12f, 0.47f, 0.08f, 0.08f, true);
 
 		final int anchorX;
 		final int anchorY;
@@ -208,10 +209,10 @@ final class MeleeUIMobile {
 	private final Control[] EXTRA_CONTROLS = { Control.EXTRA1, Control.EXTRA2 };
 	private final Control[] QUICK_CONTROLS = { Control.QUICK1, Control.QUICK2, Control.QUICK3 };
 	private final Control[] TAP_CONTROLS = { Control.LEVEL, Control.SHOP, Control.SETTINGS, Control.COURIER,
-			Control.PING, Control.CHAT };
+			Control.PING, Control.CHAT, Control.LAYOUT };
 	private final Control[] SHOW_CONTROLS = { Control.BARS, Control.GOLD, Control.TOPBAR, Control.INVENTORY };
 	private final Control[] ROUND_BUTTONS = { Control.SHOP, Control.SETTINGS, Control.COURIER, Control.PING,
-			Control.CHAT };
+			Control.CHAT, Control.LAYOUT };
 
 	private enum Kind {
 		NONE, ATTACK, SKILL, LEARN, ITEM, EXTRA, UNIT_SKILL, PASSIVE, BUFF, BUTTON, BLOCK
@@ -347,6 +348,16 @@ final class MeleeUIMobile {
 	/** Whether the minimap is where the layout puts it (it is moved back while the console shows). */
 	private boolean minimapPlaced;
 
+	// The HUD layout editor: while it is up, every control can be dragged and the map takes no orders.
+	private boolean editingLayout;
+	private int editPointer = Integer.MIN_VALUE;
+	private Control editControl;
+	private float editGrabX;
+	private float editGrabY;
+	private boolean editMoved;
+	private int editCommandPointer = Integer.MIN_VALUE;
+	private int editCommand;
+
 	// The joystick.
 	private int joyPointer = Integer.MIN_VALUE;
 	private float joyKnobX;
@@ -449,15 +460,24 @@ final class MeleeUIMobile {
 		this.minimapPlaced = false;
 		final float s = Math.min(width, height);
 		this.unit = s;
+		final GameOptions options = GameOptions.get();
 		for (final Control control : CONTROLS) {
 			final int i = control.ordinal();
-			this.cx[i] = control.anchorX == LEFT ? control.dx * s
-					: control.anchorX == RIGHT ? width - (control.dx * s) : (width / 2f) + (control.dx * s);
-			this.cy[i] = control.anchorY == TOP ? height - (control.dy * s) : control.dy * s;
+			this.cx[i] = baseCenterX(control, width, s)
+					+ ((options.getLayoutOffset(control.name(), false) * s) / 10000f);
+			this.cy[i] = baseCenterY(control, height, s)
+					+ ((options.getLayoutOffset(control.name(), true) * s) / 10000f);
 			this.cw[i] = control.w * s;
 			this.ch[i] = control.h * s;
+			this.cx[i] = clampCenterX(this.cx[i], this.cw[i], width);
+			this.cy[i] = clampCenterY(this.cy[i], this.ch[i], height);
 		}
-		// The six slots in a row, or three over three in a squarer box.
+		layoutItems();
+		makeFont();
+	}
+
+	/** Where the six item slots sit inside the inventory box, from that box's place and size. */
+	private void layoutItems() {
 		final int inv = Control.INVENTORY.ordinal();
 		final boolean row = (this.cw[inv] / this.ch[inv]) > 2.2f;
 		final int columns = row ? 6 : 3;
@@ -471,7 +491,30 @@ final class MeleeUIMobile {
 			this.slotX[i] = (this.cx[inv] - ((columns * cell) / 2)) + (column * cell) + (gap / 2);
 			this.slotY[i] = ((this.cy[inv] + ((rows * cell) / 2)) - ((line + 1) * cell)) + (gap / 2);
 		}
-		makeFont();
+	}
+
+	private static float baseCenterX(final Control control, final int width, final float s) {
+		return control.anchorX == LEFT ? control.dx * s
+				: control.anchorX == RIGHT ? width - (control.dx * s) : (width / 2f) + (control.dx * s);
+	}
+
+	private static float baseCenterY(final Control control, final int height, final float s) {
+		return control.anchorY == TOP ? height - (control.dy * s) : control.dy * s;
+	}
+
+	/** Keeps a dragged control wholly on the screen, so it can never be lost off an edge. */
+	private static float clampCenterX(final float x, final float w, final int width) {
+		return w >= width ? width / 2f : Math.max(w / 2, Math.min(width - (w / 2), x));
+	}
+
+	private static float clampCenterY(final float y, final float h, final int height) {
+		return h >= height ? height / 2f : Math.max(h / 2, Math.min(height - (h / 2), y));
+	}
+
+	/** Makes the next frame find the controls again, after their places changed. */
+	private void invalidateLayout() {
+		this.layoutWidth = 0;
+		this.layoutHeight = 0;
 	}
 
 	private void makeFont() {
@@ -520,6 +563,9 @@ final class MeleeUIMobile {
 	 * @return whether the controls took it; then its moves and lifting come here too
 	 */
 	boolean pointerDown(final int pointer, final float screenX, final float screenYDown) {
+		if (this.editingLayout) {
+			return editPointerDown(pointer, screenX, screenYDown);
+		}
 		if (!isActive()) {
 			return false;
 		}
@@ -691,6 +737,9 @@ final class MeleeUIMobile {
 	}
 
 	boolean pointerMoved(final int pointer, final float screenX, final float screenYDown) {
+		if (this.editingLayout) {
+			return editPointerMoved(pointer, screenX, screenYDown);
+		}
 		if (this.shop.owns(pointer)) {
 			this.shop.pointerMoved(pointer, this.layoutHeight - screenYDown);
 			return true;
@@ -749,6 +798,9 @@ final class MeleeUIMobile {
 	}
 
 	boolean pointerUp(final int pointer, final float screenX, final float screenYDown, final boolean cancelled) {
+		if (this.editingLayout) {
+			return editPointerUp(pointer);
+		}
 		if (this.shop.owns(pointer)) {
 			this.shop.release(pointer, this.layoutHeight - screenYDown);
 			return true;
@@ -972,9 +1024,150 @@ final class MeleeUIMobile {
 		case CHAT:
 			this.ui.chat.openEntryFromEnterKey(null);
 			break;
+		case LAYOUT:
+			startLayoutEditor();
+			break;
 		default:
 			break;
 		}
+	}
+
+	// ------------------------------------------------------------------------------------- layout editor
+
+	/** Freezes the controls into editing: every control follows the thumb that holds it, and no map input passes. */
+	private void startLayoutEditor() {
+		layout();
+		if (this.walking) {
+			this.walking = false;
+			stopWalking();
+		}
+		this.buttonPointer = Integer.MIN_VALUE;
+		this.buttonKind = Kind.NONE;
+		this.heldKey = -1;
+		this.joyPointer = Integer.MIN_VALUE;
+		this.lookPointer = Integer.MIN_VALUE;
+		this.swipeCandidate = Integer.MIN_VALUE;
+		this.busySince = 0;
+		this.attackPending = false;
+		this.spellPending = false;
+		this.ui.commands.cancelActiveCommand();
+		this.editingLayout = true;
+	}
+
+	private void finishLayoutEditor() {
+		this.editingLayout = false;
+		this.editPointer = Integer.MIN_VALUE;
+		this.editCommandPointer = Integer.MIN_VALUE;
+		this.editCommand = 0;
+		this.editControl = null;
+		GameOptions.get().save();
+	}
+
+	/** The back key while the layout editor is up closes it, saving the layout; false when it was not up. */
+	boolean closeLayoutEditor() {
+		if (!this.editingLayout) {
+			return false;
+		}
+		finishLayoutEditor();
+		return true;
+	}
+
+	private boolean editPointerDown(final int pointer, final float screenX, final float screenYDown) {
+		layout();
+		final float x = screenX;
+		final float y = this.layoutHeight - screenYDown;
+		if (inCircle(x, y, editButtonX(true), editButtonY(), editButtonRadius() * 1.15f)) {
+			this.editCommandPointer = pointer;
+			this.editCommand = 1;
+			return true;
+		}
+		if (inCircle(x, y, editButtonX(false), editButtonY(), editButtonRadius() * 1.15f)) {
+			this.editCommandPointer = pointer;
+			this.editCommand = 2;
+			return true;
+		}
+		for (int i = CONTROLS.length - 1; i >= 0; i--) {
+			final Control control = CONTROLS[i];
+			if (inControl(control, x, y, 1.05f)) {
+				this.editPointer = pointer;
+				this.editControl = control;
+				this.editGrabX = x - this.cx[i];
+				this.editGrabY = y - this.cy[i];
+				this.editMoved = false;
+				MobileButtonFeel.tap();
+				return true;
+			}
+		}
+		return true;
+	}
+
+	private boolean editPointerMoved(final int pointer, final float screenX, final float screenYDown) {
+		if ((pointer == this.editPointer) && (this.editControl != null)) {
+			final int i = this.editControl.ordinal();
+			this.cx[i] = clampCenterX(screenX - this.editGrabX, this.cw[i], this.layoutWidth);
+			this.cy[i] = clampCenterY((this.layoutHeight - screenYDown) - this.editGrabY, this.ch[i],
+					this.layoutHeight);
+			this.editMoved = true;
+			saveControlPosition(this.editControl);
+			if (this.editControl == Control.INVENTORY) {
+				layoutItems();
+			}
+			else if (this.editControl == Control.MINIMAP) {
+				// The real minimap panel is placed from this frame's position.
+				this.minimapPlaced = false;
+			}
+		}
+		return true;
+	}
+
+	private boolean editPointerUp(final int pointer) {
+		if (pointer == this.editCommandPointer) {
+			final int command = this.editCommand;
+			this.editCommandPointer = Integer.MIN_VALUE;
+			this.editCommand = 0;
+			if (command == 1) {
+				finishLayoutEditor();
+			}
+			else if (command == 2) {
+				GameOptions.get().resetLayoutOffsets();
+				invalidateLayout();
+				layout();
+			}
+			return true;
+		}
+		if (pointer == this.editPointer) {
+			this.editPointer = Integer.MIN_VALUE;
+			if (this.editControl != null) {
+				saveControlPosition(this.editControl);
+			}
+			this.editControl = null;
+			this.editMoved = false;
+		}
+		return true;
+	}
+
+	/** Writes a control's place as a nudge from where the layout designs it, so the screen size can change. */
+	private void saveControlPosition(final Control control) {
+		final int i = control.ordinal();
+		final float s = this.unit;
+		final GameOptions options = GameOptions.get();
+		options.setLayoutOffset(control.name(), false,
+				Math.round(((this.cx[i] - baseCenterX(control, this.layoutWidth, s)) / s) * 10000f));
+		options.setLayoutOffset(control.name(), true,
+				Math.round(((this.cy[i] - baseCenterY(control, this.layoutHeight, s)) / s) * 10000f));
+	}
+
+	private float editButtonRadius() {
+		return this.unit * 0.055f;
+	}
+
+	private float editButtonY() {
+		return this.layoutHeight - (this.unit * 0.16f);
+	}
+
+	/** Done when right, Reset when left. */
+	private float editButtonX(final boolean done) {
+		return (this.layoutWidth / 2f) + ((done ? 1 : -1) * this.unit * 0.12f);
 	}
 
 	/**
@@ -2853,7 +3046,7 @@ final class MeleeUIMobile {
 
 	/** Draws the controls over the interface; the batch is drawing, with the interface's projection. */
 	void render(final SpriteBatch batch) {
-		if (!isActive()) {
+		if (!isActive() && !this.editingLayout) {
 			return;
 		}
 		layout();
@@ -2868,6 +3061,11 @@ final class MeleeUIMobile {
 		stepFeel();
 		this.queuedIconCount = 0;
 		this.queuedTextCount = 0;
+		if (this.editingLayout) {
+			// Dim the game so the layout being arranged stands out.
+			batch.setColor(0, 0, 0, 0.5f);
+			rect(batch, 0, 0, this.layoutWidth, this.layoutHeight);
+		}
 
 		drawTopBar(batch);
 		drawMinimapFrame(batch);
@@ -2912,6 +3110,7 @@ final class MeleeUIMobile {
 		drawInfoTooltip(batch, driven);
 		drawCarried(batch);
 		this.shop.renderTracker(batch, this.layoutWidth, this.layoutHeight, this.unit);
+		drawLayoutEditor(batch);
 
 		batch.setColor(saved);
 		batch.setProjectionMatrix(this.savedProjection);
@@ -3849,10 +4048,79 @@ final class MeleeUIMobile {
 			case CHAT:
 				queueText("...", this.cx[c], this.cy[c], r * 0.5f, 0.9f, 0.9f, 0.9f, 1);
 				break;
+			case LAYOUT: {
+				// Four tiles: the HUD being arranged.
+				batch.setColor(0.92f, 0.92f, 0.96f, 1);
+				final float cell = r * 0.34f;
+				final float step = cell + (r * 0.15f);
+				for (int ix = -1; ix <= 1; ix += 2) {
+					for (int iy = -1; iy <= 1; iy += 2) {
+						rect(batch, this.cx[c] + ((ix * step) / 2) - (cell / 2),
+								this.cy[c] + ((iy * step) / 2) - (cell / 2), cell, cell);
+					}
+				}
+				break;
+			}
 			default:
 				break;
 			}
 		}
+	}
+
+	/** The layout editor's outline of every control, with Done and Reset above the top bar. */
+	private void drawLayoutEditor(final SpriteBatch batch) {
+		if (!this.editingLayout) {
+			return;
+		}
+		final float line = Math.max(2f, this.unit * 0.004f);
+		for (final Control control : CONTROLS) {
+			final int i = control.ordinal();
+			final boolean dragged = control == this.editControl;
+			final float x = this.cx[i];
+			final float y = this.cy[i];
+			final float w = this.cw[i];
+			final float h = this.ch[i];
+			if (control.w == control.h) {
+				batch.setColor(0.25f, 0.7f, 1f, 0.16f);
+				circle(batch, this.disc, x, y, w / 2);
+				batch.setColor(dragged ? 1f : 0.55f, dragged ? 0.85f : 0.85f, dragged ? 0.25f : 1f,
+						dragged ? 1f : 0.75f);
+				circle(batch, this.ring, x, y, (w / 2) * 1.04f);
+			}
+			else {
+				batch.setColor(0.25f, 0.7f, 1f, 0.12f);
+				rect(batch, x - (w / 2), y - (h / 2), w, h);
+				batch.setColor(dragged ? 1f : 0.55f, dragged ? 0.85f : 0.85f, dragged ? 0.25f : 1f,
+						dragged ? 1f : 0.75f);
+				outlineRect(batch, x - (w / 2), y - (h / 2), w, h, line);
+			}
+			queueText(control.name(), x, y, Math.min(this.unit * 0.018f, w * 0.2f), dragged ? 1f : 0.92f,
+					dragged ? 0.9f : 0.95f, dragged ? 0.45f : 1f, 1);
+		}
+		final float r = editButtonRadius();
+		final float y = editButtonY();
+		drawEditorButton(batch, editButtonX(false), y, r, 0.55f, 0.16f, 0.12f, "Reset");
+		drawEditorButton(batch, editButtonX(true), y, r, 0.12f, 0.48f, 0.22f, "Done");
+		queueText("Drag any control to move it", this.layoutWidth / 2f, this.layoutHeight - (this.unit * 0.245f),
+				this.unit * 0.026f, 1f, 1f, 1f, 0.95f);
+		flushQueuedTexts(batch);
+	}
+
+	private void drawEditorButton(final SpriteBatch batch, final float x, final float y, final float r, final float red,
+			final float green, final float blue, final String label) {
+		batch.setColor(red, green, blue, 0.94f);
+		circle(batch, this.disc, x, y, r);
+		batch.setColor(0.95f, 0.95f, 0.95f, 0.9f);
+		circle(batch, this.ring, x, y, r);
+		queueText(label, x, y, r * 0.62f, 1f, 1f, 1f, 1f);
+	}
+
+	private void outlineRect(final SpriteBatch batch, final float x, final float y, final float w, final float h,
+			final float thickness) {
+		rect(batch, x - thickness, y - thickness, w + (2 * thickness), thickness);
+		rect(batch, x - thickness, y + h, w + (2 * thickness), thickness);
+		rect(batch, x - thickness, y, thickness, h);
+		rect(batch, x + w, y, thickness, h);
 	}
 
 	/** Where a dragged skill or item will land, drawn on the ground as the skill's own shape, plus a mini joystick. */

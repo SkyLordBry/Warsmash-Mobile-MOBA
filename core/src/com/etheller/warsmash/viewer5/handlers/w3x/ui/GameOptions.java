@@ -200,6 +200,24 @@ public final class GameOptions {
 		setFlag("mobileControls", value);
 	}
 
+	/**
+	 * Where the HUD layout editor left a control, as a nudge from its designed place in ten-thousandths of the
+	 * screen's short side. The control names are the mobile controls' own (JOYSTICK, ATTACK, ...).
+	 */
+	public int getLayoutOffset(final String control, final boolean vertical) {
+		final Integer value = this.values.get("layout." + control + (vertical ? ".dy" : ".dx"));
+		return value == null ? 0 : value;
+	}
+
+	public void setLayoutOffset(final String control, final boolean vertical, final int value) {
+		this.values.put("layout." + control + (vertical ? ".dy" : ".dx"), value);
+	}
+
+	/** Puts every control back where the layout was designed. */
+	public void resetLayoutOffsets() {
+		this.values.keySet().removeIf(key -> key.startsWith("layout."));
+	}
+
 	/** Which enemy the mobile controls' hero attack button and quick-cast skills pick within reach. */
 	public static final int TARGET_CLOSEST = 0;
 	public static final int TARGET_LOWEST_HEALTH_PERCENT = 1;
