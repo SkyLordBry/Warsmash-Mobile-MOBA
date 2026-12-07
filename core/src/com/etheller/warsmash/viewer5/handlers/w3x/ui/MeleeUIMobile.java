@@ -1022,7 +1022,7 @@ final class MeleeUIMobile {
 			this.ui.minimapSignalTargeting = true;
 			break;
 		case CHAT:
-			this.ui.chat.openEntryFromEnterKey(null);
+			this.ui.chat.openEntry(null);
 			break;
 		case LAYOUT:
 			startLayoutEditor();
