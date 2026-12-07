@@ -401,6 +401,69 @@ final class MeleeUIMobile {
 		return this.ui.userControlEnabled && (this.ui.localPlayer != null) && hidesConsole();
 	}
 
+	private boolean mobileControlsConfigured() {
+		return (this.ui.localPlayer != null) && MeleeUIMoba.isEnabled() && GameOptions.get().isMobileControls();
+	}
+
+	/**
+	 * The full HUD is hidden during some game-start phases (selection/cinematic rules), but chat and the menu still
+	 * need to be reachable. Draw and handle only those buttons in that case.
+	 */
+	private void renderAlwaysOnButtons(final SpriteBatch batch) {
+		layout();
+		ensureTextures();
+		this.savedProjection.set(batch.getProjectionMatrix());
+		this.screenProjection.setToOrtho2D(0, 0, this.layoutWidth, this.layoutHeight);
+		batch.setProjectionMatrix(this.screenProjection);
+		final Color saved = batch.getColor().cpy();
+		this.queuedIconCount = 0;
+		this.queuedTextCount = 0;
+		drawAlwaysOnRoundButton(batch, Control.SETTINGS);
+		drawAlwaysOnRoundButton(batch, Control.CHAT);
+		flushRoundIcons(batch);
+		flushQueuedTexts(batch);
+		batch.setColor(saved);
+		batch.setProjectionMatrix(this.savedProjection);
+	}
+
+	private void drawAlwaysOnRoundButton(final SpriteBatch batch, final Control control) {
+		final int c = control.ordinal();
+		final float r = radius(control);
+		batch.setColor(0.08f, 0.08f, 0.1f, 0.72f);
+		circle(batch, this.disc, this.cx[c], this.cy[c], r);
+		batch.setColor(0.58f, 0.58f, 0.62f, 1);
+		circle(batch, this.ring, this.cx[c], this.cy[c], r);
+		switch (control) {
+		case SETTINGS:
+			for (int i = 0; i < 4; i++) {
+				final float a = i * (float) Math.PI / 4f;
+				rect(batch, this.cx[c] + (((float) Math.cos(a)) * r * 0.38f) - (r * 0.12f),
+						this.cy[c] + (((float) Math.sin(a)) * r * 0.38f) - (r * 0.12f), r * 0.24f, r * 0.24f);
+			}
+			circle(batch, this.ring, this.cx[c], this.cy[c], r * 0.28f);
+			break;
+		case CHAT:
+			queueText("...", this.cx[c], this.cy[c], r * 0.5f, 0.9f, 0.9f, 0.9f, 1);
+			break;
+		default:
+			break;
+		}
+	}
+
+	private boolean alwaysOnPointerDown(final int pointer, final float screenX, final float screenYDown) {
+		layout();
+		final float x = screenX;
+		final float y = this.layoutHeight - screenYDown;
+		final Control[] always = { Control.SETTINGS, Control.CHAT };
+		for (final Control control : always) {
+			if (inControl(control, x, y, 1.1f)) {
+				pressControl(control);
+				return true;
+			}
+		}
+		return false;
+	}
+
 	/** Whether the console is hidden: the controls are on and the selection is the player's hero (or nothing). */
 	boolean hidesConsole() {
 		if (!MeleeUIMoba.isEnabled() || !GameOptions.get().isMobileControls()) {
@@ -567,7 +630,7 @@ final class MeleeUIMobile {
 			return editPointerDown(pointer, screenX, screenYDown);
 		}
 		if (!isActive()) {
-			return false;
+			return mobileControlsConfigured() && alwaysOnPointerDown(pointer, screenX, screenYDown);
 		}
 		layout();
 		final float x = screenX;
@@ -3046,7 +3109,11 @@ final class MeleeUIMobile {
 
 	/** Draws the controls over the interface; the batch is drawing, with the interface's projection. */
 	void render(final SpriteBatch batch) {
-		if (!isActive() && !this.editingLayout) {
+		final boolean active = isActive();
+		if (!active && !this.editingLayout) {
+			if (mobileControlsConfigured()) {
+				renderAlwaysOnButtons(batch);
+			}
 			return;
 		}
 		layout();
