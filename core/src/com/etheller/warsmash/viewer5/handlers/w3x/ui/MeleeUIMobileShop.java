@@ -198,6 +198,7 @@ final class MeleeUIMobileShop {
 	private final List<CUnit> mapShops = new ArrayList<>();
 	/** The shops the unit being driven can buy from now: the panel lists these, and only their wares. */
 	private final List<CUnit> nearShops = new ArrayList<>();
+	private long shopFrame = Long.MIN_VALUE;
 	/** The shops the listed categories were built from, so that walking on does not rebuild them every frame. */
 	private final List<CUnit> listedShops = new ArrayList<>();
 	private final List<Category> nearCategories = new ArrayList<>();
@@ -298,8 +299,7 @@ final class MeleeUIMobileShop {
 			return;
 		}
 		this.open = true;
-		findShops(unit);
-		findNearby(unit);
+		refresh(unit);
 		select(this.category == null ? null : this.category.name);
 	}
 
@@ -313,6 +313,16 @@ final class MeleeUIMobileShop {
 	}
 
 	// ---------------------------------------------------------------------------------------------- the shops
+
+	private void refresh(final CUnit hero) {
+		final long frame = Gdx.graphics.getFrameId();
+		if (this.shopFrame == frame) {
+			return;
+		}
+		this.shopFrame = frame;
+		findShops(hero);
+		findNearby(hero);
+	}
 
 	/** Groups the map's shops (again when their number changed): the base's by kind, then those away from it. */
 	private void findShops(final CUnit hero) {
@@ -1395,8 +1405,7 @@ final class MeleeUIMobileShop {
 		if (this.tracked == null) {
 			return;
 		}
-		findShops(unit);
-		findNearby(unit);
+		refresh(unit);
 		final Source source = this.sources.get(this.tracked);
 		if (source == null) {
 			this.tracked = null;
@@ -1436,8 +1445,7 @@ final class MeleeUIMobileShop {
 			return;
 		}
 		final CUnit hero = this.hud.drivenUnit();
-		findShops(hero);
-		findNearby(hero);
+		refresh(hero);
 		if (this.tracked == null) {
 			return;
 		}
@@ -1798,8 +1806,7 @@ final class MeleeUIMobileShop {
 			return;
 		}
 		iconLoadsLeft = ICON_LOADS_PER_FRAME;
-		findShops(this.hud.drivenUnit());
-		findNearby(this.hud.drivenUnit());
+		refresh(this.hud.drivenUnit());
 		if ((this.category == null) && !list().isEmpty()) {
 			this.category = list().get(0);
 		}

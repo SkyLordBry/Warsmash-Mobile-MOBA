@@ -229,6 +229,7 @@ final class MeleeUIMobile {
 	private float fontCapHeight;
 	private final GlyphLayout glyphs = new GlyphLayout();
 	private final Color textColor = new Color();
+	private final Color savedColor = new Color();
 	private final MeleeUIMobileShop shop;
 
 	// Pre-allocated batching queues so all circular icons share one roundShader bind per frame and all HUD texts draw together.
@@ -415,14 +416,14 @@ final class MeleeUIMobile {
 		this.savedProjection.set(batch.getProjectionMatrix());
 		this.screenProjection.setToOrtho2D(0, 0, this.layoutWidth, this.layoutHeight);
 		batch.setProjectionMatrix(this.screenProjection);
-		final Color saved = batch.getColor().cpy();
+		this.savedColor.set(batch.getColor());
 		this.queuedIconCount = 0;
 		this.queuedTextCount = 0;
 		drawAlwaysOnRoundButton(batch, Control.SETTINGS);
 		drawAlwaysOnRoundButton(batch, Control.CHAT);
 		flushRoundIcons(batch);
 		flushQueuedTexts(batch);
-		batch.setColor(saved);
+		batch.setColor(this.savedColor);
 		batch.setProjectionMatrix(this.savedProjection);
 	}
 
@@ -3082,9 +3083,9 @@ final class MeleeUIMobile {
 		this.savedProjection.set(batch.getProjectionMatrix());
 		this.screenProjection.setToOrtho2D(0, 0, this.layoutWidth, this.layoutHeight);
 		batch.setProjectionMatrix(this.screenProjection);
-		final Color saved = batch.getColor().cpy();
+		this.savedColor.set(batch.getColor());
 		this.shop.render(batch, this.layoutWidth, this.layoutHeight, this.unit);
-		batch.setColor(saved);
+		batch.setColor(this.savedColor);
 		batch.setProjectionMatrix(this.savedProjection);
 	}
 
@@ -3098,12 +3099,12 @@ final class MeleeUIMobile {
 		this.savedProjection.set(batch.getProjectionMatrix());
 		this.screenProjection.setToOrtho2D(0, 0, this.layoutWidth, this.layoutHeight);
 		batch.setProjectionMatrix(this.screenProjection);
-		final Color saved = batch.getColor().cpy();
+		this.savedColor.set(batch.getColor());
 		this.queuedIconCount = 0;
 		this.queuedTextCount = 0;
 		this.healthBars.render(batch, this.layoutWidth, this.layoutHeight, this.unit);
 		flushQueuedTexts(batch);
-		batch.setColor(saved);
+		batch.setColor(this.savedColor);
 		batch.setProjectionMatrix(this.savedProjection);
 	}
 
@@ -3121,7 +3122,7 @@ final class MeleeUIMobile {
 		this.savedProjection.set(batch.getProjectionMatrix());
 		this.screenProjection.setToOrtho2D(0, 0, this.layoutWidth, this.layoutHeight);
 		batch.setProjectionMatrix(this.screenProjection);
-		final Color saved = batch.getColor().cpy();
+		this.savedColor.set(batch.getColor());
 		final CUnit hero = this.moba.localHero();
 		final CUnit driven = controlled();
 		final boolean courier = courierMode();
@@ -3179,7 +3180,7 @@ final class MeleeUIMobile {
 		this.shop.renderTracker(batch, this.layoutWidth, this.layoutHeight, this.unit);
 		drawLayoutEditor(batch);
 
-		batch.setColor(saved);
+		batch.setColor(this.savedColor);
 		batch.setProjectionMatrix(this.savedProjection);
 	}
 
